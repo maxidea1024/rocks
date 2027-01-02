@@ -62,6 +62,14 @@ TEST(EditorTextureGraph_WindowShowsTabsAndRunsCommands) {
     CHECK(docks.IsOpen(editor::TextureGraphEditorPreviewTab));
     CHECK(docks.IsOpen(editor::TextureGraphEditorPaletteTab));
     CHECK(docks.IsOpen(editor::TextureGraphEditorGraphTab));
+    // 두 미리보기는 나뉘어 함께 보이고, 히스토그램은 Node Preview의 뒤에 있다.
+    CHECK(docks.IsActiveInGroup(editor::TextureGraphEditorPreviewTab));
+    CHECK(docks.IsActiveInGroup(editor::TextureGraphEditorSurfaceTab));
+    CHECK(docks.IsOpen(editor::TextureGraphEditorHistogramTab));
+    CHECK(!docks.IsActiveInGroup(editor::TextureGraphEditorHistogramTab));
+    CHECK(docks.IsTabWellHidden(editor::TextureGraphEditorGraphTab));
+    CHECK(docks.IsTabWellHidden(editor::TextureGraphEditorPaletteTab));
+    CHECK(!docks.IsTabWellHidden(editor::TextureGraphEditorPreviewTab));
     // 팔레트는 등록한 노드를 모두 보인다.
     CHECK(scene.window->Palette()->EntryCount() >= texturegraph::TextureNodeTypes().Size());
 

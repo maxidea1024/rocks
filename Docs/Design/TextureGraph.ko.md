@@ -172,7 +172,7 @@ Material은 머티리얼이나 머티리얼 인스턴스의 속성 하나(Base C
 
 ### 7.1 창
 
-왼쪽 위 Preview와 3D Preview, 왼쪽 아래 Palette와 Histogram, 가운데 Graph 탭이다. 툴바는 다음과 같다.
+왼쪽에 Palette, 가운데에 Graph, 오른쪽 위에 Node Preview와 Node Histogram, 오른쪽 아래에 3D Preview 탭이다(UE `FTG_Editor::InitEditor`). Palette와 Graph의 탭 줄은 숨긴다. UE는 Node Preview의 탭 줄도 숨기지만, 그러면 뒤의 Node Histogram이 보이지 않아 여기서는 보인다. 툴바는 다음과 같다.
 
 | 명령 | 하는 일 |
 |---|---|

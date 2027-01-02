@@ -162,13 +162,13 @@
       "source": "Graph"
     },
     "TextureGraph.Editor.Tab.Histogram": {
-      "source": "Histogram"
+      "source": "Node Histogram"
     },
     "TextureGraph.Editor.Tab.Palette": {
       "source": "Palette"
     },
     "TextureGraph.Editor.Tab.Preview": {
-      "source": "Preview"
+      "source": "Node Preview"
     },
     "TextureGraph.Editor.Tab.Surface": {
       "source": "3D Preview"

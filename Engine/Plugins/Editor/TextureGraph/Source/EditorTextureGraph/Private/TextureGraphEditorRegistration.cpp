@@ -70,7 +70,7 @@ constexpr ui::VectorImageKey ChannelsIcon =
     ui::VectorImageKey::FromPath("TextureGraphEditor/Channels");
 
 // 기본 배치가 바뀌면 올린다. 저장한 옛 배치를 버린다.
-constexpr uint32 LayoutVersion = 2;
+constexpr uint32 LayoutVersion = 3;
 // 그림 계산에 쓰는 worker의 상한이다. 부른 스레드도 계산하므로 코어 하나는 남긴다.
 constexpr uint32 MaxPreviewWorkers = 7;
 

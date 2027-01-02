@@ -138,14 +138,19 @@ TEST(EditorTextureGraph_AutoUpdateOffKeepsTheImage) {
 
 TEST(EditorTextureGraph_SurfaceDrawsOnlyWhileShown) {
     TextureGraphEditorScene scene("texture-graph-surface", "texture-graph-surface-engine");
-    REQUIRE(scene.ready && scene.Register() && scene.OpenNew() && scene.Settle());
+    REQUIRE(scene.ready && scene.Register() && scene.OpenNew());
     const editor::TextureSurfacePreview& surface = scene.window->Previews()->Surface();
-    CHECK(!surface.IsShown() && surface.DrawCount() == 0);
-
+    // 처음에는 보이므로 닫고 시작한다.
     ui::DockManager& docks = *scene.window->Docks();
+    REQUIRE(docks.CloseTab(editor::TextureGraphEditorSurfaceTab));
+    REQUIRE(scene.Paint());
+    const uint64 closed = surface.DrawCount();
+    REQUIRE(scene.Settle());
+    CHECK(!surface.IsShown() && surface.DrawCount() == closed);
+
     REQUIRE(docks.InvokeTab(editor::TextureGraphEditorSurfaceTab));
     REQUIRE(scene.Paint() && scene.Settle());
-    CHECK(surface.IsShown() && surface.DrawCount() > 0);
+    CHECK(surface.IsShown() && surface.DrawCount() > closed);
 
     // 그대로면 다시 그리지 않고, 돌리면 다시 그린다.
     const uint64 drawn = surface.DrawCount();
@@ -161,8 +166,8 @@ TEST(EditorTextureGraph_SurfaceDrawsOnlyWhileShown) {
     const uint64 turned = surface.DrawCount();
     CHECK(turned > drawn);
 
-    // 가려진 동안 그래프를 고치면 다시 보일 때 그린다.
-    REQUIRE(docks.InvokeTab(editor::TextureGraphEditorPreviewTab));
+    // 닫힌 동안 그래프를 고치면 다시 보일 때 그린다.
+    REQUIRE(docks.CloseTab(editor::TextureGraphEditorSurfaceTab));
     REQUIRE(scene.AddFromMenu("Noise") &&
             scene.Connect(scene.FindNode("Texture.Noise"), "Output",
                           scene.FindNode("Texture.Output"), "Image") &&

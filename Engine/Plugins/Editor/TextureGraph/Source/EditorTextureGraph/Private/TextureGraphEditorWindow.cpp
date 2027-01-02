@@ -12,6 +12,7 @@
 #include "TextureGraphPreviews.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Base/InitializerList.h>
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -48,14 +49,19 @@ namespace rocks::editor {
 
 namespace {
 
-// 왼쪽 기둥의 폭 비율이다.
-constexpr float LeftColumnShare = 0.25f;
-// 왼쪽 기둥에서 Preview가 차지하는 높이 비율이다.
-constexpr float PreviewShare = 0.5f;
+// 양옆 기둥과 가운데 그래프의 폭 비율이다(UE FTG_Editor::InitEditor의 SizeCoefficient).
+constexpr float SideColumnSize = 0.25f;
+constexpr float GraphColumnSize = 1.0f;
+// 왼쪽 기둥을 먼저 붙이고 그 전체의 옆에 오른쪽 기둥을 붙인다. 그래서 왼쪽은 그래프와 둘이 나눈
+// 비율, 오른쪽은 셋이 나눈 비율이다.
+constexpr float LeftColumnShare = SideColumnSize / (SideColumnSize + GraphColumnSize);
+constexpr float RightColumnShare = SideColumnSize / (2.0f * SideColumnSize + GraphColumnSize);
+// 오른쪽 기둥에서 3D Preview가 차지하는 높이 비율이다.
+constexpr float SurfaceShare = 0.5f;
 
-constexpr TextLiteral PreviewTabText = Loc("TextureGraph.Editor.Tab.Preview", "Preview");
+constexpr TextLiteral PreviewTabText = Loc("TextureGraph.Editor.Tab.Preview", "Node Preview");
 constexpr TextLiteral SurfaceTabText = Loc("TextureGraph.Editor.Tab.Surface", "3D Preview");
-constexpr TextLiteral HistogramTabText = Loc("TextureGraph.Editor.Tab.Histogram", "Histogram");
+constexpr TextLiteral HistogramTabText = Loc("TextureGraph.Editor.Tab.Histogram", "Node Histogram");
 constexpr TextLiteral PaletteTabText = Loc("TextureGraph.Editor.Tab.Palette", "Palette");
 constexpr TextLiteral GraphTabText = Loc("TextureGraph.Editor.Tab.Graph", "Graph");
 constexpr TextLiteral ExportedText = Loc("TextureGraph.Editor.Exported", "Textures were exported");
@@ -331,41 +337,41 @@ TextureGraphEditorWindow::BuildDocks(const TextureGraphEditorWindowArgs& args) n
         return opened;
     }
 
+    // 왼쪽에 Palette, 오른쪽 위에 Node Preview와 Node Histogram, 오른쪽 아래에 3D Preview다(UE
+    // FTG_Editor::InitEditor).
     if (auto docked =
-            area.DockAtEdge(TextureGraphEditorPreviewTab, ui::DockSide::Left, LeftColumnShare);
+            area.DockAtEdge(TextureGraphEditorPaletteTab, ui::DockSide::Left, LeftColumnShare);
         !docked) {
         return docked;
     }
 
-    if (auto docked = area.Dock(TextureGraphEditorPaletteTab, TextureGraphEditorPreviewTab,
-                                ui::DockSide::Bottom, 1.0f - PreviewShare);
+    if (auto docked =
+            area.DockAtEdge(TextureGraphEditorPreviewTab, ui::DockSide::Right, RightColumnShare);
         !docked) {
         return docked;
     }
 
     if (auto docked = area.Dock(TextureGraphEditorSurfaceTab, TextureGraphEditorPreviewTab,
+                                ui::DockSide::Bottom, SurfaceShare);
+        !docked) {
+        return docked;
+    }
+
+    if (auto docked = area.Dock(TextureGraphEditorHistogramTab, TextureGraphEditorPreviewTab,
                                 ui::DockSide::Center);
         !docked) {
         return docked;
     }
 
-    if (auto docked = area.Dock(TextureGraphEditorHistogramTab, TextureGraphEditorPaletteTab,
-                                ui::DockSide::Center);
-        !docked) {
-        return docked;
-    }
-
-    // 나중에 붙인 탭이 앞에 온다. 처음에는 Preview와 Palette를 보인다.
+    // 나중에 붙인 탭이 앞에 온다. 처음에는 Node Preview를 보인다.
     if (auto shown = area.ActivateTab(TextureGraphEditorPreviewTab); !shown) {
         return shown;
     }
 
-    if (auto shown = area.ActivateTab(TextureGraphEditorPaletteTab); !shown) {
-        return shown;
-    }
-
-    if (auto hidden = area.SetHideTabWell(TextureGraphEditorGraphTab, true); !hidden) {
-        return hidden;
+    for (const StringView alone : {TextureGraphEditorGraphTab, TextureGraphEditorPaletteTab}) {
+        if (auto hidden = area.SetHideTabWell(alone, true); !hidden) {
+            return hidden;
+        }
     }
 
     docks_ = Move(docks.Value());
