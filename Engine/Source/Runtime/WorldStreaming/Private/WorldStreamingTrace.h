@@ -13,6 +13,7 @@ ROCKS_WORLDSTREAMING_API extern TraceCounter LoadingCellsCounter;
 ROCKS_WORLDSTREAMING_API extern TraceCounter LoadedCellsCounter;
 ROCKS_WORLDSTREAMING_API extern TraceCounter ActivatedCellsCounter;
 ROCKS_WORLDSTREAMING_API extern TraceCounter FailedCellsCounter;
+ROCKS_WORLDSTREAMING_API extern TraceCounter HeldCellsCounter;
 
 // 한 World의 셀 수가 previous에서 current가 됐다.
 void TraceStreamingCellCounts(const StreamingCellCounts& previous,

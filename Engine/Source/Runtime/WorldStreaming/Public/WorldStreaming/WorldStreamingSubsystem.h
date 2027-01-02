@@ -15,6 +15,7 @@
 #include <World/Streaming/WorldLayerState.h>
 #include <World/Streaming/WorldStreamingMode.h>
 #include <World/World.h>
+#include <WorldStreaming/IStreamingCellHold.h>
 #include <WorldStreaming/StreamingCellIndex.h>
 #include <WorldStreaming/StreamingCellInfo.h>
 #include <WorldStreaming/StreamingCellSelection.h>
@@ -119,6 +120,25 @@ public:
     // cell이 Activated면 편입한 Level, 아니면 null이다.
     ObjectHandle CellLevel(uint32 cell) const noexcept;
 
+    // cell에 층 상태, 스트리밍 방식, SetHlodCellsEnabled가 허락하는 가장 높은 상태다. 소스는 보지
+    // 않는다. 표 밖의 번호면 Unloaded다.
+    StreamingCellTarget CellLayerTarget(uint32 cell) const noexcept;
+    // cell을 더 바라지 않지만 IStreamingCellHold가 남겨 두었는지다.
+    bool IsCellHeld(uint32 cell) const noexcept;
+
+    // 편입한 셀을 내리기 전에 물어볼 쪽을 단다(Docs/Design/Hlod 6.4절). null이면 뗀다. hold는 뗄
+    // 때까지 산다. 게임이 부탁한 기다리기(StreamingBlockScope::AllCells)와 스트리밍 멈춤, 다시
+    // 올리기를 부탁받은 셀은 묻지 않는다. 오류: 이미 다른 것이 있으면 AlreadyExists, 스트리밍이
+    // 도는 동안 달면 Busy(시작 알림을 놓친다).
+    //
+    // 사용 예(WorldStreaming에 의존하는 Subsystem의 Initialize):
+    //   auto attached = world.GetSubsystem<WorldStreamingSubsystem>()->SetCellHold(this);
+    Result<void> SetCellHold(IStreamingCellHold* hold) noexcept;
+
+    // 거짓이면 먼 셀을 대신 그리는 셀(StreamingCellInfo::hlod)을 바라지 않는다. 기본은 참이고 맵이
+    // 바뀌어도 남는다. 셀은 다음 판정부터 따른다.
+    void SetHlodCellsEnabled(bool enabled) noexcept;
+
     // layer의 실행 상태를 정한다(UE UDataLayerManager::SetDataLayerRuntimeState). recursive면 자손
     // 층도 모두 바꾼다. 셀은 다음 판정부터 따른다. 층의 실효 상태(자기와 조상 가운데 가장 낮은
     // 상태)가 바뀌면 listener에 알린다. 오류: 스트리밍하는 맵이 없으면 Unsupported, World가
@@ -151,8 +171,9 @@ public:
     // sources가 고르는 셀이 모두 바라는 상태에 이르렀는지다(UE IsStreamingCompleted). Loaded를
     // 바라면 Activated인 셀도 이른 것이다. 위치와 무관한 셀은 층 상태만큼 늘 본다. 등록된 제공자의
     // 소스는 보지 않고, 셀을 읽기 시작하지도 않는다. Failed인 셀이 있으면 거짓이다(CellError로
-    // 원인을 본다). 스트리밍하는 맵이 없으면 참, 첫 판정 전이거나 맵이 Failed면 거짓이다. 오류:
-    // 위치·회전·속도가 잘못된 소스 InvalidArgument, 할당 실패.
+    // 원인을 본다). 읽지 못한 HLOD 셀은 먼 그림일 뿐이라 없는 것으로 본다. 스트리밍하는 맵이 없으면
+    // 참, 첫 판정 전이거나 맵이 Failed면 거짓이다. 오류: 위치·회전·속도가 잘못된 소스
+    // InvalidArgument, 할당 실패.
     //
     // 사용 예(순간 이동 전 목적지 확인. 목적지를 읽게 하는 것은 등록한 제공자다):
     //   StreamingSource target(allocator);
@@ -169,7 +190,8 @@ public:
     Result<StreamingReadiness> QueryStreaming(Span<const StreamingSource> sources) const noexcept;
     // layer에 든 셀이 지금 바라는 상태에 이르렀는지다. 소스가 고르지 않은 셀은 다 내려갔는지만
     // 본다. 층이나 스트리밍 방식을 바꾼 뒤 다음 판정까지는 기다리는 것으로 답한다. 실패한 셀은
-    // 위치와 무관한 셀도 failedCells에 센다. 오류는 SetLayerState와 같다(할당 없음).
+    // 위치와 무관한 셀도 failedCells에 센다. IStreamingCellHold가 남겨 둔 셀은 다 내려간 것으로,
+    // 읽지 못한 HLOD 셀은 없는 것으로 본다. 오류는 SetLayerState와 같다(할당 없음).
     //
     // 사용 예(밤 층이 다 들어온 뒤 화면을 밝힌다):
     //   auto night = streaming->QueryLayer(nightLayer);
@@ -246,6 +268,8 @@ private:
     void NotifyLayerChanges() noexcept;
     // selection이 바라는 셀이 모두 그 상태인지다.
     bool HasReached(const StreamingCellSelection& selection) const noexcept;
+    // 읽지 못한 HLOD 셀인지다. 완료 질의는 이런 셀을 세지 않는다.
+    bool IsLostHlodCell(uint32 cell) const noexcept;
     // selection이 바라는 셀 하나가 그 상태인지다.
     bool HasReached(const StreamingCellSelection& selection, uint32 cell) const noexcept;
     Result<void> Choose(StreamingCellSelection& selection,
@@ -269,6 +293,8 @@ private:
     WorldStreamingState state_ = WorldStreamingState::Idle;
     bool blocking_ = false;
     bool locating_ = false;
+    bool hlodEnabled_ = true;
+    IStreamingCellHold* hold_ = nullptr;
     StreamingPerformance performance_ = StreamingPerformance::Good;
     // 주 Level이 사라져 셀을 내려야 한다. 레벨 알림 안에서는 World를 바꿀 수 없어 미룬다.
     bool stopping_ = false;

@@ -6,9 +6,12 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <LevelAssetsEditor/LevelStreamingCell.h>
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldStreamingEditor/HlodSourceCells.h>
+#include <WorldStreamingEditor/StreamingCellId.h>
 
 #include "LevelRecode.h"
 #include "LevelStreamingDescriptors.h"
@@ -440,7 +443,64 @@ Result<void> EncodeStreaming(Allocator& allocator, World& edit, ObjectHandle lev
     return Result<void>::Success();
 }
 
-// level을 뜨고 나눠 셀 번호를 out에 담는다. 스트리밍을 켠 저장된 주 Level이다.
+// 나눈 셀 하나를 옮긴다.
+Result<void> AddOwnerCell(Allocator& allocator, NamePool& names,
+                          const WorldStreamingSettings& settings,
+                          Span<const StreamingActorDescriptor> descriptors,
+                          const StreamingCellPlan& plan, Array<LevelStreamingCell>& out) noexcept {
+    LevelStreamingCell cell(allocator);
+    auto id = StreamingCellPlanId(allocator, names, settings, plan, SourceCellHlodStage);
+    if (!id) {
+        return Result<void>::Failure(id.Error());
+    }
+
+    auto rows = HashHlodSourceRows(allocator, descriptors, plan);
+    if (!rows) {
+        return Result<void>::Failure(rows.Error());
+    }
+
+    if (auto named = cell.name.TryAssign(plan.name.View()); !named) {
+        return named;
+    }
+
+    if (auto copied = cell.layers.TryAppend(plan.layers.View()); !copied) {
+        return copied;
+    }
+
+    cell.id = id.Value();
+    cell.grid = plan.grid;
+    cell.spatial = plan.spatial;
+    cell.cellBounds = plan.cellBounds;
+    cell.contentBounds = plan.contentBounds;
+    cell.rowCount = static_cast<uint32>(plan.rows.Size());
+    cell.rows = rows.Value();
+    return out.TryPushBack(Move(cell));
+}
+
+// 나눈 셀을 셀 번호 순으로 옮긴다.
+Result<void> ListOwnerCells(Allocator& allocator, World& edit,
+                            const level_detail::LevelStreamingSplitState& state,
+                            Array<LevelStreamingCell>& out) noexcept {
+    NamePool* const names = edit.Objects().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return edit.WithWorldSettings<WorldSettings>(
+        [&](WorldSettings& settings) noexcept -> Result<void> {
+            for (const StreamingCellPlan& plan : state.partition.cells) {
+                if (auto added = AddOwnerCell(allocator, *names, settings.streaming,
+                                              state.descriptors.View(), plan, out);
+                    !added) {
+                    return added;
+                }
+            }
+
+            return Result<void>::Success();
+        });
+}
+
+// level을 뜨고 나눠 셀과 그 번호를 out에 담는다. 스트리밍을 켠 저장된 주 Level이다.
 Result<void> SplitForOwners(Allocator& allocator, World& edit, ObjectHandle level,
                             EditorPackageSet& packages, const AssetTypeHookTable& hooks,
                             LevelStreamingRowSource source, LevelStreamingOwners& out) noexcept {
@@ -478,6 +538,13 @@ Result<void> SplitForOwners(Allocator& allocator, World& edit, ObjectHandle leve
         return split;
     }
 
+    Array<LevelStreamingCell> cells(allocator);
+    if (auto listed = ListOwnerCells(allocator, edit, state, cells); !listed) {
+        return listed;
+    }
+
+    out.cells = Move(cells);
+    out.layerTypes = Move(state.layerTypes);
     out.actors = Move(state.actorCells);
     out.placements = Move(state.placementCells);
     return Result<void>::Success();
@@ -491,6 +558,8 @@ Result<void> ListLevelStreamingOwners(Allocator& allocator, World& edit, ObjectH
     using namespace tryout_level_cells;
     out.actors.Clear();
     out.placements.Clear();
+    out.cells.Clear();
+    out.layerTypes.Clear();
     if (edit.Kind() != WorldKind::Editor || level.IsNull() || !(edit.MainLevel() == level)) {
         Log::Error(LogTryoutLevelCells,
                    "Streaming cells can only be listed for the main level of an editor world "

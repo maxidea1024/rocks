@@ -1,4 +1,4 @@
-#include "MeshBatchGroups.h"
+#include <LevelMeshBatching/MeshBatchGroups.h>
 
 #include "MeshBatchLog.h"
 
@@ -295,6 +295,9 @@ Result<void> GroupMeshes(Allocator& allocator, Array<SourceMesh>& meshes,
 
         out.instances = static_cast<uint32>(total);
         batch.record = Move(meshes[range.first].record);
+        batch.firstActor = meshes[range.first].actor;
+        batch.firstName = Move(meshes[range.first].name);
+        batch.sources = static_cast<uint32>(range.count);
         if (auto added = out.batches.TryPushBack(Move(batch)); !added) {
             return Result<void>::Failure(added.Error());
         }

@@ -24,7 +24,12 @@ struct ROCKS_PLANTGRAPH_API PlantMaterialLayer {
     // 리플렉션 검증 hook이다. 오류: 비유한 값이나 범위를 벗어난 값 InvalidArgument.
     static Result<void> Validate(const PlantMaterialLayer& layer) noexcept;
 
-    ROCKS_PROPERTY(Edit, Category = "Material", Help = "Bark of these branches.")
+    ROCKS_PROPERTY(Edit, Category = "Material",
+                   Help = "Takes the material and the part of the texture from the strip with the "
+                          "same number in the connected Bark Sheet.")
+    bool usesBarkSheet = false;
+    ROCKS_PROPERTY(Edit, Category = "Material",
+                   Help = "Bark of these branches. A Bark Sheet with a material replaces it.")
     SoftObjectRef<MaterialBase> material;
     ROCKS_PROPERTY(Edit, Category = "Material",
                    Help = "Tile repeats the texture to fit the radius. Fit stretches it once "
@@ -48,7 +53,7 @@ struct ROCKS_PLANTGRAPH_API PlantMaterialLayer {
     ROCKS_PROPERTY(Edit, Category = "Material", Min = 0, Max = 1000, SliderMax = 1,
                    Help = "Turns the texture of each branch by up to this much more.")
     float uOffsetRandom = 0.0f;
-    ROCKS_PROPERTY(Edit, Category = "Material",
+    ROCKS_PROPERTY(Edit, Category = "Material", ShowIf = "!usesBarkSheet",
                    Help = "Part of the texture, from left to right, that goes around a branch.")
     Interval<float> uRange = Interval<float>(0.0f, 1.0f);
 };

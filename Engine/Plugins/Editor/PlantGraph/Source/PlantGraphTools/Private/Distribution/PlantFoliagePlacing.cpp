@@ -1,11 +1,10 @@
 // 찾은 자리에 잎 놓기(Docs/Design/Foliage 17.11절, 17.14절 — UE FPVFoliage::DistributeFoliage).
 #include "../Body/PlantBodyWork.h"
-#include "PlantBranchReader.h"
-#include "PlantSitePicker.h"
+#include "PlantSitePicking.h"
+#include "PlantSitePose.h"
 
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Math/Matrix4.h>
 #include <Core/Move.h>
 #include <PlantGraphTools/Distribution/PlantFoliagePlacing.h>
 
@@ -13,8 +12,7 @@ namespace rocks::plant {
 
 namespace {
 
-constexpr usize SitesPerBatch = 1024;
-constexpr uint32 NoLeaf = NumericLimits<uint32>::Max();
+constexpr uint32 NoLeaf = NoPlantPick;
 
 // 이미 놓은 잎을 한 변이 distance인 칸에 나눠 담아 가까운 것을 찾는다.
 class LeafMask {
@@ -93,17 +91,6 @@ private:
     Array<uint32> next_;
 };
 
-// 뻗는 쪽이 메시의 +Z, 정면이 +Y인 회전이다.
-Quat RotationOfSite(const PlantSite& site) noexcept {
-    const Vec3& z = site.aim;
-    const Vec3 y = PerpendicularTo(z, site.face);
-    const Vec3 x = Cross(y, z);
-    auto rotation = Quat::TryFromRotationMatrix(
-        Mat4::FromRows(Vec4(x.x, x.y, x.z, 0.0f), Vec4(y.x, y.y, y.z, 0.0f),
-                       Vec4(z.x, z.y, z.z, 0.0f), Vec4(0.0f, 0.0f, 0.0f, 1.0f)));
-    return rotation ? rotation.Value() : Quat::Identity();
-}
-
 // 자리마다 팔레트의 항목을 고른다. 비울 자리는 NoLeaf다.
 Result<void> PickEntries(const PlantFoliageDistributorSettings& settings,
                          const PlantPalette& palette, const PlantSkeleton& skeleton,
@@ -117,34 +104,19 @@ Result<void> PickEntries(const PlantFoliageDistributorSettings& settings,
         }
     }
 
-    if (auto sized = picked.TryResize(sites.Size()); !sized) {
-        return sized;
+    const auto isCovered = [mask](const PlantSite& site) noexcept {
+        return mask != nullptr && mask->Covers(site.position);
+    };
+    if (auto chosen = PickForPlantSites(picker, skeleton, sites, work, isCovered, picked);
+        !chosen) {
+        return chosen;
     }
 
-    return work.ForEach(sites.Size(), SitesPerBatch,
-                        [&](usize begin, usize end) noexcept -> ErrorCode {
-                            PlantSitePicker::Scratch scratch(work.allocator);
-                            for (usize at = begin; at < end; ++at) {
-                                const PlantSite& site = sites[at];
-                                picked[at] = NoLeaf;
-                                if (mask != nullptr && mask->Covers(site.position)) {
-                                    continue;
-                                }
+    for (uint32& entry : picked) {
+        entry = entry != NoLeaf && palette.entries[entry].isMask ? NoLeaf : entry;
+    }
 
-                                const PlantBranch& branch = skeleton.branches[site.branch];
-                                const uint64 key = branch.key != 0 ? branch.key : branch.number;
-                                auto entry = picker.Pick(site.conditions, key, site.index, scratch);
-                                if (!entry) {
-                                    return entry.Error();
-                                }
-
-                                if (!palette.entries[entry.Value()].isMask) {
-                                    picked[at] = entry.Value();
-                                }
-                            }
-
-                            return ErrorCode::None;
-                        });
+    return Result<void>::Success();
 }
 
 // foliage에서 mesh의 색인이다. 없으면 더한다.
@@ -201,7 +173,7 @@ Result<void> AddLeaves(const PlantPalette& palette, Span<const PlantSite> sites,
         const PlantSite& site = sites[at];
         PlantLeaf leaf;
         leaf.position = site.position;
-        leaf.rotation = RotationOfSite(site);
+        leaf.rotation = RotationOfPlantSite(site);
         leaf.scale = site.scale;
         leaf.mesh = slot;
         leaf.branch = site.branch;

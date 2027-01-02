@@ -1,7 +1,6 @@
 #include "WriteTexelMarks.h"
 
 #include "../IgnisAllocator.h"
-#include "../LevelBakeDirectory.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
@@ -9,6 +8,7 @@
 #include <Ignis/BakeExtractResult.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <IgnisCore/Lightmap/LightmapTexelMarkSetFile.h>
+#include <LevelAssetsEditor/LevelBakeDirectory.h>
 #include <Platform/File.h>
 
 namespace rocks::bake_publish {
@@ -115,8 +115,8 @@ Result<void> WriteTexelMarks(const BakePublishDesc& desc, uint32 level, const Gu
         return packed;
     }
 
-    auto directory = detail::LevelBakeDirectory(desc.intermediateDirectory,
-                                                desc.extracted->publishLevels[level]);
+    auto directory =
+        LevelBakeDirectory(desc.intermediateDirectory, desc.extracted->publishLevels[level]);
     if (!directory) {
         return Result<void>::Failure(directory.Error());
     }
