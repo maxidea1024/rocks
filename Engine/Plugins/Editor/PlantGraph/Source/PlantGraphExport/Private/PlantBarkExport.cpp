@@ -9,6 +9,8 @@
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 #include <ContentHashing/DeriveGuid.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialInstance.generated.h>
 #include <PlantGraphTools/Graph/PlantGraphProblem.h>
 #include <Texture/Texture.generated.h>
 
@@ -100,6 +102,11 @@ Result<void> PlantBarkExport::Examine() noexcept {
     if (settings_.sheet.error != ErrorCode::None) {
         return Stop("the settings of the Bark Sheet node cannot be read ({})",
                     ErrorCodeName(settings_.sheet.error));
+    }
+
+    if (settings_.material != nullptr &&
+        settings_.material->problem.issue != PlantExportIssue::None) {
+        return StopAt(settings_.material->problem);
     }
 
     auto step = ReadSources();
@@ -338,27 +345,52 @@ Result<void> PlantBarkExport::ReadMaterial() noexcept {
         return Result<void>::Success();
     }
 
+    const PlantSheetMaterial* const made = OwnMaterial();
     auto entry = settings_.service.Index().FindById(material.asset);
-    if (entry) {
+    if (made != nullptr) {
+        if (auto named = materialPath_.TryAssign(made->path.View()); !named) {
+            return named;
+        }
+    } else if (entry) {
         if (auto named = materialPath_.TryAssign(entry.Value()->path.View()); !named) {
             return named;
         }
     }
 
-    if (auto opened = material_.Open(material); !opened) {
+    // 아직 만들지 않았거나 부모가 바뀔 것이면 파라미터는 새 부모의 것이다.
+    bool isRight = true;
+    if (made != nullptr) {
+        auto right = made->isThere ? HasRightParent(*made) : Result<bool>::Success(false);
+        if (!right) {
+            return StopAt("cannot use the material", materialPath_.View(), right.Error());
+        }
+
+        isRight = right.Value();
+    }
+
+    if (auto opened = material_.Open(isRight ? material : made->parent); !opened) {
         return StopAt("cannot use the material", materialPath_.View(), opened.Error());
     }
 
+    needsMaterial_ = !isRight;
+
     // 굽지 않았으면 사람이 바꾼 그림을 그대로 둔다.
     const PlantBarkRecord* const record = settings_.record;
-    if (!needsBaking_ && record != nullptr && record->material.asset == material.asset) {
+    if (isRight && !needsBaking_ && record != nullptr && record->material.asset == material.asset) {
         return Result<void>::Success();
     }
 
     for (const Picture& picture : pictures_) {
         bool isMatched = false;
-        if (auto matched = MatchParameter(picture, isMatched); !matched) {
-            return matched;
+        if (isRight) {
+            if (auto matched = MatchParameter(picture, isMatched); !matched) {
+                return matched;
+            }
+        } else {
+            for (const MaterialInstanceParameter& parameter : material_.Parameters()) {
+                isMatched = isMatched || IsPlantBarkParameter(parameter.name.View(),
+                                                              picture.channel, picture.name.View());
+            }
         }
 
         if (isMatched) {
@@ -372,6 +404,70 @@ Result<void> PlantBarkExport::ReadMaterial() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> PlantBarkExport::HasRightParent(const PlantSheetMaterial& made) noexcept {
+    ObjectRegistry& registry = packages_.Registry();
+    auto object = OpenPlantAsset(packages_, settings_.sheet.settings.material);
+    if (!object) {
+        return Result<bool>::Failure(object.Error());
+    }
+
+    ObjectHandle parent{};
+    if (auto read = ReadPlantAsset<MaterialInstance>(registry, packages_.Access(), object.Value(),
+                                                     [&](const MaterialInstance& value) noexcept {
+                                                         parent = value.parent.Handle();
+                                                         return Result<void>::Success();
+                                                     });
+        !read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    if (parent.IsNull()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto package = registry.GetOutermost(packages_.Access(), parent);
+    if (!package) {
+        return Result<bool>::Failure(package.Error());
+    }
+
+    const EditorPackageInfo* const info = packages_.FindByPackage(package.Value());
+    return Result<bool>::Success(info != nullptr && info->id == made.parent.asset);
+}
+
+// 없으면 만든다. 그래프의 머티리얼에서 바꾼 것은 부모를 따라 이 나무에도 보인다.
+Result<void> PlantBarkExport::SetParent(const PlantSheetMaterial& made) noexcept {
+    ObjectRegistry& registry = packages_.Registry();
+    if (!made.isThere && packages_.Find(made.id) == nullptr) {
+        AssetDiagnostic diagnostic;
+        auto path = packages_.Layout().ParsePath(made.path.View());
+        auto created = path ? packages_.Create(path.Value(), GeneratedType<MaterialInstance>::Id(),
+                                               made.id, &diagnostic)
+                            : Result<ObjectHandle>::Failure(path.Error());
+        if (!created) {
+            return StopAt("cannot make the material", made.path.View(), created.Error(),
+                          &diagnostic);
+        }
+    }
+
+    auto parent = OpenPlantAsset(packages_, made.parent);
+    auto object = OpenPlantAsset(packages_, settings_.sheet.settings.material);
+    if (!parent || !object) {
+        return StopAt("cannot change the material", made.path.View(),
+                      !parent ? parent.Error() : object.Error());
+    }
+
+    auto set = EditPlantAsset<MaterialInstance>(
+        registry, packages_.Access(), object.Value(), [&](MaterialInstance& value) noexcept {
+            return registry.SetReference(packages_.Access(), object.Value(), value.parent,
+                                         parent.Value());
+        });
+    if (set) {
+        set = material_.Open(settings_.sheet.settings.material);
+    }
+
+    return set ? Move(set) : StopAt("cannot change the material", made.path.View(), set.Error());
 }
 
 Result<void> PlantBarkExport::MatchParameter(const Picture& picture, bool& isMatched) noexcept {
@@ -422,7 +518,7 @@ Result<void> PlantBarkExport::CheckWritable() noexcept {
         }
     }
 
-    if (!needsMaterial_) {
+    if (!needsMaterial_ || (OwnMaterial() != nullptr && !OwnMaterial()->isThere)) {
         return Result<void>::Success();
     }
 
@@ -659,6 +755,12 @@ Result<void> PlantBarkExport::PaintStrip(PlantBarkPainter& painter, const Pictur
 
 Result<void> PlantBarkExport::ShowPictures() noexcept {
     const AssetId material = settings_.sheet.settings.material.asset;
+    if (OwnMaterial() != nullptr) {
+        if (auto made = SetParent(*OwnMaterial()); !made) {
+            return made;
+        }
+    }
+
     if (auto added = settings_.changed.TryPushBack(material); !added) {
         return added;
     }

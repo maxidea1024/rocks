@@ -3,6 +3,7 @@
 #include "PlantBarkMaterial.h"
 #include "PlantBarkSource.h"
 #include "PlantExportReport.h"
+#include "PlantExportSource.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetService.h>
@@ -36,6 +37,8 @@ public:
         const PlantBarkSheetNode& sheet;
         // 이 그래프가 적은 이 노드의 기록이다. 없으면 null이다.
         const PlantBarkRecord* record;
+        // 인스턴스가 만들 머티리얼이다. 그래프면 null이다.
+        const PlantSheetMaterial* material;
         // 값을 바꾼 에셋을 더한다.
         Array<AssetId>& changed;
     };
@@ -82,6 +85,16 @@ private:
     Result<AssetId> NewPictureId(StringView path) const noexcept;
     bool IsFree(AssetId id) const noexcept;
     Result<void> ReadMaterial() noexcept;
+    // 만들거나 부모를 바꿀 인스턴스의 머티리얼이다. 아니면 null이다.
+    const PlantSheetMaterial* OwnMaterial() const noexcept {
+        return settings_.material != nullptr && !settings_.material->id.IsNull()
+                   ? settings_.material
+                   : nullptr;
+    }
+
+    // 인스턴스의 머티리얼이 그래프의 것을 부모로 하는지다.
+    Result<bool> HasRightParent(const PlantSheetMaterial& made) noexcept;
+    Result<void> SetParent(const PlantSheetMaterial& made) noexcept;
     Result<void> MatchParameter(const Picture& picture, bool& isMatched) noexcept;
     Result<void> CheckWritable() noexcept;
     ContentHash Fingerprint() const noexcept;

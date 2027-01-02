@@ -46,6 +46,12 @@ public:
                        Span<const PlantParameterOverride> overrides,
                        Array<PlantGraphProblem>& problems) noexcept;
 
+    // 만든 문서에서 node의 설정 필드 field가 머티리얼 에셋 material을 가리키게 한다. 오류: 그런
+    // 노드나 필드가 없으면 NotFound, 할당 실패.
+    Result<void> SetMaterial(const PlantGraphNodeRegistry& nodes, ObjectRegistry& objects,
+                             const ObjectAccessContext& access, const Guid& node, const Guid& field,
+                             AssetId material) noexcept;
+
     const nodegraph::GraphDocument& Document() const noexcept {
         return document_;
     }

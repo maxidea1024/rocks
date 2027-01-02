@@ -18,6 +18,8 @@ StringView PlantExportIssueMessage(PlantExportIssue issue) noexcept {
         return "The asset has unsaved edits; save or discard them first";
     case PlantExportIssue::NotOurs:
         return "The asset was not made by this plant graph";
+    case PlantExportIssue::UsedByAnother:
+        return "Another plant graph makes this mesh; give this one another name or folder";
     case PlantExportIssue::NotWritable:
         return "The asset cannot be written";
     case PlantExportIssue::NoFreeName:

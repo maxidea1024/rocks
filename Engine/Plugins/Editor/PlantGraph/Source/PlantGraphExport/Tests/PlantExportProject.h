@@ -90,6 +90,11 @@ public:
     // 8비트 높이 그림을 만들고 저장한다. 그림은 heights.Size() × 1이다.
     void AddHeights(StringView path, Span<const uint8> heights, bool isSrgb = false) noexcept;
 
+    // 빈 에셋을 만든다. 저장은 Edit가 한다.
+    void Make(StringView path, TypeId type) noexcept {
+        (void)Create(path, type);
+    }
+
     ObjectHandle Open(StringView path) noexcept;
     void Save(StringView path) noexcept;
     void Delete(StringView path) noexcept;

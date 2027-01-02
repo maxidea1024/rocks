@@ -1,6 +1,7 @@
 // 식물 그래프들을 차례로 내보낸다(Docs/Design/Foliage 19.4, 19.5, 21.7절).
 #include "PlantAssetAccess.h"
 #include "PlantBarkExport.h"
+#include "PlantExportSource.h"
 #include "PlantNodeExport.h"
 #include "PlantOpenedPackages.h"
 #include "PlantRecordKeeping.h"
@@ -15,9 +16,10 @@
 #include <Core/Text/StringBuilder.h>
 #include <PlantGraph/PlantGraph.generated.h>
 #include <PlantGraph/PlantGraph.h>
+#include <PlantGraph/PlantGraphInstance.generated.h>
+#include <PlantGraph/PlantGraphInstance.h>
 #include <PlantGraphExport/PlantExportJob.h>
 #include <PlantGraphTools/Graph/PlantGraphProblem.h>
-#include <PlantGraphTools/Parameters/PlantResolvedDocument.h>
 
 namespace rocks::plant {
 
@@ -32,41 +34,6 @@ struct PlannedPath {
     String path;
     // ExportRun::items_의 색인이다.
     usize item = 0;
-};
-
-// 그래프에서 복사한 내용이다. 에셋을 열면 빌린 그래프를 쓸 수 없다.
-struct GraphContent {
-    explicit GraphContent(Allocator& allocator) noexcept
-        : resolved(allocator), problems(allocator), exports(allocator), sheets(allocator),
-          sheetUses(allocator), records(allocator), sheetRecords(allocator) {
-    }
-
-    // index번째 Export 노드가 at번째 시트를 쓰는지다.
-    bool UsesSheet(usize index, usize at) const noexcept {
-        for (const SheetUse& use : sheetUses) {
-            if (use.exportNode == index && use.sheet == at) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    struct SheetUse {
-        usize exportNode = 0;
-        usize sheet = 0;
-    };
-
-    ObjectHandle graph{};
-    // 밖으로 낸 값을 넣은 문서와 넣다가 찾은 문제다.
-    PlantResolvedDocument resolved;
-    Array<PlantGraphProblem> problems;
-    Array<PlantExportNode> exports;
-    // exports가 쓰는 시트다. 하나씩만 든다.
-    Array<PlantBarkSheetNode> sheets;
-    Array<SheetUse> sheetUses;
-    Array<PlantExportRecord> records;
-    Array<PlantBarkRecord> sheetRecords;
 };
 
 // 그림을 넣을 머티리얼과 그것을 고른 시트다.
@@ -112,7 +79,10 @@ Result<void> SetReadProblem(PlantExportItem& item, Span<const PlantGraphProblem>
         return item.problem.TryAssign(line.View());
     }
 
-    return SetProblem(item, "the plant graph cannot be opened", error);
+    return SetProblem(item,
+                      error == ErrorCode::NotFound ? StringView("there is no plant graph to open")
+                                                   : StringView("the plant graph cannot be opened"),
+                      error);
 }
 
 } // namespace
@@ -255,7 +225,7 @@ private:
         }
 
         const AssetId id = items_[begin_].graph;
-        auto content = UniquePtr<GraphContent>::TryMake(allocator_, allocator_);
+        auto content = UniquePtr<PlantExportSource>::TryMake(allocator_, allocator_);
         auto updates = UniquePtr<RecordUpdates>::TryMake(allocator_, allocator_);
         auto runner = UniquePtr<PlantGraphRunner>::TryMake(allocator_, allocator_);
         if (!content || !updates || !runner) {
@@ -278,7 +248,33 @@ private:
         node_ = 0;
         current_ = begin_;
         stage_ = Stage::Nodes;
+        if (auto told = TellWarnings(content_->warnings); !told) {
+            return told;
+        }
+
         return BakeSheets(*content_, begin_, end_, *updates_);
+    }
+
+    // 그래프 전체의 경고는 내보낼 첫 노드에 적는다.
+    Result<void> TellWarnings(const Array<String>& warnings) noexcept {
+        usize at = begin_;
+        while (at + 1 < end_ && (items_[at].IsBarkSheet() || !IsChosen(items_[at].node))) {
+            ++at;
+        }
+
+        for (const String& warning : warnings) {
+            String copy(allocator_);
+            auto step = copy.TryAssign(warning.View());
+            if (step) {
+                step = items_[at].warnings.TryPushBack(Move(copy));
+            }
+
+            if (!step) {
+                return step;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 다음에 내보낼 노드를 시작한다. 없으면 그래프를 마친다.
@@ -307,6 +303,7 @@ private:
                 .document = content_->resolved.Document(),
                 .node = node,
                 .record = FindPlantRecord(content_->records, item->graph.value, node.node),
+                .coming = content_->missingMaterials.View(),
                 .changed = changed_};
             auto work =
                 UniquePtr<PlantNodeExport>::TryMake(allocator_, settings, *item, allocator_);
@@ -399,90 +396,15 @@ private:
         return step ? Move(closed) : Move(step);
     }
 
-    Result<void> Read(AssetId id, GraphContent& out) noexcept {
-        auto package = packages_.Open(id);
-        if (!package) {
-            return Result<void>::Failure(package.Error());
-        }
-
-        ObjectRegistry& registry = packages_.Registry();
-        auto graph = registry.FindChild(packages_.Access(), package.Value(), "");
-        if (!graph) {
-            return Result<void>::Failure(graph.Error());
-        }
-
-        out.graph = graph.Value();
-        if (auto read = ReadPlantAsset<PlantGraph>(
-                registry, packages_.Access(), out.graph,
-                [&](const PlantGraph& value) noexcept -> Result<void> {
-                    auto copied = CopyPlantRecords(value.exports, out.records);
-                    if (copied) {
-                        copied = CopyPlantRecords(value.barkSheets, out.sheetRecords);
-                    }
-
-                    return !copied ? Move(copied)
-                                   : out.resolved.Build(nodes_, registry, packages_.Access(),
-                                                        value.document, value.parameters.View(), {},
-                                                        out.problems);
-                });
-            !read) {
-            return read;
-        }
-
-        if (auto listed = ListPlantExports(nodes_, registry, packages_.Access(),
-                                           out.resolved.Document(), out.exports);
-            !listed) {
-            return listed;
-        }
-
-        return ListSheets(out);
-    }
-
-    Result<void> ListSheets(GraphContent& out) noexcept {
-        for (usize index = 0; index < out.exports.Size(); ++index) {
-            Array<PlantBarkSheetNode> found(allocator_);
-            if (auto listed =
-                    ListPlantBarkSheets(nodes_, packages_.Registry(), packages_.Access(),
-                                        out.resolved.Document(), out.exports[index].node, found);
-                !listed) {
-                return listed;
-            }
-
-            for (PlantBarkSheetNode& sheet : found) {
-                usize at = 0;
-                while (at < out.sheets.Size() && out.sheets[at].node != sheet.node) {
-                    ++at;
-                }
-
-                auto added = out.sheetUses.TryPushBack({.exportNode = index, .sheet = at});
-                if (added && at == out.sheets.Size()) {
-                    added = out.sheets.TryPushBack(Move(sheet));
-                }
-
-                if (!added) {
-                    return added;
-                }
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    // 어디에도 없으면 비운다.
-    Result<void> NameGraph(AssetId graph, String& out) noexcept {
-        if (auto entry = service_.Index().FindById(graph); entry) {
-            return out.TryAssign(entry.Value()->path.View());
-        }
-
-        const EditorPackageInfo* const info = packages_.Find(graph);
-        return info != nullptr ? out.TryAssign(info->logicalPath.View()) : Result<void>::Success();
+    Result<void> Read(AssetId id, PlantExportSource& out) noexcept {
+        return ReadPlantExportSource(service_, nodes_, id, options_.isCheck, out);
     }
 
     Result<PlantExportItem*> AddItem(AssetId graph) noexcept {
         using Out = Result<PlantExportItem*>;
         PlantExportItem item(allocator_);
         item.graph = graph;
-        if (auto named = NameGraph(graph, item.graphPath); !named) {
+        if (auto named = NamePlantAsset(service_, graph, item.graphPath); !named) {
             return Out::Failure(named.Error());
         }
 
@@ -497,7 +419,7 @@ private:
             }
         }
 
-        GraphContent content(allocator_);
+        PlantExportSource content(allocator_);
         auto read = Read(graph, content);
         if (!read && read.Error() == ErrorCode::OutOfMemory) {
             return read;
@@ -540,7 +462,7 @@ private:
         return Result<void>::Success();
     }
 
-    Result<void> PlanSheets(AssetId graph, const GraphContent& content) noexcept {
+    Result<void> PlanSheets(AssetId graph, const PlantExportSource& content) noexcept {
         Array<bool> isExported(allocator_);
         for (usize index = 0; !content.sheets.IsEmpty() && index < content.exports.Size();
              ++index) {
@@ -555,8 +477,7 @@ private:
         }
 
         for (usize at = 0; at < content.sheets.Size(); ++at) {
-            if (auto planned =
-                    PlanSheet(graph, content.sheets[at], IsSheetUsed(content, isExported, at));
+            if (auto planned = PlanSheet(graph, content, at, IsSheetUsed(content, isExported, at));
                 !planned) {
                 return planned;
             }
@@ -566,7 +487,9 @@ private:
     }
 
     // 굽지 않을 시트는 다른 것과 겹치지 않는다.
-    Result<void> PlanSheet(AssetId graph, const PlantBarkSheetNode& sheet, bool isUsed) noexcept {
+    Result<void> PlanSheet(AssetId graph, const PlantExportSource& content, usize at,
+                           bool isUsed) noexcept {
+        const PlantBarkSheetNode& sheet = content.sheets[at];
         auto item = AddItem(graph);
         if (!item) {
             return Result<void>::Failure(item.Error());
@@ -589,6 +512,13 @@ private:
         if (!material.IsNull()) {
             if (auto kept = materials_.TryPushBack({.material = material, .item = index}); !kept) {
                 return kept;
+            }
+        }
+
+        // 만들 머티리얼의 이름도 겹치지 않아야 한다.
+        if (content.isInstance && !content.sheetMaterials[at].path.IsEmpty()) {
+            if (auto planned = PlanPath(index, content.sheetMaterials[at].path.View()); !planned) {
+                return planned;
             }
         }
 
@@ -739,14 +669,14 @@ private:
     }
 
     // 내보낼 node이고 메시를 쓸 자리가 있는지다. 연 것은 닫지 않는다. 오류: 할당 실패.
-    Result<bool> HasPlace(AssetId graph, const GraphContent& content,
+    Result<bool> HasPlace(AssetId graph, const PlantExportSource& content,
                           const PlantExportNode& node) noexcept {
         if (!IsChosen(node.node)) {
             return Result<bool>::Success(false);
         }
 
         String path(allocator_);
-        if (auto named = NameGraph(graph, path); !named) {
+        if (auto named = NamePlantAsset(service_, graph, path); !named) {
             return Result<bool>::Failure(named.Error());
         }
 
@@ -758,7 +688,9 @@ private:
         const PlantTargetRequest request{
             .graph = path.View(),
             .settings = node.settings,
+            .owner = graph,
             .record = FindPlantRecord(content.records, graph.value, node.node),
+            .coming = content.missingMaterials.View(),
             .needsPhysics = node.settings.meshType == PlantExportMeshType::Skeletal &&
                             node.settings.collision != PlantCollisionMode::None};
         auto found = FindPlantExportTargets(service_, request, targets);
@@ -771,7 +703,7 @@ private:
     }
 
     // 내보낼 노드들이 쓰는 시트를 굽는다. 모두 본 뒤에 첫 그림을 굽는다.
-    Result<void> BakeSheets(const GraphContent& content, usize begin, usize end,
+    Result<void> BakeSheets(const PlantExportSource& content, usize begin, usize end,
                             RecordUpdates& updates) noexcept {
         if (content.sheets.IsEmpty()) {
             return Result<void>::Success();
@@ -788,7 +720,7 @@ private:
         return step ? Move(closed) : Move(step);
     }
 
-    Result<void> BakeOpenSheets(const GraphContent& content, usize begin, usize end,
+    Result<void> BakeOpenSheets(const PlantExportSource& content, usize begin, usize end,
                                 RecordUpdates& updates) noexcept {
         Array<bool> isExported(allocator_);
         for (const PlantExportNode& node : content.exports) {
@@ -819,6 +751,7 @@ private:
                     .sheet = content.sheets[at],
                     .record = FindPlantRecord(content.sheetRecords, item->graph.value,
                                               content.sheets[at].node),
+                    .material = content.isInstance ? &content.sheetMaterials[at] : nullptr,
                     .changed = changed_};
                 auto made =
                     UniquePtr<PlantBarkExport>::TryMake(allocator_, settings, *item, allocator_);
@@ -879,7 +812,7 @@ private:
     }
 
     // 그래프를 복사하면 원래 그래프의 기록이 따라온다. 그 그림은 이 그래프의 것이 아니다.
-    static bool IsSheetUsed(const GraphContent& content, const Array<bool>& isExported,
+    static bool IsSheetUsed(const PlantExportSource& content, const Array<bool>& isExported,
                             usize sheet) noexcept {
         for (usize index = 0; index < isExported.Size(); ++index) {
             if (isExported[index] && content.UsesSheet(index, sheet)) {
@@ -891,8 +824,9 @@ private:
     }
 
     // 시트가 실패했으면 그것을 쓰는 노드도 실패한다.
-    Result<void> FailUsers(const GraphContent& content, usize sheet, const PlantExportItem* failed,
-                           usize begin, usize end, Array<bool>& isExported) noexcept {
+    Result<void> FailUsers(const PlantExportSource& content, usize sheet,
+                           const PlantExportItem* failed, usize begin, usize end,
+                           Array<bool>& isExported) noexcept {
         if (failed == nullptr || failed->problem.IsEmpty()) {
             return Result<void>::Success();
         }
@@ -915,7 +849,7 @@ private:
 
     // records 가운데 문서에 남은 노드의 것이다.
     template <class Entry>
-    Result<void> KeepKnown(const GraphContent& content, const Array<Entry>& records,
+    Result<void> KeepKnown(const PlantExportSource& content, const Array<Entry>& records,
                            Array<Guid>& nodes) noexcept {
         for (const Entry& record : records) {
             bool isKnown = false;
@@ -935,7 +869,7 @@ private:
         return Result<void>::Success();
     }
 
-    Result<void> Record(AssetId id, const GraphContent& content, const RecordUpdates& updates,
+    Result<void> Record(AssetId id, const PlantExportSource& content, const RecordUpdates& updates,
                         PlantExportItem& item) noexcept {
         Array<Guid> nodes(allocator_);
         // 바뀔 것이 없으면 읽기 전용인 그래프도 탓하지 않는다.
@@ -980,13 +914,15 @@ private:
         const bool wasClean = !packages_.Find(id)->HasUnsavedContent();
         auto step = packages_.CheckWritable(id, nullptr);
         if (step) {
-            step = EditPlantAsset<PlantGraph>(
-                packages_.Registry(), packages_.Access(), content.graph,
-                [&](PlantGraph& graph) noexcept {
-                    auto updated = update(graph.exports, graph.barkSheets);
-                    return updated ? Result<void>::Success()
-                                   : Result<void>::Failure(updated.Error());
-                });
+            const auto write = [&](auto& owner) noexcept {
+                auto updated = update(owner.exports, owner.barkSheets);
+                return updated ? Result<void>::Success() : Result<void>::Failure(updated.Error());
+            };
+            ObjectRegistry& registry = packages_.Registry();
+            step = content.isInstance ? EditPlantAsset<PlantGraphInstance>(
+                                            registry, packages_.Access(), content.owner, write)
+                                      : EditPlantAsset<PlantGraph>(registry, packages_.Access(),
+                                                                   content.owner, write);
         }
 
         if (step) {
@@ -1037,7 +973,7 @@ private:
     usize begin_ = 0;
     usize end_ = 0;
     // 아래는 그래프 하나의 것이다.
-    UniquePtr<GraphContent> content_;
+    UniquePtr<PlantExportSource> content_;
     UniquePtr<RecordUpdates> updates_;
     UniquePtr<PlantGraphRunner> runner_;
     // 다음에 볼 Export 노드다.

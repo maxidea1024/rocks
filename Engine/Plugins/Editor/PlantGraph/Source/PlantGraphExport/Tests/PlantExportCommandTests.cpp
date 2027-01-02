@@ -7,6 +7,8 @@
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <Base/InitializerList.h>
 #include <Core/Build/BuildInfo.h>
+#include <PlantGraph/PlantGraphInstance.generated.h>
+#include <PlantGraph/PlantGraphInstance.h>
 #include <PlantGraphExport/PlantExportCommand.h>
 #include <ProductAssetHooks/ProductAssetHooks.h>
 
@@ -124,6 +126,26 @@ TEST(PlantExportCommand_ExportsAFolder) {
           bench.project.Exists("Content/Trees/Oak_Mesh_Skeleton.rasset"));
     CHECK(bench.Run({OakPath}) == 0 && bench.Says("unchanged: /Game/Trees/Oak ->"));
     CHECK(bench.Run({OakPath, "--force"}) == 0 && bench.Says("exported: /Game/Trees/Oak ->"));
+}
+
+// 폴더의 인스턴스도 그래프처럼 내보낸다.
+TEST(PlantExportCommand_ExportsAnInstance) {
+    PlantExportProject content("plant-command-instance", build::CurrentEngineVersion());
+    REQUIRE(content.ready);
+    PlantTree tree = content.Tree();
+    (void)tree.AddExport([](PlantExportSettings&) noexcept {});
+    content.Put(OakPath, tree);
+    const AssetId graph = content.Id(OakPath);
+    content.Make("/Game/Trees/Tall", GeneratedType<PlantGraphInstance>::Id());
+    content.Edit<PlantGraphInstance>("/Game/Trees/Tall", [&](PlantGraphInstance& value) noexcept {
+        CHECK(value.graph.TryAssign(graph, StringView()));
+    });
+    CommandBench bench(content);
+    REQUIRE(bench.ready);
+    CHECK(bench.Run({"/Game/Trees"}) == 0);
+    CHECK(bench.Says("exported: /Game/Trees/Oak -> /Game/Trees/Oak_Mesh ("));
+    CHECK(bench.Says("exported: /Game/Trees/Tall -> /Game/Trees/Tall_Mesh ("));
+    CHECK(bench.Says("2 exported, 0 unchanged or skipped, 0 failed"));
 }
 
 // 메시가 쓰는 시트를 먼저 굽고 한 줄로 알린다. 내보낸 에셋의 수에는 넣지 않는다.

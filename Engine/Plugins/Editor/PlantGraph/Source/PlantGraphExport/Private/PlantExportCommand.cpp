@@ -6,6 +6,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Move.h>
 #include <PlantGraph/PlantGraph.generated.h>
+#include <PlantGraph/PlantGraphInstance.generated.h>
 #include <PlantGraphExport/PlantExportCommand.h>
 #include <PlantGraphExport/PlantExporter.h>
 
@@ -26,6 +27,7 @@ constexpr StringView Usage =
     "  /Game/Trees/Oak or an AssetId. A folder stands for the graphs below it; end a path with /\n"
     "  to name a folder that has the same name as an asset. A plant whose content did not change\n"
     "  since the last export is not written. The bark sheets that the meshes use are baked first.\n"
+    "  A plant graph instance is exported like a graph, with its own values and its own assets.\n"
     "  --force    write the meshes even when nothing changed\n"
     "  --check    write nothing; show what would be made\n"
     "  --project  the project (default: found from the current folder)\n"
@@ -116,7 +118,8 @@ private:
             }
 
             for (const AssetIndexEntry* const entry : entries) {
-                if (entry->type != GeneratedType<PlantGraph>::Id()) {
+                if (entry->type != GeneratedType<PlantGraph>::Id() &&
+                    entry->type != GeneratedType<PlantGraphInstance>::Id()) {
                     continue;
                 }
 

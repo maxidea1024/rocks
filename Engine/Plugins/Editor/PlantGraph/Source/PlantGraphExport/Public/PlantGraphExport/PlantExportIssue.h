@@ -17,6 +17,8 @@ enum class PlantExportIssue : uint8 {
     UnsavedEdits,
     // 이 그래프가 만들지 않은 스켈레톤이나 물리 에셋이다.
     NotOurs,
+    // 다른 식물 그래프나 인스턴스가 만든 메시다.
+    UsedByAnother,
     NotWritable,
     // 번호를 붙여도 빈 이름이 없다.
     NoFreeName

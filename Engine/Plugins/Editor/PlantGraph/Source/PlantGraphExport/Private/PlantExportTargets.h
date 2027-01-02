@@ -3,6 +3,7 @@
 #include "PlantAssetPlaces.h"
 
 #include <AssetDatabase/AssetService.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <PlantGraph/Nodes/PlantExportSettings.h>
@@ -29,8 +30,12 @@ struct PlantTargetRequest {
     // 그래프의 논리 경로다.
     StringView graph{};
     const PlantExportSettings& settings;
+    // graph의 에셋이다. 다른 그래프가 만든 메시를 가린다.
+    AssetId owner{};
     // 이 노드의 마지막 기록이다. 없으면 null이다.
     const PlantExportRecord* record = nullptr;
+    // 지금은 없지만 메시보다 먼저 만드는 에셋이다. 메시가 이것을 잃었어도 막지 않는다.
+    Span<const AssetId> coming{};
     // 물리 에셋을 만든다. 스켈레톤은 settings가 정한다.
     bool needsPhysics = false;
 };

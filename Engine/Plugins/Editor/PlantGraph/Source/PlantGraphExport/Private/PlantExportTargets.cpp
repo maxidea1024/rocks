@@ -1,6 +1,8 @@
 // 내보낼 에셋의 자리를 정한다(Docs/Design/Foliage 19.2, 19.4절).
 #include "PlantExportTargets.h"
 
+#include "PlantMeshOwners.h"
+
 #include <Animation/Skeleton.generated.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -42,6 +44,10 @@ public:
         if (policy == PlantExportPolicy::Skip && !out_.mesh.existing.IsNull()) {
             out_.isSkipped = true;
             return Result<void>::Success();
+        }
+
+        if (auto checked = CheckOwner(); !checked || HasIssue()) {
+            return checked;
         }
 
         if (HasSkeleton()) {
@@ -151,6 +157,19 @@ private:
                                     entry);
     }
 
+    // 다른 그래프가 내보낸 메시를 덮지 않는다.
+    Result<void> CheckOwner() noexcept {
+        const AssetId mesh = out_.mesh.existing;
+        if (mesh.IsNull() || (request_.record != nullptr && request_.record->mesh.asset == mesh)) {
+            return Result<void>::Success();
+        }
+
+        String other(allocator_);
+        auto found = FindOtherPlantOwner(service_, mesh, request_.owner, other);
+        return !found || other.IsEmpty() ? Move(found)
+                                         : places_.Stop(PlantExportIssue::UsedByAnother, out_.mesh);
+    }
+
     Result<void> FindCompanion(PlantExportTarget& target, TypeId type) noexcept {
         const AssetIndexEntry* entry = nullptr;
         if (auto found = places_.FindExisting(target, type, entry); !found || HasIssue()) {
@@ -195,7 +214,16 @@ private:
                 continue;
             }
 
-            if (auto checked = places_.CheckWritable(target->existing, *target);
+            Array<EditorApprovedDrop> approved(allocator_);
+            for (const AssetId asset : request_.coming) {
+                if (auto added =
+                        approved.TryPushBack({.package = target->existing, .target = asset});
+                    !added) {
+                    return added;
+                }
+            }
+
+            if (auto checked = places_.CheckWritable(target->existing, *target, approved.View());
                 !checked || HasIssue()) {
                 return checked;
             }

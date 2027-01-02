@@ -38,6 +38,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlantGraphInstance::barkSheets",
+      "id": "7a3c21f47ba242429da001f912da854e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlantGraphInstance::exports",
+      "id": "a7dbf5577b564b1a86608e81f3654dbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlantGraphInstance::graph",
+      "id": "ae3d59d872b84eff9d3135e50c62ca7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlantGraphInstance::outputFolder",
+      "id": "0183417747544d15ac71576fbc8c017b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlantGraphInstance::outputSuffix",
+      "id": "5442ae21e71149f291e3ec539230b1ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlantGraphInstance::overrides",
+      "id": "6088fcfc0fb14cf59efd7610d6502aa7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlantProfile::radii",
       "id": "99b47dd2a334405a80eaca7d788e4408",
       "aliases": [],
@@ -2763,6 +2805,13 @@
       "kind": "type",
       "name": "rocks::PlantGraph",
       "id": "ae6ecf2d85284a5da328ef1f044d24ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlantGraphInstance",
+      "id": "15c7a94aca5e40f7bc99a63ba8604302",
       "aliases": [],
       "retired": false
     },

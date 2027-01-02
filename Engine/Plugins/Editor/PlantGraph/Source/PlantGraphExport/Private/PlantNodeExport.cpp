@@ -147,7 +147,9 @@ Result<void> PlantNodeExport::FindTargets() noexcept {
     const PlantExportSettings& node = settings_.node.settings;
     const PlantTargetRequest request{.graph = item_.graphPath.View(),
                                      .settings = node,
+                                     .owner = item_.graph,
                                      .record = settings_.record,
+                                     .coming = settings_.coming,
                                      .needsPhysics = IsSkeletal() &&
                                                      node.collision != PlantCollisionMode::None};
     auto found = FindPlantExportTargets(settings_.service, request, targets_);

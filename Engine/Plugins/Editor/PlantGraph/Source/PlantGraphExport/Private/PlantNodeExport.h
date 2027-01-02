@@ -33,6 +33,8 @@ public:
         const PlantExportNode& node;
         // 그래프에 있는 이 노드의 기록이다. 없으면 null이다.
         const PlantExportRecord* record;
+        // PlantTargetRequest::coming이다.
+        Span<const AssetId> coming;
         // 값을 바꾼 에셋을 더한다.
         Array<AssetId>& changed;
     };

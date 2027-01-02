@@ -186,4 +186,41 @@ Result<void> PlantResolvedDocument::Build(
     return Result<void>::Success();
 }
 
+Result<void> PlantResolvedDocument::SetMaterial(const PlantGraphNodeRegistry& nodes,
+                                                ObjectRegistry& objects,
+                                                const ObjectAccessContext& access, const Guid& node,
+                                                const Guid& field, AssetId material) noexcept {
+    const FoundNode found = FindParameterNode(document_, node);
+    const PlantNodeType* const type =
+        found.node != nullptr ? nodes.Catalog().Find(found.node->type) : nullptr;
+    if (type == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    PlantGraphParameter parameter(allocator_);
+    parameter.type = PlantParameterType::Material;
+    PlantParameterTarget target(allocator_);
+    target.node = node;
+    PropertyBindingSegment segment;
+    segment.field = field;
+    auto step = parameter.object.TryAssign(material, StringView());
+    if (step) {
+        step = target.path.TryPushBack(segment);
+    }
+
+    if (!step) {
+        return step;
+    }
+
+    const PlantParameterWriter writer(allocator_, objects, access);
+    auto written = writer.Write({parameter, 0.0, parameter.object}, target, *type, *found.node);
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    return written.Value() == PlantGraphProblemKind::None
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::NotFound);
+}
+
 } // namespace rocks::plant
