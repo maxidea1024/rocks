@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::MeshModelingUserSettings::editingTools",
+      "id": "8b6a4b4bcd0841c4ba9e188cc5d4410b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MeshModelingUserSettings",
+      "id": "d5b3d64a358e45da8a5145a7a9dfc6d8",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

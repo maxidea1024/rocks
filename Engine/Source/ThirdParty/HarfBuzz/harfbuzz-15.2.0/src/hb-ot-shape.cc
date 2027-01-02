@@ -409,13 +409,13 @@ hb_ot_shape_collect_features (hb_ot_shape_planner_t *planner,
 struct hb_ot_face_data_t {};
 
 hb_ot_face_data_t *
-_hb_ot_shaper_face_data_create (hb_face_t *face)
+_hb_ot_shaper_face_data_create (hb_face_t *face HB_UNUSED)
 {
   return (hb_ot_face_data_t *) HB_SHAPER_DATA_SUCCEEDED;
 }
 
 void
-_hb_ot_shaper_face_data_destroy (hb_ot_face_data_t *data)
+_hb_ot_shaper_face_data_destroy (hb_ot_face_data_t *data HB_UNUSED)
 {
 }
 
@@ -456,7 +456,7 @@ struct hb_ot_shape_context_t
   unsigned int        num_user_features;
 
   /* Transient stuff */
-  hb_direction_t target_direction;
+  hb_direction_t target_direction = HB_DIRECTION_INVALID;
 };
 
 
@@ -561,7 +561,7 @@ hb_insert_dotted_circle (hb_buffer_t *buffer, hb_font_t *font)
   if (!font->has_glyph (0x25CCu))
     return;
 
-  hb_glyph_info_t dottedcircle = {0};
+  hb_glyph_info_t dottedcircle = {};
   dottedcircle.codepoint = 0x25CCu;
   _hb_glyph_info_set_unicode_props (&dottedcircle, buffer);
 

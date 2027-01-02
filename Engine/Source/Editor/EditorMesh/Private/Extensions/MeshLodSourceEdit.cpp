@@ -178,6 +178,19 @@ bool CanEditLodSource(const MeshEditTarget& target, uint32 lod) noexcept {
     return found && found.Value() != nullptr;
 }
 
+uint32 CountSourceLods(const MeshEditTarget& target) noexcept {
+    uint32 count = 0;
+    auto read =
+        target.Visit(false, MeshVisitor::CreateLambda([&count](const MeshView& view) noexcept {
+                         if (view.skeletalMesh != nullptr) {
+                             count = static_cast<uint32>(view.skeletalMesh->sourceLods.Size());
+                         }
+
+                         return Result<bool>::Success(false);
+                     }));
+    return read ? count : 0;
+}
+
 Result<void> ReadLodSource(const MeshEditTarget& target, uint32 lod, MeshSource& source) noexcept {
     // 원본 열기는 Borrow 밖이다(패키지 읽기가 같은 Registry를 쓴다).
     auto found = FindLodSource(target, lod);

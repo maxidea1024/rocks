@@ -168,7 +168,7 @@ internal sealed class CompileStoreSession
         }, false);
         if (complete)
         {
-            Report.Restore(found.Entry.Outputs.Sum(output => output.Size));
+            Report.Restore(action.Id, found.Entry.Outputs.Sum(output => output.Size));
             return true;
         }
 
@@ -216,6 +216,11 @@ internal sealed class CompileStoreSession
     }
 
     /// <summary>
+    /// <see cref="CompileStoreMode.Verify"/>: 저장소에 결과가 있는 액션인데 컴파일이 실패했다. 켠 빌드였다면 낡은 출력을 받았을 것이므로 다르다고 센다.
+    /// </summary>
+    public void Fail(NativeAction action, string reason) => Report.Differ(action.Id, reason + ", but the store has a result for it");
+
+    /// <summary>
     /// 모아 둔 것을 넣고 저장소를 조금 비운다. 빌드가 끝나고 입력이 시작할 때와 같음을 확인한 뒤에만 부른다 — 도는 중에 바뀐 입력으로 만든 출력은 어느
     /// 입력의 것인지 알 수 없다.
     /// </summary>
@@ -239,7 +244,18 @@ internal sealed class CompileStoreSession
         }
     }
 
-    /// <summary>결과를 한 줄로 알린다. 저장소와 다른 출력은 표준 오류로 알린다.</summary>
+    /// <summary>
+    /// 도는 중의 알림에 지금까지의 수를 한 줄 덧붙인다(<see cref="CompileStoreMode.Verify"/>에서만). 강제로 꺼진 빌드에도 그때까지 견준 수가 로그에 남는다.
+    /// </summary>
+    public Action<string> WithProgress(Action<string> write) => settings.Mode != CompileStoreMode.Verify ? write : line =>
+    {
+        write(line);
+        write("So far: " + Report.Summary(settings.Mode));
+    };
+
+    /// <summary>
+    /// 결과를 한 줄로 알린다. 저장소와 다른 출력은 표준 오류로 알린다. 받은 액션과 다른 액션의 이름은 빌드마다 <c>&lt;출력&gt;/compile-store.log</c>에 쌓인다.
+    /// </summary>
     public void Announce()
     {
         Console.WriteLine(Report.Summary(settings.Mode));
@@ -253,13 +269,39 @@ internal sealed class CompileStoreSession
             Console.WriteLine($"Compile store: some new results were not stored because the drive is low on free space ({settings.Directory}; {CompileStoreSettings.MinimumFreeVariable})");
         }
 
+        WriteLog();
         foreach ((string id, string reason) in Report.Differences.OrderBy(pair => pair.Key, StringComparer.Ordinal).Take(MaximumAnnounced))
         {
             Console.Error.WriteLine($"Compile store: a stored result differs from this build's (Docs/Design/BuildReuse section 3.5); {id}: {reason}");
         }
     }
 
+    /// <summary>받은 액션의 이름이 쌓이는 파일이다.</summary>
+    public const string LogFileName = "compile-store.log";
+
+    // 넘으면 새로 시작한다. EngineTests 하나를 모두 받은 빌드가 0.2 MiB쯤이다.
+    private const long MaximumLogBytes = 16 * 1024 * 1024;
+
     private const int MaximumAnnounced = 5;
+
+    private void WriteLog()
+    {
+        string path = Path.Combine(request.OutputDirectory, LogFileName);
+        try
+        {
+            if (new FileInfo(path) is { Exists: true, Length: > MaximumLogBytes })
+            {
+                File.Delete(path);
+            }
+
+            File.AppendAllLines(path, [$"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ} {Report.Summary(settings.Mode)}", .. Report.RestoredActions.Select(id => "  restored: " + id),
+                .. Report.Differences.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"  different: {pair.Key}: {pair.Value}")]);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Compile store: cannot write {LogFileName}: {error.Message}");
+        }
+    }
 
     private bool Stopped => Volatile.Read(ref errorsInRow) >= MaximumErrorsInRow;
 

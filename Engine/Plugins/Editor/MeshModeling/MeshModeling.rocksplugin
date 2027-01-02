@@ -8,6 +8,7 @@
   "enabledByDefault": true,
   "modules": [
     { "name": "MeshOperations", "type": "Developer", "requiresEditorData": true },
-    { "name": "MeshModelingTools", "type": "Editor" }
+    { "name": "MeshModelingTools", "type": "Editor", "loadingPhase": "PostEngineInit" },
+    { "name": "MeshModelingEditor", "type": "Editor", "loadingPhase": "PostEngineInit" }
   ]
 }

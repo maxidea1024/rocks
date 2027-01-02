@@ -1,8 +1,15 @@
 #pragma once
 
+#include <Config/ConfigContext.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
+#include <ScreenCanvas/Private/ScreenCanvasCVars.h>
 #include <ScreenCanvas/Private/ScreenCanvasTarget.h>
 #include <ScreenCanvas/ScreenCanvas.h>
 #include <TestSupport/Test.h>
@@ -26,6 +33,46 @@ inline constexpr LinearColor Red{1.0f, 0.0f, 0.0f, 1.0f};
 inline constexpr LinearColor Blue{0.0f, 0.0f, 1.0f, 1.0f};
 inline constexpr AssetId TextureAsset{{1, 1}};
 inline constexpr AssetId MaterialAsset{{2, 2}};
+
+// 게임처럼 이 스레드에 설정 문맥을 묶는다. 플레이어의 화면을 그리는 환경이 맨 앞에 둔다.
+struct CanvasSettings {
+    CanvasSettings() noexcept
+        : types(allocator), names(allocator),
+          objects(allocator, types, SettingsContext, MakeOptions(names)) {
+        REQUIRE(names.Initialize());
+        auto made = UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects,
+                                                              config::ConfigContextOptions{});
+        REQUIRE(made);
+        config = Move(made.Value());
+        REQUIRE(config->Initialize());
+        REQUIRE(RegisterScreenCanvasCVars(*config));
+        REQUIRE(config->Sync());
+    }
+
+    ~CanvasSettings() noexcept {
+        config = nullptr;
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(names.Shutdown());
+        CHECK(types.Shutdown());
+    }
+
+    CanvasSettings(const CanvasSettings&) = delete;
+    CanvasSettings& operator=(const CanvasSettings&) = delete;
+
+    static RegistryOptions MakeOptions(NamePool& pool) noexcept {
+        RegistryOptions options;
+        options.names = &pool;
+        return options;
+    }
+
+    static constexpr ContextId SettingsContext{0x53434346, 1};
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    NamePool names;
+    ObjectRegistry objects;
+    UniquePtr<config::ConfigContext> config;
+};
 
 // 머티리얼 하나를 빼면 모두 텍스처인 해석기다. ready 전에는 읽는 중이다.
 class CanvasAssets final : public ui::UiAssetResolver {

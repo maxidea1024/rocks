@@ -63,6 +63,8 @@ public:
     // 에셋을 저장하는 창이 아니면 null이다(시험).
     virtual EditorAssetSession* Assets() const noexcept = 0;
 
+    // 메시의 LOD 수다(줄여서 만든 LOD도 센다). 메시를 읽지 못하면 0이다.
+    virtual uint32 LodCount() const noexcept = 0;
     // LOD lod의 원본을 고칠 수 있는가다. 읽기 전용이거나 줄여서 만든 LOD(원본
     // 없음)이거나 Assets가 null이면 거짓이다.
     virtual bool CanEditLod(uint32 lod) const noexcept = 0;
@@ -104,6 +106,8 @@ public:
 
     // 고칠 LOD다. 사용자가 고른 LOD이고, 자동이면 그릴 수 있는 가장 낮은 번호다.
     virtual uint32 Lod() const noexcept = 0;
+    // 미리보기 LOD를 고른다. 도구가 켜져 있으면 바뀌지 않는다.
+    virtual void SetLod(uint32 lod) noexcept = 0;
     // 미리보기 값(고른 LOD, 강조한 섹션 등)이 바뀔 때마다 부른다. LOD가 정말 바뀌었는지는 듣는 쪽이
     // 견준다.
     virtual MulticastDelegate<void()>& OnPreviewChanged() noexcept = 0;

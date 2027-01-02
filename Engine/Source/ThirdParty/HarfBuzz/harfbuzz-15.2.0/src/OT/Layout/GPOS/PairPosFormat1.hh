@@ -83,7 +83,7 @@ struct PairPosFormat1_3
     ;
   }
 
-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
+  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
   {
     if ((!valueFormat[0].has_device ()) && (!valueFormat[1].has_device ())) return;

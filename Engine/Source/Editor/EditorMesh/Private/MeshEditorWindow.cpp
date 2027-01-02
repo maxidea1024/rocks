@@ -1439,6 +1439,8 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(document_ != nullptr &&
                                  CheckClothMotion(*this, document_->History(), context),
                              "unsaved clothing moves in the preview", passed);
+        MeshEditorSelfExpect(extensions_.SelfCheck(context),
+                             "the extensions of the window pass their checks", passed);
     }
 
     if (kind_ == MeshEditorKind::Static && preview_ && !context.scratchProject) {

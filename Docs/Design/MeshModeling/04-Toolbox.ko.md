@@ -42,6 +42,7 @@ public:
 - viewport 위의 화면은 창에 한 자리다(`MeshEditorHost::SetViewportOverlay`). 확장이 빠지면 함께 빠진다.
 - 확장의 도구는 본 고르기와 기즈모보다 먼저 입력을 받는다. 도구가 고르기를 막으면(`BlocksPicking`) 기즈모는 숨고 본은 계속 그린다. 누른 채 확장이 빠지면 나머지 누름은 아무에게도 가지 않는다.
 - 천 칠하기와는 함께 쓰지 않는다. 칠하기를 켜기 전에 `BeforeMeshEdit`를 부르고, 실패하면 켜지 않는다.
+- 확장은 `LodCount`와 `SetLod`로 고칠 LOD를 고른다. 도구가 켜진 동안에는 바뀌지 않는다.
 - 확장은 원본을 `MeshEditorHost`의 `CanEditLod`, `ReadLodSource`, `WriteLodSource`로 읽고 쓴다. 쓰기는 열린 Transaction 안에서 하고, 섹션 정보와 천은 LOD를 다시 임포트할 때와 같은 규칙으로 따라간다.
 - 편집할 LOD는 고른 미리보기 LOD이고 Auto면 메시의 최소 LOD다(`MeshEditorHost::Lod`).
 - 확장이 숨긴 메시(`SetMeshShown(false)`)는 확장이 빠질 때 다시 보인다.
@@ -52,15 +53,19 @@ public:
 
 ## 4.2 화면
 
-UE 5.8을 따른다.
+UE 5.8의 배치를 그대로 따른다(`EM`, `SKM/SkeletalMeshModelingToolsEditorModeToolkit.cpp`, `ToolkitBuilder.cpp`). 모듈은 `MeshModelingEditor`이고 확장은 `SkeletalMeshModeling`이다.
 
-- 툴바의 "Editing Tools" 단추가 켜고 끈다. 켠 상태는 사용자 설정에 남고 기본은 켜짐이다(`SKM/SkeletalMeshModelingToolsModule.cpp` 162–207행). 편집할 수 없는 메시면 꺼진다.
-- "Toolbox" 탭: 왼쪽에 묶음의 세로 줄(Skin, Deform, Model, Mesh, Bake, Misc), 그 오른쪽에 고른 묶음의 도구 단추, 아래에 켜진 도구의 설정이다. 처음 묶음은 Skin이다. 도구가 아직 없는 묶음은 보이지 않는다.
-- 도구가 켜지면 viewport 아래 가운데에 이름, Accept, Cancel이 뜬다. Accept 단추는 나뉜 단추이고 메뉴에서 "에셋에 적용하고 끝내기"와 "도구만 끝내기"를 고른다. 완료하는 도구는 Complete 하나다.
-- 적용하지 않은 변경이 있으면 패널 위에 수와 Apply, Discard 단추가 보인다.
+- 툴바의 "Enable Editing Tools" 단추가 켜고 끈다. 켠 상태는 사용자 설정(`Editor.MeshModeling.editingTools`)에 남고 기본은 켜짐이다(`SKM/SkeletalMeshModelingToolsModule.cpp` 162–207행). 고칠 수 없는 LOD면 꺼진다. 끌 때 적용하지 않은 변경이 있으면 적용할지 묻는다(Yes, No, Cancel).
+- "Toolbox" 탭(`MeshToolbox`): 창의 왼쪽 가장자리에 폭 0.2로 열리고 탭 머리는 숨는다. 꺼 두면 탭은 남고 안내 글만 보인다.
+  - 왼쪽: 묶음의 세로 줄이다(Skin, Deform, Model, Mesh, Bake, Misc). 처음 묶음은 Skin이다. 도구가 없는 묶음은 보이지 않고, 고른 묶음이 비면 첫 묶음을 보인다. 모르는 묶음은 뒤에 제 이름으로 온다.
+  - 오른쪽 위부터: 고른 묶음의 도구 단추, 켜진 도구의 이름, 도구의 알림, 도구의 설정, "Asset Editing Settings".
+  - "Asset Editing Settings"(`MeshToolAssetPanel`): "Editing LOD" 콤보(원본이 있는 LOD만), 버리기 단추, 적용 단추("No Pending Changes" 또는 "Apply N Changes"). 도구가 켜지면 접히고 꺼지며, 끝나면 펴진다.
+- 도구가 켜지면 viewport 아래 가운데에 아이콘, 이름, 수락 단추, Cancel이 뜬다(`MeshToolOverlay`). 수락 단추는 나뉜 단추다. 왼쪽은 마지막에 고른 쪽("Apply to Asset"이나 "Exit Tool")이고, 오른쪽 메뉴에서 다른 쪽을 고르면 바로 끝나며 다음부터 그쪽이 왼쪽에 온다. 고른 쪽은 저장하지 않는다. 완료하는 도구는 Cancel이 없다. 판 밖은 입력을 받지 않는다.
 - 도구가 켜진 동안 본 트리의 편집(소켓 추가 등)은 꺼진다. 고르기는 된다.
 
-아이콘은 SVG이고, 여백과 색은 테마의 값이다. 글은 모두 `Loc`이다.
+알림은 되돌리는 동안이나 배치 안에서도 오므로 요소는 다음 프레임에 한 번 맞춘다(`FrameRefresh`). 도구의 등록이 사라질 때만 단추와 이름을 바로 놓는다. 단추와 메뉴는 확장보다 오래 살 수 있으므로 `SkeletalMeshModelingLink`로 확장을 찾고, 확장이 없으면 아무 일도 하지 않는다.
+
+아이콘은 SVG이고, 여백과 색은 UE의 값과 테마의 값이다. 글은 모두 `Loc`이다.
 
 ## 4.3 첫 도구 둘
 
@@ -94,11 +99,11 @@ UE 5.8.4의 `SmoothMeshTool.{h,cpp}`, `OffsetMeshTool.{h,cpp}`, `SmoothingOps/*`
 - UE와 다른 점: UE는 Smooth의 세기가 10000을 넘으면 제자리에 붙드는 무게를 모두 버린다. 닫힌 메시에서는 풀 수 없는 행렬이 되므로 우리는 늘 붙든다. Volume Correction과 가중치도 그대로 듣는다.
 - Offset의 Smoothness는 UE와 같이 민 자리에 붙드는 세기다. 크면 민 자리에 가깝고 작으면 원래 굴곡을 지킨다.
 
-계산은 `SmoothMesh`, `SmoothMeshImplicit`, `DiffuseMesh`, `OffsetMesh`, `OffsetMeshImplicit`에 있다. 도구는 `SmoothTool`, `OffsetTool`이고 설정은 `SmoothToolSettings`, `OffsetToolSettings`다(구현, 빌드 전). 모듈이 목록 `MeshToolRegistry`를 갖고(`MeshModelingToolsModuleApi`) 시작할 때 이 둘을 올린다. 남은 것은 패널이다.
+계산은 `SmoothMesh`, `SmoothMeshImplicit`, `DiffuseMesh`, `OffsetMesh`, `OffsetMeshImplicit`에 있다. 도구는 `SmoothTool`, `OffsetTool`이고 설정은 `SmoothToolSettings`, `OffsetToolSettings`다(구현, 빌드 전). 모듈이 목록 `MeshToolRegistry`를 갖고(`MeshModelingToolsModuleApi`) 시작할 때 이 둘을 올린다.
 
 ## 4.4 시험과 확인
 
 - 확장: 등록 전에 연 창, 뗀 뒤의 창, 만들기 실패, 저장을 막음. 닫기 물음 둘이 겹칠 때의 모든 답, 버리기를 고른 뒤 끝내기가 취소됨. 저장 뒤 같은 도구가 다시 켜짐(성공, 실패, 끊긴 참조를 물은 뒤 그만둠). 모두 저장은 도구와 남은 변경을 그대로 둠.
 - 패널: 묶음 고르기, 빈 묶음 숨김, 단추의 켜짐, 도구를 바꿀 때 설정이 바뀜, 나뉜 단추의 두 답.
 - 도구: 평평한 면과 공에서 정점의 자리, 경계, 여러 이음매. 수락 뒤 쿠킹까지.
-- 화면: `RocksStrata` self-test가 도구를 켜고, 고치고, 수락하고, 되돌린 네 장면을 찍는다. push 전에 직접 본다.
+- 화면: `RocksStrata` self-test가 Smooth로 네 장면을 찍는다(`SkeletalMeshModelingSelfCheck`): 도구를 고르기 전 `SkeletalMeshToolbox.ppm`, 결과가 나온 도구 `SkeletalMeshToolActive.ppm`, 도구만 끝낸 뒤 `SkeletalMeshToolAccepted.ppm`, 되돌린 뒤 `SkeletalMeshToolUndone.ppm`. 에셋에 적용하고 되돌리는 것도 본다. 창의 검사가 `MeshEditorExtension::SelfCheck`로 부른다. push 전에 직접 본다.

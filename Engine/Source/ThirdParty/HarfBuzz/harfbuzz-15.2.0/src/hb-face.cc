@@ -103,7 +103,20 @@ DEFINE_NULL_INSTANCE (hb_face_t) =
   1000, /* upem */
   0,    /* num_glyphs */
 
-  /* Zero for the rest is fine. */
+  nullptr, /* reference_table_func */
+  nullptr, /* user_data */
+  nullptr, /* destroy */
+
+  nullptr, /* get_table_tags_func */
+  nullptr, /* get_table_tags_user_data */
+  nullptr, /* get_table_tags_destroy */
+
+  {}, /* data */
+  {}, /* table */
+#ifndef HB_NO_SHAPER
+  {}, /* shape_plans */
+  {}, /* last_shape_plan */
+#endif
 };
 
 

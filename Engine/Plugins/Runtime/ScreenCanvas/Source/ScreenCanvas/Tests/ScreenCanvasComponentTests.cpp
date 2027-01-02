@@ -325,6 +325,7 @@ struct MarkBench {
         return answer;
     }
 
+    CanvasSettings settings;
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
