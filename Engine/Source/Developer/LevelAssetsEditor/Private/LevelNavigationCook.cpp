@@ -4,7 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <LevelAssets/LevelBody.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <WorldBody/WorldBody.h>
 

@@ -67,8 +67,8 @@ RegisterLevelNodeTags(AssetTypeHookTable& table, TypeId nodeType,
 //                                    encoded.nodes.View(), tags);
 //
 // 오류: 키가 LevelReservedTagPrefix·PrefabReservedTagPrefix·AssetBundleTagPrefix로 시작하거나
-// LevelLightingDataTagKey임 InvalidArgument(레벨·패키지 저장이 내는 태그와 섞인다), hook·타입 조회
-// 오류(모두 Error 로그), 할당 실패.
+// LevelLightingDataTagKey나 LevelHlodDataTagKey임 InvalidArgument(레벨·패키지 저장이 내는 태그와
+// 섞인다), hook·타입 조회 오류(모두 Error 로그), 할당 실패.
 ROCKS_LEVELASSETSEDITOR_API Result<void>
 CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable& table,
                      ObjectRegistry& registry, const ObjectAccessContext& access,

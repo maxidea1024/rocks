@@ -66,6 +66,13 @@ Result<Array<WorldLayerType>> TryoutCellSource::MakeLayerTypes(Allocator& alloca
     return copied ? Out::Success(Move(types)) : Out::Failure(copied.Error());
 }
 
+Result<Array<StreamingGrid>> TryoutCellSource::MakeHlodGrids(Allocator& allocator) noexcept {
+    using Out = Result<Array<StreamingGrid>>;
+    Array<StreamingGrid> grids(allocator);
+    auto copied = grids.TryAppend(cells_.hlodGrids.View());
+    return copied ? Out::Success(Move(grids)) : Out::Failure(copied.Error());
+}
+
 Optional<Color> TryoutCellSource::DebugLayerColor(uint16 layer) const noexcept {
     return layer < body_.streaming.layers.Size()
                ? Optional<Color>(body_.streaming.layers[layer].debugColor)

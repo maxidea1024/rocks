@@ -1,6 +1,7 @@
 #include <Renderer/VirtualShadowMeshDraws.h>
 
 #include <Core/Algorithms.h>
+#include <Platform/PlatformMath.h>
 #include <RenderData/RenderInstanceLods.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/InstanceLodSelection.h>
@@ -55,22 +56,25 @@ usize FindViewRow(Span<const VirtualShadowViewRow> rows, const VirtualShadowView
 
 } // namespace virtual_shadow_mesh_draws
 
-VirtualShadowMeshDraws::VirtualShadowMeshDraws(Allocator& allocator) noexcept
-    : allocator_(&allocator), draws_(allocator), lists_(allocator), candidates_(allocator),
-      lights_(allocator), cameras_(allocator), parts_(allocator), rows_(allocator),
-      viewRows_(allocator) {
+VirtualShadowMeshDraws::VirtualShadowMeshDraws(Allocator& allocator, uint32 maxRuns) noexcept
+    : allocator_(&allocator), draws_(allocator), lists_(allocator), runs_(allocator, maxRuns),
+      groups_(allocator), lights_(allocator), cameras_(allocator), parts_(allocator),
+      slots_(allocator), rows_(allocator), viewRows_(allocator) {
 }
 
 void VirtualShadowMeshDraws::Begin(const Vec3d& camera) noexcept {
     camera_ = camera;
     draws_.Clear();
     lists_.Clear();
-    candidates_.Clear();
+    runs_.Clear();
+    groups_.Clear();
     lights_.Clear();
     cameras_.Clear();
     parts_.Clear();
+    slots_.Clear();
     rows_.Clear();
     viewRows_.Clear();
+    overflowed_ = false;
 }
 
 Result<void> VirtualShadowMeshDraws::AddLight(const VirtualShadowMapList& maps, uint32 light,
@@ -82,7 +86,6 @@ Result<void> VirtualShadowMeshDraws::AddLight(const VirtualShadowMapList& maps, 
     }
 
     const uint32 number = static_cast<uint32>(lights_.Size());
-    const uint32 first = static_cast<uint32>(candidates_.Size());
     VirtualShadowMeshLight entry;
     entry.firstMap = maps.FirstMap(light);
     entry.firstCamera = static_cast<uint32>(cameras_.Size());
@@ -101,36 +104,28 @@ Result<void> VirtualShadowMeshDraws::AddLight(const VirtualShadowMapList& maps, 
         return pushed;
     }
 
-    if (auto reserved = candidates_.TryEnsureCapacity(
-            candidates_.Size() + casters.MeshCasters().Size() + casters.TerrainRows().Size());
-        !reserved) {
-        return reserved;
-    }
-
-    for (const VirtualShadowCaster& caster : casters.MeshCasters()) {
-        (void)candidates_.TryPushBack(
-            VirtualShadowMeshCandidate{caster.row, number, caster.maps, 0, 0});
-    }
-
     for (const VirtualShadowMeshRow& row : casters.MeshRows()) {
-        const InstanceGroupLods* const group = lods != nullptr ? lods->Find(row.row) : nullptr;
-        if (group != nullptr) {
-            SetLodOrders(row, first + row.first, *lods, *group);
-        }
-
-        if (auto pushed = parts_.TryPushBack(Part{row.row, view, false, first + row.first,
-                                                  row.upright, row.mirrored, group != nullptr});
-            !pushed) {
-            return pushed;
+        if (auto added = AddMeshRow(row, casters, number, view, lods); !added) {
+            return added;
         }
     }
 
     for (const VirtualShadowTerrainRow& row : casters.TerrainRows()) {
-        const uint32 candidate = static_cast<uint32>(candidates_.Size());
-        (void)candidates_.TryPushBack(
-            VirtualShadowMeshCandidate{row.caster.row, number, row.caster.maps, 0, 0});
-        if (auto pushed = parts_.TryPushBack(Part{row.row, view, true, candidate, 1, 0, false});
-            !pushed) {
+        Part part;
+        part.row = row.row;
+        part.view = view;
+        part.terrain = true;
+        part.light = number;
+        part.flags = row.caster.row & ~polyte_layout::PolyteRowMask;
+        part.slots = ElementRange{static_cast<uint32>(slots_.Size()), 1};
+        part.instances = 1;
+        auto pushed = slots_.TryPushBack(
+            PartSlots{row.caster.row & polyte_layout::PolyteRowMask, row.caster.maps, 1});
+        if (pushed) {
+            pushed = parts_.TryPushBack(part);
+        }
+
+        if (!pushed) {
             return pushed;
         }
     }
@@ -138,40 +133,51 @@ Result<void> VirtualShadowMeshDraws::AddLight(const VirtualShadowMapList& maps, 
     return Result<void>::Success();
 }
 
-void VirtualShadowMeshDraws::SetLodOrders(const VirtualShadowMeshRow& row, uint32 first,
-                                          const InstanceLodSelection& lods,
-                                          const InstanceGroupLods& group) noexcept {
-    const uint32 count = row.upright + row.mirrored;
-    for (uint32 index = 0; index < count; ++index) {
-        VirtualShadowMeshCandidate& candidate = candidates_[first + index];
-        const uint32 gpuRow = candidate.row & polyte_layout::PolyteRowMask;
-        candidate.firstDraw = lods.OrderOf(group, gpuRow - row.firstGpuRow);
-    }
-}
+Result<void> VirtualShadowMeshDraws::AddMeshRow(const VirtualShadowMeshRow& row,
+                                                const VirtualShadowCasters& casters, uint32 light,
+                                                uint32 view,
+                                                const InstanceLodSelection* lods) noexcept {
+    using platform::PlatformMath;
+    const Span<const VirtualShadowMeshChunk> chunks =
+        casters.MeshChunks().Slice(row.firstChunk, row.chunkCount);
+    const InstanceGroupLods* const group = lods != nullptr ? lods->Find(row.row) : nullptr;
+    for (uint64 orders = group != nullptr ? group->lodMask : 1u; orders != 0;
+         orders &= orders - 1) {
+        const uint32 order = static_cast<uint32>(PlatformMath::CountTrailingZeros64(orders));
+        for (uint32 side = 0; side < 2; ++side) {
+            Part part;
+            part.row = row.row;
+            part.view = view;
+            part.mirrored = side != 0;
+            part.lod = order;
+            part.light = light;
+            part.flags = row.flags;
+            part.slots.first = static_cast<uint32>(slots_.Size());
+            for (const VirtualShadowMeshChunk& chunk : chunks) {
+                uint64 slots = part.mirrored ? chunk.mirrored : chunk.upright;
+                if (slots != 0 && group != nullptr) {
+                    slots &= lods->SlotsOf(*group, chunk.chunk, order);
+                }
 
-// 물체 하나가 쓰는 LOD마다 행 하나를 rows_에 붙인다.
-Result<void> VirtualShadowMeshDraws::AppendRows(const Part& part) noexcept {
-    ShadowRowDraws rows[RenderMaxInstanceLods];
-    if (part.selectsLods) {
-        for (uint32 index = 0; index < part.upright + part.mirrored; ++index) {
-            ShadowRowDraws& row = rows[candidates_[part.first + index].firstDraw];
-            (index < part.upright ? row.upright : row.mirrored) += 1;
-        }
-    } else {
-        rows[0].upright = part.upright;
-        rows[0].mirrored = part.mirrored;
-    }
+                if (slots == 0) {
+                    continue;
+                }
 
-    for (uint32 lod = 0; lod < RenderMaxInstanceLods; ++lod) {
-        ShadowRowDraws& row = rows[lod];
-        if (row.upright + row.mirrored == 0) {
-            continue;
-        }
+                if (auto pushed =
+                        slots_.TryPushBack(PartSlots{chunk.firstGpuRow, chunk.maps, slots});
+                    !pushed) {
+                    return pushed;
+                }
 
-        row.row = part.row;
-        row.lod = lod;
-        if (auto pushed = rows_.TryPushBack(row); !pushed) {
-            return pushed;
+                part.instances += static_cast<uint32>(PlatformMath::PopCount64(slots));
+            }
+
+            part.slots.count = static_cast<uint32>(slots_.Size()) - part.slots.first;
+            if (part.slots.count != 0) {
+                if (auto pushed = parts_.TryPushBack(part); !pushed) {
+                    return pushed;
+                }
+            }
         }
     }
 
@@ -186,8 +192,12 @@ Result<void> VirtualShadowMeshDraws::BuildRows(const RenderScene& scene) noexcep
             continue;
         }
 
-        if (auto appended = AppendRows(part); !appended) {
-            return appended;
+        ShadowRowDraws row;
+        row.row = part.row;
+        row.lod = part.lod;
+        (part.mirrored ? row.mirrored : row.upright) = part.instances;
+        if (auto pushed = rows_.TryPushBack(row); !pushed) {
+            return pushed;
         }
     }
 
@@ -294,9 +304,50 @@ VirtualShadowMeshDraws::BuildViewRows(const RenderScene& scene,
     return Result<void>::Success();
 }
 
+ElementRange VirtualShadowMeshDraws::DrawsOf(const RenderScene& scene,
+                                             const Part& part) const noexcept {
+    using namespace virtual_shadow_mesh_draws;
+    if (DependsOnView(scene, part.row, part.terrain)) {
+        const VirtualShadowViewRow key{part.view, part.terrain, part.row, ElementRange{}};
+        return viewRows_[FindViewRow(viewRows_.View(), key)].draws;
+    }
+
+    usize at = FindRow(rows_.View(), part.row);
+    while (rows_[at].lod != part.lod) {
+        ++at;
+    }
+
+    return part.mirrored ? rows_[at].mirroredDraws : rows_[at].uprightDraws;
+}
+
+// 그릴 것이 있는 Part마다 갈래 하나와 그 인스턴스의 구간을 낸다.
+Result<void> VirtualShadowMeshDraws::BuildRuns(const RenderScene& scene) noexcept {
+    for (const Part& part : parts_) {
+        const ElementRange list = DrawsOf(scene, part);
+        if (list.count == 0) {
+            continue;
+        }
+
+        const uint32 group = static_cast<uint32>(groups_.Size());
+        if (auto pushed = groups_.TryPushBack(
+                VirtualShadowMeshGroup{part.flags, part.light, list.first, list.count});
+            !pushed) {
+            return pushed;
+        }
+
+        for (const PartSlots& chunk : slots_.View().Slice(part.slots.first, part.slots.count)) {
+            if (auto added = runs_.AddSlots(chunk.firstGpuRow, chunk.slots, group, chunk.maps);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return runs_.Finish();
+}
+
 Result<void> VirtualShadowMeshDraws::Finish(const RenderScene& scene,
                                             const VirtualShadowViewSources& sources) noexcept {
-    using namespace virtual_shadow_mesh_draws;
     if (parts_.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -306,44 +357,21 @@ Result<void> VirtualShadowMeshDraws::Finish(const RenderScene& scene,
         built = BuildViewRows(scene, sources);
     }
 
+    if (built) {
+        built = BuildRuns(scene);
+        if (!built && built.Error() == ErrorCode::CapacityExceeded) {
+            runs_.Clear();
+            groups_.Clear();
+            overflowed_ = true;
+            return Result<void>::Success();
+        }
+    }
+
     if (!built) {
         Begin(camera_);
-        return built;
     }
 
-    // 목록이 빈 인스턴스를 빼며 앞으로 당긴다. parts_의 구간은 이어져 있고 차례대로다.
-    usize kept = 0;
-    // LOD의 순번마다의 목록이다. 지형과 입자는 첫 칸만 쓴다. 후보의 순번은 rows_에 반드시 있다.
-    ElementRange upright[RenderMaxInstanceLods];
-    ElementRange mirrored[RenderMaxInstanceLods];
-    for (const Part& part : parts_) {
-        if (DependsOnView(scene, part.row, part.terrain)) {
-            const VirtualShadowViewRow key{part.view, part.terrain, part.row, ElementRange{}};
-            upright[0] = viewRows_[FindViewRow(viewRows_.View(), key)].draws;
-        } else {
-            for (usize at = FindRow(rows_.View(), part.row);
-                 at < rows_.Size() && rows_[at].row == part.row; ++at) {
-                upright[rows_[at].lod] = rows_[at].uprightDraws;
-                mirrored[rows_[at].lod] = rows_[at].mirroredDraws;
-            }
-        }
-
-        for (uint32 index = 0; index < part.upright + part.mirrored; ++index) {
-            VirtualShadowMeshCandidate candidate = candidates_[part.first + index];
-            const ElementRange& list =
-                (index < part.upright ? upright : mirrored)[candidate.firstDraw];
-            if (list.count == 0) {
-                continue;
-            }
-
-            candidate.firstDraw = list.first;
-            candidate.drawCount = list.count;
-            candidates_[kept++] = candidate;
-        }
-    }
-
-    (void)candidates_.TryResize(kept);
-    return Result<void>::Success();
+    return built;
 }
 
 } // namespace rocks::render

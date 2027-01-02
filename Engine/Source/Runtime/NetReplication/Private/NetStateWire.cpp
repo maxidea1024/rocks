@@ -61,6 +61,11 @@ NetStateHeader ReadStateHeader(NetBitReader& reader) noexcept {
     return header;
 }
 
+uint32 MostFieldMaskBits(uint32 count) noexcept {
+    // 번호를 늘어놓는 것은 이보다 짧을 때만 쓴다.
+    return count <= RawMaskFields ? count : MaskFormBits + count;
+}
+
 void WriteFieldMask(NetBitWriter& writer, const NetFieldMask& mask, uint32 count) noexcept {
     ROCKS_ASSERT(count != 0 && count <= NetMaxSchemaFields);
     if (count <= RawMaskFields) {

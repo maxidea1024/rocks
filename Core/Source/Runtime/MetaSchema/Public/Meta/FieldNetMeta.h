@@ -38,6 +38,9 @@ struct FieldNetMeta {
     bool predicted = false;
     // struct 필드의 멤버마다 변경 bit를 따로 준다(NetSplit).
     bool split = false;
+    // struct 필드의 갱신에서 상대가 이미 가진 멤버를 뺀다(NetDelta, 7.72절). 받는 쪽에서는 언제나
+    // struct 하나로 바뀐다.
+    bool delta = false;
     // NetRange가 있다. 정수는 integer…, 실수는 real… 칸을 쓴다.
     bool hasRange = false;
     // 선언한 클래스의 복제 필드 가운데 선언 순서다. 필드 번호를 정한다(기반 클래스의 필드가 앞).

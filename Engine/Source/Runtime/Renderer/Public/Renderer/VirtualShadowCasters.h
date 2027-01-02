@@ -19,6 +19,7 @@ class WorkerScheduler;
 namespace rocks::render {
 
 class RenderScene;
+class RowInstances;
 class TerrainPolyteChoice;
 class VirtualShadowSceneState;
 struct RenderViewResult;
@@ -44,15 +45,28 @@ struct VirtualShadowCaster {
     uint32 maps = 0;
 };
 
-// 보통 메시로 그리는 장면 행 하나의 인스턴스다. MeshCasters의 first부터 upright개는 행의 컬 방향
-// 그대로 그리고, 그 뒤 mirrored개는 뒤집어 그린다(묶음에서 local 행렬식이 음수인 것).
+// 보통 메시로 그리는 인스턴스의 chunk 하나다(Docs/Design/VirtualShadows 14.4절). 그릴 자리가 하나는
+// 있다. 낱개 메시는 자리가 하나인 chunk다.
+struct VirtualShadowMeshChunk {
+    // 자리 0의 GPU Scene 행이다.
+    uint32 firstGpuRow = 0;
+    // 묶음 안 chunk 번호다.
+    uint32 chunk = 0;
+    // 그 광원의 맵 가운데 닿는 것의 bit다.
+    uint32 maps = 0;
+    // 행의 컬 방향 그대로 그리는 자리와, 뒤집어 그리는 자리(묶음에서 local 행렬식이 음수인 것)다.
+    uint64 upright = 0;
+    uint64 mirrored = 0;
+};
+
+// 보통 메시로 그리는 장면 행 하나다.
 struct VirtualShadowMeshRow {
     uint32 row = 0;
-    uint32 first = 0;
-    uint32 upright = 0;
-    uint32 mirrored = 0;
-    // 행의 첫 GPU Scene 행이다. 묶음의 자리는 이만큼 뺀 값이다.
-    uint32 firstGpuRow = 0;
+    // 모든 인스턴스가 함께 쓰는 culling 후보의 플래그(Shared/PolyteCullLayout.h)다.
+    uint32 flags = 0;
+    // MeshChunks의 범위다.
+    uint32 firstChunk = 0;
+    uint32 chunkCount = 0;
 };
 
 // 그림자를 드리우는 지형 component 하나다. 늘 인스턴스 하나다.
@@ -120,9 +134,9 @@ public:
         return meshRows_.View();
     }
 
-    // MeshRows의 인스턴스다. 플래그의 뜻은 Polyte와 같다.
-    Span<const VirtualShadowCaster> MeshCasters() const noexcept {
-        return meshCasters_.View();
+    // MeshRows의 인스턴스다.
+    Span<const VirtualShadowMeshChunk> MeshChunks() const noexcept {
+        return meshChunks_.View();
     }
 
     // 지형으로 그리는 component다(행의 오름차순). 머티리얼은 아직 보지 않았다.
@@ -146,6 +160,8 @@ private:
                             const VirtualShadowCasterRules& rules,
                             Span<const uint32> rows) noexcept;
     Result<void> Append(const Row& entry) noexcept;
+    Result<void> AppendPolyte(const Row& entry, const RowInstances& drawn, uint32 flags) noexcept;
+    Result<void> AppendMesh(const Row& entry, const RowInstances& drawn, uint32 flags) noexcept;
     Result<void> SelectTerrain(Span<const VirtualShadowMap> maps,
                                const VirtualShadowCasterRules& rules) noexcept;
 
@@ -162,7 +178,7 @@ private:
     Array<uint32> polyteRows_;
     Array<VirtualShadowCaster> polyteCasters_;
     Array<VirtualShadowMeshRow> meshRows_;
-    Array<VirtualShadowCaster> meshCasters_;
+    Array<VirtualShadowMeshChunk> meshChunks_;
     Array<VirtualShadowTerrainRow> terrainRows_;
     bool hasDeforming_ = false;
 };

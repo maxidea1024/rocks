@@ -27,6 +27,8 @@ struct VirtualShadowTestPage {
     rocks::uint32 state = 0;
     // 받는 곳 mask로 거른 층에서 그렸다고 믿을 칸의 bit(y × 8 + x)다. 나머지 칸은 견주지 않는다.
     rocks::uint64 cells = rocks::NumericLimits<rocks::uint64>::Max();
+    // 이 프레임에 요청한 페이지다.
+    bool requested = true;
 
     // 페이지의 texel (x, y)를 견줄 수 있는가다.
     bool IsLit(rocks::uint32 x, rocks::uint32 y) const noexcept {

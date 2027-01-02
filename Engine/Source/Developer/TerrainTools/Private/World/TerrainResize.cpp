@@ -125,6 +125,14 @@ private:
                     return set;
                 }
 
+                if (auto set = target.SetIncludeInHlod(source.IncludesInHlod()); !set) {
+                    return set;
+                }
+
+                if (auto set = target.SetHlodLayer(source.HlodLayer()); !set) {
+                    return set;
+                }
+
                 return target.SetLabel(source.Label());
             });
         });

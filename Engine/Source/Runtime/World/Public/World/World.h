@@ -930,8 +930,8 @@ public:
     void SetKeepsPlacedNetActors(bool keeps) noexcept;
 
     // 같은 레벨인지를 다른 컴퓨터와 견주는 값이다. 레벨 인스턴스 Guid, 레벨 에셋, 스트리밍 셀
-    // 번호에서 유도한다. 에셋도 인스턴스 Guid도 없거나(코드로 만든 Level) 이 World의 Level이
-    // 아니면 빈 Guid다.
+    // 번호에서 유도한다. 에셋도 인스턴스 Guid도 없거나(코드로 만든 Level), 편입할 때
+    // LevelAdoptOptions::hasNetKey를 껐거나, 이 World의 Level이 아니면 빈 Guid다.
     Guid GetLevelNetKey(ObjectHandle level) const noexcept;
 
     // level의 명단과 그 부분이다. LevelChange::AdoptionFinished부터 Entity ID 순이고 그 뒤로 항목이
@@ -3897,6 +3897,8 @@ private:
         int32 streamingCell = NoStreamingCell;
         // 저장한 navmesh에 든 셀인지다(편입 옵션 — 셀이 아니면 참).
         bool baseNavigation = true;
+        // 다른 컴퓨터와 견줄 key를 갖는지다(편입 옵션). GetLevelNetKey만 본다.
+        bool hasNetKey = true;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
         // 편입 때 받은 구운 조명 결과다(없으면 null).

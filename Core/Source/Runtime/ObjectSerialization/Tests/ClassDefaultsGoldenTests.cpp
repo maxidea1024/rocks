@@ -35,7 +35,8 @@ namespace {
 // NetReplication NW6c, 2026-12-26 ReplicatedPlace·ReplicatedLinksChild 추가 — NetReplication
 // NW6d5, 2026-12-28 EditorButtonTarget·EditorButtonChild 추가 — Sparks EI13b,
 // 2026-12-30 RpcModel·RpcModelChild·RpcCommands·RpcEvents·ReplicatedBulk 추가 — NetReplication
-// NW7, 2027-01-01 SubobjectSoftOwner·SubobjectSoftPart 추가 — AssetSystem 5.8절).
+// NW7, 2027-01-01 SubobjectSoftOwner·SubobjectSoftPart 추가 — AssetSystem 5.8절,
+// 2027-01-02 ReplicatedMover 추가 — NetReplication NW10).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -275,6 +276,9 @@ constexpr const char* GoldenLines[] = {
     "790bd7d9-6cdb-4661-823a-05970a419dfd present "
     "7984d05ad1b75d3730de6084e69eb52c961c76a14da7c8263e97ff8f1fca2ca7 "
     "0b96f53333171f10ebcc64bbf51a604485661ac47e2cdb75d0d8e2416c156664",
+    "79679c95-3952-4757-9e07-95d15c14b736 present "
+    "9169b3ca7375f0fd7b6619a78ab7a280a62a7370fa03e5e55a7c5c126133cd10 "
+    "035c2fdb21a2f9f05fd23cea8f0ba5c71485c1f0ada67a55a8beb9d5c2ee9181",
     "797b0cf3-9593-4924-b652-0054e7e1cc74 present "
     "07468c5d71d323a282fa266d558f7466f183209c8b851617203ab0ad3f6916d5 "
     "3dd58fdc239bc8634c8515b2eec2b32d3a9959145d8dde6d623b7bc5ae8a01f2",

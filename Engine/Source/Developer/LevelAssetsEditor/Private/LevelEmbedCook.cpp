@@ -191,7 +191,7 @@ public:
 
         Log::Info(LogLevelEmbedCook,
                   "Level {Level} embeds {Instances} level instances of {Levels} levels",
-                  outer.entry->id.value, tasks_.Size(), state_.sources.Size());
+                  outer.entry->id.value, tasks_.Size(), state_.sourceIndices.Count());
         return Result<void>::Success();
     }
 
@@ -640,7 +640,9 @@ private:
         source.components.skipsBadRows = state_.components->skipsBadRows;
         AssetDiagnostic opened;
         opened.code = AssetDiagnosticCode::MissingDependency;
-        if (auto read = ReadSource(task.level, source, opened); !read) {
+        if (auto read = ReadLevelEmbedSource(task.level, state_.cookComponents, source,
+                                             sourceTable_, opened);
+            !read) {
             Log::Error(LogLevelEmbedCook,
                        "Level {Level} could not open level {Inner} to embed it (level instance "
                        "{Entity}): {Error}",
@@ -672,118 +674,6 @@ private:
 
         auto pushed = state_.sources.TryPushBack(Move(made.Value()));
         return pushed ? Result<void>::Success() : Forward(outer, pushed);
-    }
-
-    // 에디터 패키지에서 레벨의 값과 본문을 읽는다. opened에 실패의 진단 코드를 둔다.
-    Result<void> ReadSource(AssetId level, LevelEmbedSource& source,
-                            AssetDiagnostic& opened) noexcept {
-        CookContext& context = source.context;
-        if (context.index == nullptr || context.dependencies == nullptr) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        auto indexed = context.index->FindById(level);
-        if (!indexed) {
-            return Result<void>::Failure(indexed.Error());
-        }
-
-        context.entry = indexed.Value();
-        // 레벨 에셋은 편집기 패키지 Registry에 있다.
-        ObjectAccessScope scope(context.access);
-        auto package = context.dependencies->Open(level, &opened);
-        if (!package) {
-            return Result<void>::Failure(package.Error());
-        }
-
-        opened.code = AssetDiagnosticCode::CorruptPackage;
-        context.package = package.Value();
-        context.bulkSource = context.dependencies->BulkSource(level);
-        if (context.bulkSource == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        auto asset = context.registry->FindChild(context.access, package.Value(), StringView());
-        if (!asset) {
-            return Result<void>::Failure(asset.Error());
-        }
-
-        auto borrowed = context.registry->Resolve<LevelAsset>(context.access, asset.Value());
-        if (!borrowed) {
-            opened.code = AssetDiagnosticCode::TypeMismatch;
-            return Result<void>::Failure(borrowed.Error());
-        }
-
-        auto value = borrowed.Value().Get();
-        return value ? CopySource(*value.Value(), source) : Result<void>::Failure(value.Error());
-    }
-
-    Result<void> CopySource(const LevelAsset& level, LevelEmbedSource& source) noexcept {
-        auto stored = source.context.bulkSource->ReadBulk(level.body);
-        if (!stored) {
-            return Result<void>::Failure(stored.Error());
-        }
-
-        auto bytes = DecodeWorldBodyBytes(level.bodyCodec, level.bodyRawBytes, MaxLevelBodyBytes,
-                                          stored.Value(), source.body);
-        if (!bytes) {
-            return Result<void>::Failure(bytes.Error());
-        }
-
-        // 압축하지 않은 본문은 저장소의 span이라 다음 읽기까지만 산다.
-        if (bytes.Value().Data() != source.body.Data()) {
-            source.body.Clear();
-            if (auto copied = source.body.TryAppend(bytes.Value()); !copied) {
-                return copied;
-            }
-        }
-
-        sourceTable_.Clear();
-        if (state_.cookComponents) {
-            if (auto copied = CopyLevelComponentRows(level.componentData.View(), sourceTable_);
-                !copied) {
-                return copied;
-            }
-        } else {
-            NoteUncookedLevelComponentTypes(source.context, level.componentData.View());
-        }
-
-        for (const LevelEntityLevel& row : level.entityLevels) {
-            LevelEntityLevel copy(allocator_);
-            copy.entity = row.entity;
-            if (auto assigned = copy.level.TryAssign(row.level); !assigned) {
-                return assigned;
-            }
-
-            if (auto pushed = source.entities.TryPushBack(Move(copy)); !pushed) {
-                return pushed;
-            }
-        }
-
-        for (const WorldBodySubobject& row : level.bodySubobjects) {
-            if (auto pushed = source.subobjects.TryPushBack(row); !pushed) {
-                return pushed;
-            }
-        }
-
-        for (const WorldBodyType& row : level.bodyTypes) {
-            if (auto pushed = source.types.TryPushBack(row); !pushed) {
-                return pushed;
-            }
-        }
-
-#if ROCKS_WITH_EDITOR_DATA
-        if (auto copied = source.embedded.TryAppend(level.embeddedLevels.View()); !copied) {
-            return copied;
-        }
-
-        if (auto copied = source.standalone.TryAppend(level.standaloneLevels.View()); !copied) {
-            return copied;
-        }
-
-        return CopyStreamingDescriptors(level.streamingDescriptors.View(), source.descriptors);
-#else
-        return Result<void>::Success();
-#endif
     }
 
     Result<void> StripInner(CookContext& context, ObjectHandle inner) noexcept {

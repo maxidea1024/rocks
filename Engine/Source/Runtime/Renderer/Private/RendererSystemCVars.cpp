@@ -2,6 +2,7 @@
 
 #include <Config/CVar.h>
 #include <Core/Math/MathUtility.h>
+#include <RenderBase/PipelineCompiler.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
@@ -10,6 +11,7 @@
 
 #include "GlobalDistanceFieldCVars.h"
 #include "IndirectQualityCVars.h"
+#include "ShadowQualityCVars.h"
 #include "RadiaCVars.h"
 #include "RaySceneCVars.h"
 #include "IdleMovableShadowCVars.h"
@@ -249,6 +251,35 @@ constinit CVar<int32> PolyteMaxMicroTrianglesVar =
               "and grows up to this size.")
         .Range(1024, 1 << 28);
 
+constinit CVar<int32> PipelineHitchThresholdVar =
+    cvar::Var("render.pipeline.hitch_threshold_ms", 20)
+        .Help("Warn when creating a pipeline blocks the render lane for at least this many "
+              "milliseconds. 0 turns the warning off.")
+        .Range(0, 60'000);
+
+constinit CVar<bool> PipelineReportVar =
+    cvar::Var("render.pipeline.report", false)
+        .Help("Write the pipelines created so far, the time they blocked the render lane and the "
+              "slowest ones to the log once. Turn it off and on again to repeat.");
+
+constinit CVar<bool> PipelinePrewarmVar =
+    cvar::Var("render.pipeline_prewarm", PipelinePrewarmSettings{}.enabled)
+        .Help("Create pipelines on worker threads before the objects that need them are first "
+              "drawn (UE r.PSOPrecaching).");
+
+constinit CVar<int32> PipelinePrewarmThreadsVar =
+    cvar::Var("render.pipeline_prewarm.threads",
+              static_cast<int32>(PipelinePrewarmSettings{}.threads))
+        .Help("Number of threads that create pipelines. 0 uses three quarters of the hardware "
+              "threads. Read when the first pipeline is requested (UE "
+              "r.pso.PrecompileThreadPoolSize).")
+        .Range(0, static_cast<int32>(PipelineCompiler::MaxThreads));
+
+constinit CVar<bool> PipelinePrewarmRetryFailedVar =
+    cvar::Var("render.pipeline_prewarm.retry_failed", PipelinePrewarmSettings{}.retryFailed)
+        .Help("Forget the pipelines that could not be created once, so that they are tried "
+              "again. Turn it off and on again to repeat.");
+
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
         .Help("Let render graph resources whose lifetimes do not overlap share memory on devices "
@@ -344,7 +375,7 @@ constinit CVar<float> ObjectMaxStationaryDistanceVar =
         .Range(0.0f, 10000000.0f);
 
 constinit CVar<float> ObjectPreshadowResolutionFactorVar =
-    cvar::Var("render.shadow.object.preshadow_resolution_factor", 0.5f)
+    cvar::Var("render.shadow.object.preshadow_resolution_factor", 1.0f)
         .Help("Resolution of the static shadows an object receives, as a multiple of the "
               "resolution of its own shadow (UE r.Shadow.PreShadowResolutionFactor).")
         .Range(0.0f, 8.0f);
@@ -413,6 +444,12 @@ constinit CVar<float> FadeExponentVar =
         .Help("Rate at which small point and spot light shadows fade out (UE "
               "r.Shadow.FadeExponent).")
         .Range(0.0f, 16.0f);
+
+constinit CVar<float> CasterRadiusThresholdVar =
+    cvar::Var("render.shadow.caster_radius_threshold", 0.01f)
+        .Help("Objects that look smaller than this cast no shadow: bounding sphere radius divided "
+              "by the distance to the camera. 0 keeps every object (UE r.Shadow.RadiusThreshold).")
+        .Range(0.0f, 1.0f);
 
 constinit CVar<float> DistanceScaleVar =
     cvar::Var("render.shadow.distance_scale", 1.0f)
@@ -680,6 +717,7 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.minResolution = static_cast<uint32>(cvars::MinResolutionVar.Get());
     settings.fadeResolution = static_cast<uint32>(cvars::FadeResolutionVar.Get());
     settings.fadeExponent = cvars::FadeExponentVar.Get();
+    settings.casterRadiusThreshold = cvars::CasterRadiusThresholdVar.Get();
     settings.distanceScale = cvars::DistanceScaleVar.Get();
     settings.csmTransitionScale = cvars::CsmTransitionScaleVar.Get();
     settings.texelsPerPixel = cvars::TexelsPerPixelVar.Get();
@@ -763,6 +801,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         return registered;
     }
 
+    if (auto registered = RegisterShadowQualityCVars(context); !registered) {
+        return registered;
+    }
+
     return context.Register(
         cvars::OcclusionVar, cvars::ShadowQualityVar, cvars::PerObjectVar,
         cvars::ObjectDepthBiasVar, cvars::ObjectSlopeScaleDepthBiasVar,
@@ -776,17 +818,18 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::DistanceScaleVar, cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar,
         cvars::TexelsPerPixelPointVar, cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar,
         cvars::CsmSlopeScaleDepthBiasVar, cvars::CsmReceiverBiasVar, cvars::ShadowPolyteLodBiasVar,
-        cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar, cvars::SpotReceiverBiasVar,
-        cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar, cvars::PointSlopeScaleDepthBiasVar,
-        cvars::MaxSlopeScaleDepthBiasVar, cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar,
-        cvars::ReflectionCaptureMaxCountVar, cvars::ReflectionCaptureResolutionVar,
-        cvars::ReflectionCapturesPerFrameVar, cvars::ReflectionCaptureRuntimeModeVar,
-        cvars::ReflectionCaptureFadeInTimeVar, cvars::ReflectionCaptureSmoothBlendTimeVar,
-        cvars::RefractionBlurVar, cvars::RefractionBlurMaxScreenPercentVar,
-        cvars::RefractionBlurTemporalVar, cvars::RefractionBlurMaxLuminanceVar,
-        cvars::RefractionBlurDitheringVar, cvars::LayeredRoughRefractionVar,
-        cvars::LayeredRoughRefractionBlurScaleVar, cvars::RoughDiffuseVar, cvars::SsrQualityVar,
-        cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
+        cvars::CasterRadiusThresholdVar, cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar,
+        cvars::SpotReceiverBiasVar, cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar,
+        cvars::PointSlopeScaleDepthBiasVar, cvars::MaxSlopeScaleDepthBiasVar,
+        cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar, cvars::ReflectionCaptureMaxCountVar,
+        cvars::ReflectionCaptureResolutionVar, cvars::ReflectionCapturesPerFrameVar,
+        cvars::ReflectionCaptureRuntimeModeVar, cvars::ReflectionCaptureFadeInTimeVar,
+        cvars::ReflectionCaptureSmoothBlendTimeVar, cvars::RefractionBlurVar,
+        cvars::RefractionBlurMaxScreenPercentVar, cvars::RefractionBlurTemporalVar,
+        cvars::RefractionBlurMaxLuminanceVar, cvars::RefractionBlurDitheringVar,
+        cvars::LayeredRoughRefractionVar, cvars::LayeredRoughRefractionBlurScaleVar,
+        cvars::RoughDiffuseVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
+        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
         cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
         cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
         cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,
@@ -804,10 +847,12 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PolyteMaxCandidateClustersVar, cvars::PolyteMaxVisibleClustersVar,
         cvars::PolyteMaxMaterialClustersVar, cvars::PolyteSkinnedVar,
         cvars::PolyteMaterialOverridesVar, cvars::PolyteTessellationVar, cvars::PolyteDicingRateVar,
-        cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar, cvars::TransientAliasingVar,
-        cvars::VolumeLightmapMaxUploadVar, cvars::VolumeLightmapSampleRadiusVar,
-        cvars::VolumeLightmapSampleMinScreenVar, cvars::LightmapDensityIdealVar,
-        cvars::LightmapDensityMaxVar);
+        cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar,
+        cvars::PipelineHitchThresholdVar, cvars::PipelineReportVar, cvars::PipelinePrewarmVar,
+        cvars::PipelinePrewarmThreadsVar, cvars::PipelinePrewarmRetryFailedVar,
+        cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
+        cvars::VolumeLightmapSampleRadiusVar, cvars::VolumeLightmapSampleMinScreenVar,
+        cvars::LightmapDensityIdealVar, cvars::LightmapDensityMaxVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -895,6 +940,12 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.pathTracing = PathTracingSystemSettingsFromCVars();
     settings.virtualTexture = VirtualTextureSettingsFromCVars();
     settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
+    settings.pipelineCreation.hitchThresholdMs =
+        static_cast<uint32>(cvars::PipelineHitchThresholdVar.Get());
+    settings.pipelineCreation.report = cvars::PipelineReportVar.Get();
+    settings.pipelinePrewarm.enabled = cvars::PipelinePrewarmVar.Get();
+    settings.pipelinePrewarm.threads = static_cast<uint32>(cvars::PipelinePrewarmThreadsVar.Get());
+    settings.pipelinePrewarm.retryFailed = cvars::PipelinePrewarmRetryFailedVar.Get();
     settings.lightmapDensity.ideal = cvars::LightmapDensityIdealVar.Get();
     settings.lightmapDensity.max = cvars::LightmapDensityMaxVar.Get();
     settings.volumeLightmapMaxUploadKib =

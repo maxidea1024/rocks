@@ -142,6 +142,44 @@ public:
     ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedModel> model;
 };
 
+// 단위는 넷이다: 작은 둘(mode·crouched), location, facing, label.
+ROCKS_STRUCT()
+struct ReplicatedPose {
+    ROCKS_GENERATED_BODY()
+
+    explicit ReplicatedPose(Allocator& allocator) noexcept : label(allocator) {
+    }
+
+    ROCKS_PROPERTY(NetRange = "0..7") uint8 mode = 0;
+    ROCKS_PROPERTY(NetPrecision = 0.1) Vec3d location;
+    ROCKS_PROPERTY(NetBits = 10) Quatd facing;
+    ROCKS_PROPERTY() bool crouched = false;
+    ROCKS_PROPERTY(NetMaxCount = 16) String label;
+};
+
+// 단위는 둘이다. 문자열이 없어 작업으로 나눠 양자화한다.
+ROCKS_STRUCT()
+struct ReplicatedStep {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(NetPrecision = 0.1) Vec3d place;
+    ROCKS_PROPERTY() int32 count = 0;
+};
+
+// 바뀐 멤버만 싣는 필드를 둔다(NetDelta, 7.72절).
+ROCKS_CLASS()
+class ReplicatedMover : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedMover(Allocator& allocator) noexcept : pose(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, NetDelta) ReplicatedPose pose;
+    ROCKS_PROPERTY(Replicated, NetDelta) ReplicatedStep step;
+    ROCKS_PROPERTY(Replicated) int32 turns = 0;
+};
+
 // bit 멤버는 주소가 없어 복제할 수 없다.
 ROCKS_STRUCT()
 struct ReplicatedBits {
@@ -330,7 +368,7 @@ public:
     }
 
     ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Object> target;
-    ROCKS_PROPERTY(Replicated, Transient) ReplicatedSpot spot;
+    ROCKS_PROPERTY(Replicated, Transient, NetDelta) ReplicatedSpot spot;
 };
 
 // 없어질 때 게임 코드가 도는 원소다. 받은 값을 쓰는 동안 옛 원소가 없어진다.

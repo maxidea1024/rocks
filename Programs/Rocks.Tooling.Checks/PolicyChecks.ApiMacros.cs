@@ -101,6 +101,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetReplication/Private/NetRpcRates.h",
         "Engine/Source/Runtime/NetReplication/Private/NetRpcWire.h",
         "Engine/Source/Runtime/NetReplication/Private/NetSendOrder.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetStateTextParts.h",
         "Engine/Source/Runtime/NetReplication/Private/NetStateWire.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTokenTable.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
@@ -223,6 +224,8 @@ public static partial class PolicyChecks
         // 시험이 접속할 때 견주는 콘텐츠 해시를 칸마다 바꿔 본다(GameNetworking 6.69절 — EngineModular 링크).
         "Engine/Source/Developer/LevelAssetsEditor/Private/LevelContentHash.h",
         "Engine/Source/Developer/PrefabEditor/Private/PrefabContentHash.h",
+        // 시험이 셀 표를 쿠킹 없이 만들어 칸마다 어긋내 본다(WorldStreaming 3.12절 — EngineModular 링크).
+        "Engine/Source/Developer/LevelAssetsEditor/Private/StreamingCellTableBuilder.h",
         // 시험이 레벨 메시 묶기의 기록과 묶는 규칙, 명령 인수를 직접 돌린다(Prefab 35장 — EngineModular 링크).
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",
@@ -562,6 +565,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlumeRender/Private/PlumeParticleFrameBuilder.h",
         // 시험이 World 등록부 에셋 찾기와 Ribbon 정점 다시 만들기를 직접 부른다(Plume PU6 — 10.21절, EngineModular 링크).
         "Engine/Source/Runtime/PlumeRender/Private/PlumeRegistryAssetLookup.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRegistryAssetMeshInfo.h",
         "Engine/Source/Runtime/PlumeRender/Private/PlumeRibbonVertexUpdate.h",
         "Engine/Source/Runtime/Renderer/Private/RendererVirtualShadowDraws.h",
         "Engine/Source/Runtime/TextLayoutBackend/Private/TextLibraries.h",

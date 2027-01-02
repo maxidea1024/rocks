@@ -156,7 +156,7 @@ Result<void> VulkanDevice::CreateUploadRing(const DeviceDesc& desc) noexcept {
     // 업로드 ring(GX8): HOST_VISIBLE 버퍼 하나를 계속 map해 두고 구간을 나눠 쓴다.
     const uint64 ringBytes =
         desc.uploadRingBytes != 0 ? desc.uploadRingBytes : DefaultUploadRingBytes;
-    auto reset = ring_.Reset(ringBytes);
+    auto reset = ring_.Reset(ringBytes, desc.uploadRingBytes != 0 ? 0 : MaxUploadRingBytes);
     if (!reset) {
         return reset;
     }
@@ -188,17 +188,47 @@ Result<void> VulkanDevice::OpenUploadList() noexcept {
     upload_ = record.buffer;
     uploadRecord_ = picked.Value();
     uploadOpen_ = true;
-    bufferWriteCount_ = 0;
-    // 앞 제출이 아직 읽거나 쓰는 버퍼를 덮어쓰지 않게 한다(WAR·WAW). 이미지는 복사마다 layout
-    // 전이 barrier가 같은 일을 한다.
-    GlobalBarrier(functions_, upload_, EarlierUseStages, VK_ACCESS_TRANSFER_WRITE_BIT,
-                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    bufferAccessCount_ = 0;
+    // 앞 제출이 아직 읽거나 쓰는 버퍼를 덮어쓰지 않고(WAR·WAW), 앞 제출의 복사와 셰이더가 쓴 버퍼를
+    // 복사 원본으로 읽을 수 있게 한다(RAW). 이미지는 복사마다 layout 전이 barrier가 같은 일을 한다.
+    GlobalBarrier(functions_, upload_, EarlierUseStages,
+                  VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
     return Result<void>::Success();
 }
 
-// size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 소유 스레드는 쌓인 업로드를
-// 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나 그래도 없으면 전용
-// staging 버퍼를 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
+// 업로드 ring의 크기가 모자라면 기다리는 대신 키운다. 기다리면 소유 스레드가 GPU의 앞 프레임이 끝날
+// 때까지 멈춘다. 상한(MaxUploadRingBytes)에 닿은 뒤에만 기다린다.
+bool VulkanDevice::GrowUploadRing(uint64 size) noexcept {
+    const uint64 bytes = ring_.GrownCapacity(size);
+    if (bytes == 0 || !retired_.TryEnsureCapacity(retired_.Size() + 1)) {
+        return false;
+    }
+
+    VkBuffer grown = VK_NULL_HANDLE;
+    MemoryAllocation memory;
+    if (!CreateBufferWithMemory(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload, grown,
+                                memory)) {
+        return false;
+    }
+
+    Retired entry;
+    entry.buffer = ringBuffer_;
+    entry.memory = ringMemory_;
+    entry.fenceValue = ring_.NewestFence();
+    entry.uploadPending = ring_.HasOpenAllocations();
+    auto pushed = retired_.TryPushBack(Move(entry));
+    (void)pushed;
+    ringBuffer_ = grown;
+    ringMemory_ = memory;
+    ring_.Grow(bytes);
+    return true;
+}
+
+// size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 키운다. 더 키울 수 없으면 소유
+// 스레드는 쌓인 업로드를 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나
+// 그래도 없으면 전용 staging 버퍼를 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
 Result<VulkanDevice::UploadSpace> VulkanDevice::StageUpload(uint64 size) noexcept {
     for (;;) {
         PollCompleted();
@@ -209,7 +239,13 @@ Result<VulkanDevice::UploadSpace> VulkanDevice::StageUpload(uint64 size) noexcep
                 UploadSpace{ringBuffer_, offset.Value(), ringMemory_.mapped + offset.Value()});
         }
 
-        if (offset.Error() != ErrorCode::CapacityExceeded || !ownership_.IsOwner()) {
+        if (offset.Error() == ErrorCode::CapacityExceeded && GrowUploadRing(size)) {
+            continue;
+        }
+
+        // ring보다 크면 비워도 들어가지 않는다.
+        if (offset.Error() != ErrorCode::CapacityExceeded || size > ring_.Capacity() ||
+            !ownership_.IsOwner()) {
             break;
         }
 
@@ -259,35 +295,80 @@ Result<VulkanDevice::UploadSpace> VulkanDevice::StageUpload(uint64 size) noexcep
     return Result<UploadSpace>::Success(space);
 }
 
-void VulkanDevice::RecordBufferCopy(VkBuffer source, uint64 sourceOffset, VkBuffer target,
-                                    uint64 targetOffset, uint64 size) noexcept {
-    // 같은 묶음의 복사끼리는 순서가 없다. 앞 복사가 쓴 구간을 다시 쓰거나(WAW) 원본으로 읽으면(RAW,
-    // 초기 데이터를 올린 직후의 ReadBuffer 등) 그 사이에 barrier를 둔다.
-    const auto overlapping = [this](VkBuffer buffer, uint64 begin, uint64 end) noexcept {
-        for (uint32 index = 0; index < bufferWriteCount_; ++index) {
-            const BufferWrite& write = bufferWrites_[index];
-            if (write.buffer == buffer && begin < write.end && write.begin < end) {
+void VulkanDevice::TrackBufferWrite(VkBuffer target, uint64 offset, uint64 size, VkBuffer source,
+                                    uint64 sourceOffset) noexcept {
+    // 같은 묶음의 복사끼리는 순서가 없다. 앞 복사가 쓴 구간을 다시 쓰거나(WAW), 앞 복사가 읽은
+    // 구간을 쓰거나(WAR), 앞 복사가 쓴 구간을 원본으로 읽으면(RAW, 초기 데이터를 올린 직후의
+    // ReadBuffer 등) 그 사이에 barrier를 둔다.
+    const auto overlapping = [this](VkBuffer buffer, uint64 begin, uint64 end,
+                                    bool reads) noexcept {
+        for (uint32 index = 0; index < bufferAccessCount_; ++index) {
+            const TrackedBufferAccess& access = bufferAccesses_[index];
+            if (access.buffer == buffer && begin < access.end && access.begin < end &&
+                (access.write || reads)) {
                 return true;
             }
         }
 
         return false;
     };
-    if (bufferWriteCount_ == MaxTrackedBufferWrites ||
-        overlapping(target, targetOffset, targetOffset + size) ||
-        overlapping(source, sourceOffset, sourceOffset + size)) {
-        GlobalBarrier(functions_, upload_, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                      VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                      VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
-        bufferWriteCount_ = 0;
+    if (bufferAccessCount_ == MaxTrackedBufferAccesses ||
+        overlapping(target, offset, offset + size, true) ||
+        (source != VK_NULL_HANDLE &&
+         overlapping(source, sourceOffset, sourceOffset + size, false))) {
+        SeparateBufferCopies();
     }
 
-    bufferWrites_[bufferWriteCount_++] = {target, targetOffset, targetOffset + size};
+    bufferAccesses_[bufferAccessCount_++] = {target, offset, offset + size, true};
+}
+
+void VulkanDevice::TrackBufferRead(VkBuffer source, uint64 offset, uint64 size) noexcept {
+    // 적을 자리가 없으면 지금 barrier를 둔다. 그러면 이 읽기도 뒤 복사보다 앞선다.
+    if (bufferAccessCount_ == MaxTrackedBufferAccesses) {
+        SeparateBufferCopies();
+        return;
+    }
+
+    bufferAccesses_[bufferAccessCount_++] = {source, offset, offset + size, false};
+}
+
+void VulkanDevice::SeparateBufferCopies() noexcept {
+    GlobalBarrier(functions_, upload_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+    bufferAccessCount_ = 0;
+}
+
+void VulkanDevice::RecordBufferCopy(VkBuffer source, uint64 sourceOffset, VkBuffer target,
+                                    uint64 targetOffset, uint64 size) noexcept {
+    TrackBufferWrite(target, targetOffset, size, source, sourceOffset);
     VkBufferCopy region = {};
     region.srcOffset = sourceOffset;
     region.dstOffset = targetOffset;
     region.size = size;
     functions_.vkCmdCopyBuffer(upload_, source, target, 1, &region);
+}
+
+Result<void> VulkanDevice::RecordBufferZero(VkBuffer target, uint64 size) noexcept {
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    // vkCmdFillBuffer는 4 byte 단위다. 끝에 남는 것은 복사로 채운다.
+    const uint64 filled = size - size % 4;
+    if (filled != 0) {
+        TrackBufferWrite(target, 0, filled, VK_NULL_HANDLE, 0);
+        functions_.vkCmdFillBuffer(upload_, target, 0, filled, 0);
+    }
+
+    if (filled == size) {
+        return Result<void>::Success();
+    }
+
+    const uint8 zeros[4] = {};
+    return RecordBufferUpload(target, filled,
+                              Span<const uint8>(zeros, static_cast<usize>(size - filled)));
 }
 
 Result<void> VulkanDevice::RecordBufferUpload(VkBuffer target, uint64 offset,
@@ -636,6 +717,35 @@ Result<void> VulkanDevice::UploadTextureFromStaging(TextureHandle handle, uint32
     const auto* block = static_cast<const StagingBlock*>(memory.Value().resource);
     const uint64 offsets[2] = {offset, 0};
     RecordTextureCopy(copy, mipLevel, block->buffer, offsets, false);
+    return Result<void>::Success();
+}
+
+Result<void> VulkanDevice::UploadBufferFromBuffer(BufferHandle destination,
+                                                  uint64 destinationOffset, BufferHandle source,
+                                                  uint64 sourceOffset, uint64 size) noexcept {
+    platform::LockGuard lock(gate_);
+    const BufferRecord* to = buffers_.Find(destination.slot);
+    const BufferRecord* from = buffers_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckBufferCopy(to->desc, destinationOffset, from->desc, sourceOffset, size);
+    if (!valid) {
+        return valid;
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    RecordBufferCopy(from->buffer, sourceOffset, to->buffer, destinationOffset, size);
+    TrackBufferRead(from->buffer, sourceOffset, size);
     return Result<void>::Success();
 }
 

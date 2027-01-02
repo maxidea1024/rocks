@@ -15,6 +15,7 @@
 #include <Renderer/MiniFont.h>
 #include <Renderer/LayeredVisualizeLabels.h>
 #include <Renderer/PolyteVisualizeLabels.h>
+#include <Renderer/VirtualShadowVisualizeLabels.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
@@ -2831,6 +2832,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         motionView != nullptr && motionView->motionBlur != nullptr && !chain.gammaOnly;
     const bool visualizeReprojection = motionView != nullptr && motionView->reprojection;
     const bool visualizePolyte = chain.polyteVisualization != nullptr && !chain.gammaOnly;
+    const bool visualizeVirtualShadow =
+        chain.virtualShadowVisualization != nullptr && !chain.gammaOnly;
     const bool visualizeLayers = chain.layeredVisualization != nullptr && !chain.gammaOnly;
     const bool visualizeDof = chain.depthOfFieldVisualization != nullptr && !chain.gammaOnly;
     const bool visualizeColorGrading = chain.visualizeColorGrading && !chain.gammaOnly;
@@ -2854,6 +2857,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     stages.fxaa = fxaa;
     stages.smaa = smaa;
     stages.visualizePolyte = visualizePolyte;
+    stages.visualizeVirtualShadow = visualizeVirtualShadow;
     stages.visualizeLayers = visualizeLayers;
     stages.visualizeSuperResolution = labelsSuperResolution;
     stages.visualizeMotionBlur = visualizeMotionBlur;
@@ -3158,8 +3162,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                          LocalExposureVisualizationMode::Overview;
     GraphTexture miniFont{};
     if (visualizeHdr || visualizeDof || visualizeColorGrading || visualizeMotionBlur ||
-        visualizeReprojection || visualizePolyte || visualizeLayers || overview ||
-        labelsSuperResolution || overlaysText) {
+        visualizeReprojection || visualizePolyte || visualizeVirtualShadow || visualizeLayers ||
+        overview || labelsSuperResolution || overlaysText) {
         auto font = AddMiniFontTexture(graph);
         if (!font) {
             return Result<PostChainOutputs>::Failure(font.Error());
@@ -3228,6 +3232,43 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         current = polyteTarget.texture;
+    }
+
+    // 가상 그림자 시각화(Docs/Design/VirtualShadows 13.6절)다. 화면을 읽지 않고 모두 덮는다.
+    if (visualizeVirtualShadow) {
+        PostStageTarget shadowTarget = display;
+        if (lastStage != PostChainStage::VisualizeVirtualShadow) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat,
+                                       "PostVisualizeVirtualShadowLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            shadowTarget = ldr.Value();
+            outputs.visualizeVirtualShadowLdr = shadowTarget.texture;
+        }
+
+        const PostVirtualShadowVisualizationInputs& shadow = *chain.virtualShadowVisualization;
+        VirtualShadowVisualizeInputs source = shadow.source;
+        source.targetSize = chain.renderSize;
+        auto pixels =
+            AddVirtualShadowVisualizePass(graph, cache, *shadow.shaderSet, *shadow.shaders, source);
+        if (!pixels) {
+            return Result<PostChainOutputs>::Failure(pixels.Error());
+        }
+
+        outputs.visualizeVirtualShadowPixels = pixels.Value();
+        PostCanvasText labels;
+        (void)AddVirtualShadowVisualizationLabels(labels,
+                                                  {source.mode, shadow.pages, shadow.lights});
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizeVirtualShadow;
+        if (auto pass =
+                addLabels(outputs.visualizeVirtualShadowPixels, shadowTarget, labels, invert);
+            !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = shadowTarget.texture;
     }
 
     // 표면 저장 시각화(Docs/Design/LayeredSurface 13장)다.

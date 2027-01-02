@@ -10,4 +10,7 @@ public sealed class NetCommandlets : EngineModuleRules
     protected override string ModuleName => "NetCommandlets";
 
     protected override string[] PublicDependencies => ["NetSession"];
+
+    // NetReplication: the notes of a capture name objects, fields and RPCs, and its readers decode the values.
+    protected override string[] PrivateDependencies => ["NetReplication"];
 }

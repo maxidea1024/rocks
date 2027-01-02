@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "MeshDistanceFieldTestData.h"
 #include "RadiaTestScene.h"
 #include "RendererTestInstances.h"
@@ -607,7 +607,7 @@ TEST(RadiaMeshCardTable_TracksMeshes) {
 // 모양 열쇠가 같은 메시는 카드 한 벌을 나눠 쓴다(53.14.6절). 모두 빠진 뒤에 다시 오면 새 번호다.
 TEST(RadiaMeshCardTable_SameShapeSharesOneSet) {
     SystemAllocator allocator;
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     constexpr RenderMeshShapeKey Shape{{1, 2}, {3, 4}};
     constexpr RenderMeshShapeKey OtherVersion{{1, 2}, {3, 5}};

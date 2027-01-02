@@ -1,6 +1,7 @@
 #include <Renderer/SceneLaneRenderer.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <RenderBase/PipelineCreationFrame.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RendererLog.h>
 
@@ -19,12 +20,20 @@ Result<void> SceneLaneRenderer::Open(RenderLaneContext& context, ShaderSet& shad
                                      ShaderSet* projectShaders,
                                      const SharedConstantSlotTable& slots,
                                      const RendererGpuMaterialHooks& hooks) noexcept {
+    return OpenWith(context, shaders, projectShaders, slots, hooks, nullptr);
+}
+
+Result<void> SceneLaneRenderer::OpenWith(RenderLaneContext& context, ShaderSet& shaders,
+                                         ShaderSet* projectShaders,
+                                         const SharedConstantSlotTable& slots,
+                                         const RendererGpuMaterialHooks& hooks,
+                                         PipelineCompiler* compiler) noexcept {
     if (scenes_.IsOpen() || cache_ || pool_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
     graphics::Device& device = context.Device();
-    auto cache = UniquePtr<PipelineCache>::TryMake(allocator_, allocator_, device);
+    auto cache = UniquePtr<PipelineCache>::TryMake(allocator_, allocator_, device, compiler);
     if (!cache) {
         return Result<void>::Failure(cache.Error());
     }
@@ -59,8 +68,13 @@ Result<void> SceneLaneRenderer::Open(RenderLaneContext& context, EngineRenderRes
         withProvider.provider = resources.Provider();
     }
 
-    if (auto opened =
-            Open(context, *resources.Shaders(), resources.ProjectShaders(), slots, withProvider);
+    auto compiler = resources.Compiler();
+    if (!compiler) {
+        return Result<void>::Failure(compiler.Error());
+    }
+
+    if (auto opened = OpenWith(context, *resources.Shaders(), resources.ProjectShaders(), slots,
+                               withProvider, compiler.Value());
         !opened) {
         return opened;
     }
@@ -90,6 +104,8 @@ void SceneLaneRenderer::Close(RenderLaneContext& context) noexcept {
 
 void SceneLaneRenderer::Render(RenderFrameContext& context,
                                const SceneFramePacket& packet) noexcept {
+    PipelineCreationFrame pipelineFrame(
+        resources_ != nullptr ? &resources_->PipelineLog() : nullptr, context.FrameNumber());
     if (!scenes_.IsOpen() || !cache_ || !pool_) {
         ++stats_.framesFailed;
         Log::Error(LogRenderer,
@@ -103,13 +119,17 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
     }
 
     // 셰이더 교체를 이 프레임 경계에서도 받는다. UI 프레임만 받으면 창이 바뀌지 않는 동안(창에
-    // 보이지 않는 타깃만 그리는 썸네일 등) 새 묶음을 채택할 자리가 없다. 엔진 집합 교체는 UI
-    // 렌더러가 다음 UI 프레임에 집합 비교로 따른다. 이어서 Project 집합 교체를 따른다
-    // (MaterialSystem 11.6절 MDS-3 세부 — 실패하면 지금 집합으로 그리고, 원인은
-    // RendererLaneScenes가 Error로 남긴다).
+    // 보이지 않는 타깃만 그리는 썸네일 등) 새 묶음을 채택할 자리가 없다. 바꾼 것이 UI 프레임이든
+    // 이 프레임이든 여기서 집합을 견줘 따라간다.
     if (resources_ != nullptr) {
+        resources_->PipelineLog().ApplySettings(packet.settings.system.pipelineCreation);
         (void)resources_->ApplyShaderUpdates(nullptr);
-        (void)scenes_.SetProjectShaders(*cache_, resources_->ProjectShaders());
+        scenes_.FollowShaders(*cache_, resources_->Shaders(), resources_->ProjectShaders());
+        if (auto compiler = resources_->Compiler()) {
+            compiler.Value()->ApplySettings(packet.settings.system.pipelinePrewarm);
+        }
+
+        (void)cache_->Collect();
     }
 
     scenes_.SetSubsurfaceSamplingChannel(packet.settings.subsurfaceSamplingChannel);

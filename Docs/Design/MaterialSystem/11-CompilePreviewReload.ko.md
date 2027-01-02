@@ -233,7 +233,7 @@
 - **RendererGpu 교체(MRD19 1).**
   - `RendererGpu`는 `Open` 때 엔진·`Project` 집합의 lease를 잡고 `Close` 때 놓는다. 지금은 날 포인터라, 다른 lane 처리기가 교체한 옛 집합이 파괴되면 매달린다.
   - `ReplaceProjectShaders(cache, project)`: epoch가 같으면 아무 일도 하지 않는다.
-    1. 옛 집합의 cache 항목을 `RetireSet`한다.
+    1. cache에 `ReplaceSet(옛 집합, 새 집합)`을 부른다. 새 집합에도 코드가 같은 파이프라인은 남는다(PipelinePrewarm 5.2절). 새 집합이 null이면 `RetireSet`이다.
     2. 머티리얼 GPU 자원(머티리얼 pass·묶기 지도)을 모두 놓는다. 다음 그리기에서 다시 만든다.
     3. lease를 바꿔 잡는다.
     4. 판정 문맥이 걸려 있으면 새 집합으로 다시 건다(`context_.format`, `Renderer::SetMaterialContext` — 모든 머티리얼 다시 판정). 새 집합이 null이면 문맥을 뗀다(모든 머티리얼 Wait).
@@ -272,7 +272,7 @@
 
 **MDS-3 구현 기록(개정 135).** MDS-3a fb8472a6e, MDS-3b b7bec52c7, MDS-3c 32329fa2b.
 - MDS-3a: `ProjectBundlePublication`(RenderBase — 출처 None·Cooked·Provider, 형식 id, 오름차순 묶음 목록, 세대, 자기 잠금)을 `EngineShaderHost::ProjectBundles`로 둔다. 공급자 경로 `Open`이 `Project` 집합도 공급자로 열고(실패는 Error·집합 없음), `ApplyShaderUpdates`가 Project revision을 엔진 집합과 같은 Propose·ApplyPending으로 바꾼 뒤 게시한다. `DevelopmentShaderProvider`는 `BundleProvision` override와 다시 만들기마다 오르는 `provisionGeneration` 세대를 준다(매터리얼 세션 요청 — `ProcessedMaterialGeneration`과 따로).
-- MDS-3b: `RendererGpu::Open`은 엔진·Project 집합 lease를 끝에서 잡고 `Close`·`ReplaceProjectShaders`가 놓는다. 교체는 옛 집합 pipeline을 `RetireSet`, MaterialGpu를 모두 놓을 목록으로 옮기고 판정 문맥을 다시 건다(null이면 뗀다). `RendererLaneScenes::SetProjectShaders`는 문맥이 없으면 다시 설치하고, `Record` 첫머리 `RefreshBundleProvision`이 공급 세대 변화로 다시 판정한다. `RendererGpuMaterialHooks::provider`는 끝 멤버다(기존 집합 초기화 유지).
+- MDS-3b: `RendererGpu::Open`은 엔진·Project 집합 lease를 끝에서 잡고 `Close`·`ReplaceProjectShaders`가 놓는다. 교체는 cache에 `ReplaceSet`(null이면 `RetireSet`), MaterialGpu를 모두 놓을 목록으로 옮기고 판정 문맥을 다시 건다(null이면 뗀다). `RendererLaneScenes::FollowShaders`는 문맥이 없으면 다시 설치하고, `Record` 첫머리 `RefreshBundleProvision`이 공급 세대 변화로 다시 판정한다. `RendererGpuMaterialHooks::provider`는 끝 멤버다(기존 집합 초기화 유지).
 - MDS-3c: 판정은 `JudgeMaterialShaderReadiness`(WorldIntegration — NotSource·Waiting·Ready·ProviderFailed·ProviderUnknown·NoArtifact) 함수로 나눴다. 형식·목록을 따로 읽으므로 앞뒤 게시 세대가 다르면 Waiting이다. 공급자가 떨어진 Provider 게시는 Unknown과 같은 무게다. 연결은 `AttachShaderHost`로 호스트를 받고(Sandbox는 서비스 `EngineShaderHost`), WorldIntegration은 artifact 고르기 때문에 MaterialRuntime을 비공개 의존으로 둔다.
 - 장면 PR 정정: null 교체 프레임은 화면 비교 대신 view 출력 하나·장면 색 없음·표시 색 없음을 본다(위 시험 항목).
 - 시험: `RenderBase_EngineRenderResourcesProvideProjectShaders`(빈 Project → revision → 교체·게시, 공급 실패 → Error·집합 없음, Retire → None), `RenderMaterial_BundleProvisionRules`, `WorldIntegration_RenderSceneShaderReadiness*` 셋·`WorldIntegration_RenderSceneConnectionWaitsForDefaultBundle`. Sandbox 장면 PR 형식 넷 PASS(교체 뒤 차이 0, D3D12·D3D11·GLES 첫 프레임 non-zero 79972 byte, Vulkan 78869), 렌더러 self-test 형식 넷 PASS.

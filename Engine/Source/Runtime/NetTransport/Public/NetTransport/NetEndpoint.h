@@ -239,6 +239,10 @@ public:
         return stages_;
     }
 
+    // 보낸 패킷의 캡처에 주석을 붙일지다(net.capture.notes). 패킷은 다음 송신부터, 메시지는
+    // 지금부터 넣는 것부터다. 송신마다 불러도 된다.
+    void SetCaptureNotes(bool isOn) noexcept;
+
     // 연결마다의 일을 돌리는 실행기다. 송신하는 동안에는 방식을 바꾸지 않는다.
     NetJobRunner& Jobs() noexcept {
         return jobs_;

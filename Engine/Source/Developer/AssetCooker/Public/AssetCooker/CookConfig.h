@@ -65,6 +65,9 @@ struct CookSettings {
     // 참이면 셰이더 라이브러리 단계가 개발 전용 퍼뮤테이션을 넣는다(기본 false — AssetSystem 10.3절
     // 2항). CookSettings SHA-256에 들어가고, 단계의 cookKey도 이 값을 담는다(10.3.1절 A4f3 1번).
     ROCKS_PROPERTY() bool cookDevelopmentShaders = false;
+    // 참이면 HLOD 굽기 결과가 낡은 레벨의 쿠킹이 경고 대신 실패한다(Docs/Design/Hlod 5.4절). 내보낼
+    // 판을 만들 때 켠다. HLOD를 구운 레벨의 쿠킹 키에만 든다.
+    ROCKS_PROPERTY() bool failOnStaleHlod = false;
     // 쿠킹할 렌더 경로 이름("ForwardPlus"·"Deferred"·"DeferredLayered" — Docs/Design/Renderer
     // 25.2절, UE r.ForwardShading처럼 쓰지 않는 경로의 base pass 셰이더를 컴파일하지 않는다).
     // DeferredLayered는 GBuffer 대신 다층 표면 화소 데이터를 쓰는 Deferred다(LayeredSurface 8.4절

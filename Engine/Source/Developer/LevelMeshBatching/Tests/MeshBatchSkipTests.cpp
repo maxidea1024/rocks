@@ -153,6 +153,20 @@ TEST(MeshBatchSkip_LossesAreReported) {
 
                                      return value.AddTag(tag.Value());
                                  }));
+        const ObjectHandle excluded = author.Mesh(ChairMesh, Slot(7));
+        CHECK(author.Edit<Actor>(author.OwnerOf(excluded), [](Actor& value) noexcept {
+            return value.SetIncludeInHlod(false);
+        }));
+        const ObjectHandle layered = author.Mesh(ChairMesh, Slot(8));
+        CHECK(
+            author.Edit<Actor>(author.OwnerOf(layered), [&](Actor& value) noexcept -> Result<void> {
+                SoftObjectRef<Object> layer(scene.scene.env.allocator);
+                if (auto set = layer.TryAssign(AssetId{Guid{0x4c41, 1}}, ""); !set) {
+                    return set;
+                }
+
+                return value.SetHlodLayer(layer);
+            }));
         // 메시를 하나도 묶지 못하면 잃는 것도 없다.
         const ObjectHandle blank = author.Spawn<StaticMeshActor>(Slot(4));
         CHECK(author.Edit<Actor>(blank,
@@ -168,23 +182,25 @@ TEST(MeshBatchSkip_LossesAreReported) {
     }
 
     REQUIRE(scene.Batch());
-    CHECK(scene.report.sourceComponents == 6);
+    CHECK(scene.report.sourceComponents == 8);
     // AddComponent로 붙인 메시는 StaticMeshActor의 것과 기본값(충돌 등)이 달라 따로 묶인다.
-    CHECK(scene.report.batches == 2 && scene.report.instances == 4);
+    CHECK(scene.report.batches == 2 && scene.report.instances == 6);
     CHECK(scene.report.skipped.Size() == 1);
-    REQUIRE(scene.report.reduced.Size() == 3);
+    REQUIRE(scene.report.reduced.Size() == 5);
     usize behaviors = 0;
     usize tags = 0;
     usize streaming = 0;
+    usize hlod = 0;
     for (const ReducedMeshActor& reduced : scene.report.reduced) {
         CHECK(reduced.actor != Guid{} && !reduced.name.IsEmpty());
         behaviors += reduced.losses == MeshBatchActorLoss::ClassBehavior ? 1 : 0;
         tags += reduced.losses == MeshBatchActorLoss::Tags ? 1 : 0;
         streaming +=
             reduced.losses == (MeshBatchActorLoss::Tags | MeshBatchActorLoss::Streaming) ? 1 : 0;
+        hlod += reduced.losses == MeshBatchActorLoss::Hlod ? 1 : 0;
     }
 
-    CHECK(behaviors == 1 && tags == 1 && streaming == 1);
+    CHECK(behaviors == 1 && tags == 1 && streaming == 1 && hlod == 2);
 }
 
 // 유한하지 않은 custom data가 다른 메시까지 막지 않는다.

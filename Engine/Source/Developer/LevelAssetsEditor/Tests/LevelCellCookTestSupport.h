@@ -47,6 +47,8 @@ struct CellCook {
 struct CellCookOptions {
     // 거짓이면 본문이 패키지 안에 든다(서버 프로필).
     bool sidecar = true;
+    // 참이면 그리는 대상(클라이언트)의 프로필이다. HLOD는 이때만 쿠킹한다.
+    bool draws = false;
     CookBulkCodec codec = CookBulkCodec::None;
     // 거짓이면 HQ 라이트맵을 쓰지 않는 프로필이다.
     bool highQualityLightmaps = true;
@@ -78,6 +80,13 @@ inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
     const PackageWriteOptions expected = asset_test::CookedOptions();
     profile.bulkCodec = options.codec;
     profile.highQualityLightmaps = options.highQualityLightmaps;
+    if (options.draws) {
+        String backend(scene.env.allocator);
+        if (!backend.TryAssign("D3D12") || !profile.graphicsBackends.TryPushBack(Move(backend))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     uint64 opens = 0;
     EditorDependencyOpener opener(scene.set, opens);
     LevelCookProcessor plain(scene.env.allocator);

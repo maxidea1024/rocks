@@ -33,7 +33,7 @@ void World::SetKeepsPlacedNetActors(bool keeps) noexcept {
 
 Guid World::GetLevelNetKey(ObjectHandle level) const noexcept {
     const LevelRecord* record = FindLevelRecord(level);
-    if (record == nullptr ||
+    if (record == nullptr || !record->hasNetKey ||
         (record->levelAsset.value == Guid{} && record->instanceGuid == Guid{})) {
         return Guid{};
     }

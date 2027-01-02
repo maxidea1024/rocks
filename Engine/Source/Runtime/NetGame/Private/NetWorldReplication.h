@@ -158,6 +158,11 @@ public:
         return types_;
     }
 
+    // NetReplicatedTypes의 같은 이름 함수다.
+    const SharedPtr<const NetCaptureNames>& CaptureNames() noexcept {
+        return types_.CaptureNames();
+    }
+
     const NetOwnerTree& Owners() const noexcept {
         return owners_;
     }

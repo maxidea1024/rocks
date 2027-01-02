@@ -860,17 +860,19 @@ public:
     // Close가 뗀다. handles는 Close까지 살아야 한다. 오류: Open 전이거나 Project 집합 없음
     // NotReady(문맥이 없으면 머티리얼은 Wait — 그리지 않는다).
     // Project 집합을 바꾼다(MaterialSystem 11.6절 MDS-3 세부 MRD19 — 프레임 첫머리, 그래프
-    // 기록 전). 같은 집합(epoch)이면 아무 일도 하지 않는다. 옛 집합의 cache 항목을 RetireSet하고
-    // lease를 놓고, 머티리얼 GPU 자원을 모두 놓을 목록으로 옮기며, 판정 문맥이 걸려 있으면 새
-    // 집합으로 다시 건다(모든 머티리얼 다시 판정 — null이면 문맥을 뗀다). 오류: 새 집합 lease
-    // 실패 NotReady(Retired·Ready 아님 — 지금 집합 유지), 할당 실패 OutOfMemory.
+    // 기록 전). 같은 집합(epoch)이면 아무 일도 하지 않는다. cache 항목을 새 집합으로 ReplaceSet하고
+    // (코드가 같은 파이프라인은 남는다) 옛 집합의 lease를 놓고, 머티리얼 GPU 자원을 모두 놓을
+    // 목록으로 옮기며, 판정 문맥이 걸려 있으면 새 집합으로 다시 건다(모든 머티리얼 다시 판정 —
+    // null이면 문맥을 뗀다). 오류: 새 집합 lease 실패 NotReady(Retired·Ready 아님 — 지금 집합
+    // 유지), 할당 실패 OutOfMemory.
     Result<void> ReplaceProjectShaders(PipelineCache& cache, ShaderSet* projectShaders) noexcept;
 
     // 엔진 집합을 바꾼다(Docs/Design/Renderer 23.10절 RS0b6 — 프레임 첫머리, 그래프 기록 전,
-    // ReplaceProjectShaders보다 먼저). 같은 집합(포인터·epoch)이면 아무 일도 하지 않는다. 옛 집합의
-    // cache 항목을 RetireSet하고, 엔진 pass 셰이더·지도를 새 집합으로 다시 열어 lease를 옮기며,
-    // 늦게 만드는 파이프라인(HZB·light grid·인스턴스 culling·후처리·메시 pass)을 비우고, 머티리얼
-    // GPU 자원을 모두 놓을 목록으로 옮겨 판정 문맥을 다시 건다. 장면별 GPU 자원은 그대로다. 예:
+    // ReplaceProjectShaders보다 먼저). 같은 집합(포인터·epoch)이면 아무 일도 하지 않는다. 엔진
+    // pass 셰이더·지도를 새 집합으로 다시 열어 lease를 옮기고, cache 항목을 새 집합으로
+    // ReplaceSet하며 (코드가 같은 파이프라인은 남는다), 늦게 만드는 파이프라인(HZB·light
+    // grid·인스턴스 culling·후처리·메시 pass)을 비우고, 머티리얼 GPU 자원을 모두 놓을 목록으로 옮겨
+    // 판정 문맥을 다시 건다. 장면별 GPU 자원은 그대로다. 예:
     // EngineRenderResources::ApplyShaderUpdates가 참이면 ReplaceEngineShaders(cache,
     // *resources.Shaders()). 오류: Open 전 NotReady, 새 집합 열기 실패(항목 없음 NotFound·지도
     // 실패 — Log Error, 지금 상태 유지), 할당 실패 OutOfMemory.
@@ -3095,10 +3097,14 @@ private:
     Result<SceneBuffers*> CreateScene(graphics::Device& device, RenderHandleTable& handles,
                                       RenderSceneId scene, uint32 capacity) noexcept;
 
-    // rows행을 담는 빈 GPU Scene 버퍼를 만든다. 오류: 할당 실패, 장치 오류.
+    // rows행을 담고 내용이 0인 GPU Scene 버퍼를 만든다. 오류: 할당 실패, 장치 오류.
     Result<RenderHandle> CreateInstanceDataBuffer(graphics::Device& device,
                                                   RenderHandleTable& handles,
                                                   uint32 rows) const noexcept;
+
+    // 지금 버퍼의 모든 행을 다음 버퍼로 옮기는 GPU 복사를 업로드 기록에 쌓는다. 오류: 장치 오류.
+    Result<void> CopyInstanceData(graphics::Device& device, const RenderHandleTable& handles,
+                                  const SceneBuffers& buffers) const noexcept;
 
     // GPU Scene이 더 큰 버퍼를 원하면 만들어 두고 알린다. 다음 프레임이 바꿔 쓴다. 만들지 못하면
     // Error를 남기고 옛 버퍼로 계속 그린다.
@@ -5035,6 +5041,7 @@ private:
     FullscreenPixelShader polyteListPixels_[PolyteListPassCount][PolyteListColumnCount];
     uint32 polyteListVertices_[PolyteListPassCount][PolyteListColumnCount] = {};
     bool polyteVisualizeReported_ = false;
+    bool virtualShadowVisualizeReported_ = false;
     // 메시마다의 BLAS와 view마다의 TLAS다(Docs/Design/RayScene 4장).
     RaySceneGpu rayScenes_;
     // 장면마다의 Radia 표다(37.5f절 4.1).

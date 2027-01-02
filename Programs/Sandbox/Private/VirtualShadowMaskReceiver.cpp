@@ -23,6 +23,8 @@ constexpr double ScreenRetreat = 1.5;
 constexpr double DensityScale = 0.05;
 constexpr double MaxOpacity = 0.999;
 constexpr double MinNormalBias = 0.02;
+// 반경, 원뿔, 등진 쪽의 판정이 이만큼 안이면 숫자의 오차로 갈린다.
+constexpr double ReachTolerance = 1.0e-3;
 
 bool IsModel(uint32 model, ShadingModel wanted) noexcept {
     return model == static_cast<uint32>(wanted);
@@ -51,7 +53,7 @@ bool VirtualShadowMaskReceiver::LoadSurface(const IntVec2& pixel, Surface& out) 
     using namespace virtual_shadow_mask_receiver;
     const VirtualShadowMaskWorld::Texels& texels = world_.PixelAt(pixel);
     out.shadingModel = texels.b[3] & render::GBufferShadingModelMask;
-    if (!(texels.depth > 0.0f) || IsModel(out.shadingModel, ShadingModel::Unlit)) {
+    if (!(texels.depth > 0.0f)) {
         return false;
     }
 
@@ -65,7 +67,45 @@ bool VirtualShadowMaskReceiver::LoadSurface(const IntVec2& pixel, Surface& out) 
     out.normal = normal * (1.0 / normal.Length());
     out.viewDepth = Dot(out.position, render::ViewForwardOf(world_.View()));
     out.opacity = MeasuresThickness(out.shadingModel) ? texels.d[3] / 255.0 : -1.0;
-    return true;
+    return !IsModel(out.shadingModel, ShadingModel::Unlit);
+}
+
+VirtualShadowMaskReceiver::Reach
+VirtualShadowMaskReceiver::Receives(const render::RenderLightDesc& light,
+                                    const Surface& surface) const noexcept {
+    using namespace virtual_shadow_mask_receiver;
+    if ((light.lightingChannels & 1u) == 0) {
+        return Reach::No;
+    }
+
+    // 모두 양수여야 비춘다.
+    double least = 1.0;
+    Vec3d toLight = light.direction;
+    double distance = 1.0;
+    if (light.kind != render::RenderLightKind::Directional) {
+        toLight = light.position - (world_.View().cameraLocation + surface.position);
+        distance = toLight.Length();
+        least = 1.0 - distance / light.attenuationRadius;
+        if (light.kind == render::RenderLightKind::Spot) {
+            least = math::Min(least, Dot(toLight, light.direction) / distance -
+                                         static_cast<double>(light.cosOuterCone));
+        } else if (light.kind == render::RenderLightKind::Rect) {
+            least = math::Min(least, Dot(toLight, light.direction) / distance);
+        }
+    }
+
+    if (BackSideIsBlack(surface.shadingModel, light.transmission)) {
+        const double extent = static_cast<double>(light.sourceRadius) +
+                              static_cast<double>(light.softSourceRadius) +
+                              static_cast<double>(light.sourceLength);
+        least = math::Min(least, (Dot(surface.normal, toLight) + extent) / distance);
+    }
+
+    if (math::Abs(least) < ReachTolerance) {
+        return Reach::Uncertain;
+    }
+
+    return least > 0.0 ? Reach::Yes : Reach::No;
 }
 
 double VirtualShadowMaskReceiver::Noise(const IntVec2& pixel, uint32 slot, uint32 index,

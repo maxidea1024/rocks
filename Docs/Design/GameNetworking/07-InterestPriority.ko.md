@@ -107,15 +107,7 @@ wait           보낼 것이 된 뒤 기다린 패스 수. net.priority.starve_t
 
 **(1) 바뀐 필드만 보낸다.** 모든 schema에 적용된다. 6.5절의 변경 순번 비교로 필드 mask를 정한다.
 
-**(2) 값을 기준 상태와의 차이로 쓴다.** 타입 지정자 `NetDelta`가 붙은 schema에만 적용한다(위치·회전처럼 조금씩 변하는 필드가 있는 타입).
-
-- 서버는 `NetDelta` 객체마다 **상태 이력**을 둔다: 객체가 바뀐 순번의 양자화 상태 사본. 이력은 객체당 하나이고 모든 연결이 함께 쓴다. UE Iris는 기준 상태를 (객체, 연결)마다 2개씩 두고 대상 객체 수의 기본값이 2,048이다. 여기서는 메모리가 연결 수와 무관하다.
-- 이력의 깊이는 시간으로 정한다: `net.delta.history_ms`(기본 400 ms — 60 Hz에서 최대 24항목). 연결의 기준은 `ackedRev` 시점의 항목인데 `ackedRev`는 RTT와 ACK 지연만큼 뒤처진다. 깊이가 지원하려는 RTT보다 짧으면 기준이 늘 밀려나 있어 delta가 동작하지 않는다(항목 8개로 고정하면 RTT 100 ms에서 그렇게 된다). 메모리는 `net.delta.history_bytes`로 본다.
-- 연결의 기준은 그 연결의 `ackedRev` 시점의 이력 항목이다. 이력에서 밀려났으면 기준 없이 절대값으로 쓴다(`net.delta.baseline_miss`).
-- 레코드는 `sinceRevs`(이 레코드가 덮는 구간의 길이 = to − from, 복제 순번 단위)와 기준 지정(없음 / to에서 몇 순번 전)을 싣는다.
-- 클라이언트는 `NetDelta` 객체마다 자기 쪽 이력을 둔다. 받은 레코드의 from이 자기가 빠짐없이 받은 마지막 순번 이하면 그 레코드를 적용한 뒤 상태 사본을 to 순번으로 저장한다(서버의 그 순번 상태와 같다). 중간에 빠진 것이 있으면 적용만 하고 저장하지 않는다. 기준 지정은 저장된 사본만 가리킨다(서버는 확정된 것만 기준으로 쓰므로). 서버가 지정한 기준보다 오래된 사본은 버린다(서버의 `ackedRev`는 뒤로 가지 않고, 6.10절처럼 되돌릴 때는 기준 없음으로 온다). 상한은 서버와 같은 시간이다.
-- 필드의 delta 쓰기는 직렬화기 몫이다: 정수·위치·속도는 차이의 zigzag 가변 길이, 회전은 같으면 1 bit·다르면 전체, 그 밖은 절대값과 같다.
-- 절약량은 `net.delta.saved_bits`(기준 없이 썼다면 들었을 bit와의 차, 개발 빌드 표본 측정)로 본다. 이득이 없는 타입에서는 `NetDelta`를 뗀다.
+**(2) 바뀐 필드 안에서 바뀌지 않은 것을 뺀다.** 필드 지정자 `NetDelta`가 붙은 struct 필드에만 적용한다. 상대가 가진 것이 확실한 멤버를 싣지 않고, 재서 이득이 있으면 조금씩 변하는 수는 낮은 bit만 보낸다. 규칙은 [7j장](07j-DeltaDesign.ko.md)이 정한다. 처음 설계는 양쪽이 상태의 이력을 두고 기준과의 차이를 보내는 것이었다. 바꾼 까닭은 7.77절에 있다.
 
 **하지 않는 것(후속).** 패킷 전체의 엔트로피 부호화와 사전 학습 압축은 NW17 뒤의 과제다. 넣을 자리는 "frame 조립 뒤, 봉인 앞"으로 정해 두고, 학습 자료는 패킷 캡처(10.10절)에서 얻는다. 공개된 제품 수치는 제조사 발표뿐이라 실측 전에는 효과를 가정하지 않는다.
 
@@ -127,7 +119,7 @@ wait           보낼 것이 된 뒤 기다린 패스 수. net.priority.starve_t
 | --- | --- | --- | --- |
 | 1 | 게임 스레드 | `NetDirtyBatch` 병합, 등록·해제 반영, 공간 dirty 객체의 위치를 공간 배열로 복사, 격자 칸 갱신, 필터 데이터 갱신, 시점 갱신 | `net.send.prepare` |
 | 2 | 병렬(객체 64개씩) | 양자화 패스(6.5·7.37절) → "이번 패스에 바뀐 객체" bitmap | `net.send.quantize` |
-| 3 | 병렬(객체) | `NetDelta` 객체는 이력에 사본을 넣는다 | `net.send.preserialize` |
+| 3 | 병렬(객체) | 비었다 | `net.send.preserialize` |
 | 4 | 병렬(연결) | 연결 작업: 범위 갱신(7.1–7.5절) → 보낼 것 갱신 → 우선순위 선별 → 패킷 쓰기 → 봉인 → 송신 목록 | `net.send.connection`(하위: `scope`·`prioritize`·`write`·`seal`) |
 | 5 | 게임 스레드 | 일괄 송신 | `net.send.flush` |
 | 6 | 게임 스레드 | 통계 병합, scratch 반환 | `net.send.finish` |
@@ -146,8 +138,9 @@ Create   := generation(8) role partCount schema* spawnInfo hasStructure(1) struc
 role     := stream(8) owned(1) controlling(1)          (stream은 신뢰 RPC의 회차 — 8.14절)
 structure:= hasRemoved(1) removedMask? count (serial(16) schema hasType(1) typeId(128)?)*   (실행 중에 더하고 뺀 부분 — 6.7절. typeId는 필드가 없어 물려받은 타입의 schema로 보내는 것만 — 6.35절)
 inputLayout := count (slot(8) memberIndex)*            (조종 객체만: 예측 묶음의 입력 구성 — 9.2절)
-Update   := extra(1) [hasRole(1) role? inputLayout? hasStructure(1) structure?] [NetDelta: sinceRevs baselineRef]
+Update   := extra(1) [hasRole(1) role? inputLayout? hasStructure(1) structure?]
             [부분이 둘 이상이면 partMask] (fieldMask fields)* tail rpcs
+                                                       (`NetDelta` 필드의 형식은 7.73절)
 tail     := net.debug.checksum을 켰을 때만: from(32, Update만) hasSums(1) [(fieldMask sum(32))*]   (10.11절)
 rpcs     := (1 rpc)* 0                                     (rpc의 형식은 8.15절)
 fieldMask:= 필드 8개 이하면 bit 그대로, 아니면 2 bit로 번호 목록·bitmap·전부 중 가장 짧은 것
@@ -168,7 +161,7 @@ inputAck := 그 연결의 조종 객체가 마지막으로 쓴 입력 tick(9.4�
 - **손실**: `sentRev = ackedRev`로 되돌리고 객체를 보낼 것에 다시 넣는다. 날아가는 중인 수를 1 내린다. 다음 레코드는 확정된 지점 뒤의 모든 변경을 싣는다.
 - 손실 뒤에 나간 레코드가 먼저 확정돼도 `ackedRev`은 앞지르지 않는다(위 규칙). 그 구간의 필드는 한 번 더 실린다. 손실 때만 생기는 중복이다.
 - 소유·그룹이 바뀌어 처음부터 다시 보낼 때는 `sentRev`·`ackedRev`을 0으로 되돌리고 **회차를 올린다**(6.17절). 옛 mask로 쓴 레코드의 확정을 받아들이면, 싣지 않은 필드까지 받은 것으로 치게 된다.
-- **막힘 풀기**: 날아가는 중인 레코드가 0인데 `ackedRev < sentRev`면 `sentRev = ackedRev`로 되돌리고 보낼 것에 넣는다. 앞 구간보다 뒤 구간의 확정이 먼저 처리되면 뒤 구간은 "아무것도 하지 않는다"로 소비되고, 앞 구간이 나중에 확정돼도 `ackedRev`가 `sentRev`에 못 미친 채 남는다. 이 규칙이 없으면 그 객체의 `ackedRev`가 다음 손실 때까지 멈춘다(delta 기준 없음, 초기 동기화 미완).
+- **막힘 풀기**: 날아가는 중인 레코드가 0인데 `ackedRev < sentRev`면 `sentRev = ackedRev`로 되돌리고 보낼 것에 넣는다. 앞 구간보다 뒤 구간의 확정이 먼저 처리되면 뒤 구간은 "아무것도 하지 않는다"로 소비되고, 앞 구간이 나중에 확정돼도 `ackedRev`가 `sentRev`에 못 미친 채 남는다. 이 규칙이 없으면 그 객체의 `ackedRev`가 다음 손실 때까지 멈춘다(바뀌지 않은 멤버까지 계속 실림, 초기 동기화 미완).
 - 받는 쪽은 패킷을 번호 순으로만 처리하므로(3.4절) 옛 값이 새 값을 덮지 않는다.
 - 생성·파괴 레코드: 손실되면 다시 대상이 되고, 확정되면 상태가 넘어간다(6.6절).
 - 객체 흐름의 신뢰 RPC: 손실되면 그 RPC를 객체의 대기열 앞에 되돌린다(8.3절).

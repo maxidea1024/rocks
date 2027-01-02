@@ -61,7 +61,7 @@ D3D11은 필수 backend다(2026-11-13 사용자 결정). D3D12의 SM 6.6 기준�
 
 **업로드·readback(GX8).**
 - D3D11에는 계속 map해 둔 채 GPU가 복사할 수 있는 업로드 heap이 없다. map은 immediate context 전용이고, map 중인 자원은 복사 원본이 될 수 없다.
-- 그래서 업로드 ring(`UploadRingAllocator`, 기본 4 MiB)과 스트리밍 staging pool은 시스템 메모리다. 갱신(`UpdateBuffer`·`UpdateTexture`·`Upload*FromStaging`)은 "ring·staging에 쓰기 → 복사 기록"으로 쌓인다. 소유 스레드의 다음 제출이 immediate context에서 `UpdateSubresource`로 실행한다.
+- 그래서 업로드 ring(`UploadRingAllocator`, 4 MiB로 시작해 모자라면 64 MiB까지 자란다)과 스트리밍 staging pool은 시스템 메모리다. 갱신(`UpdateBuffer`·`UpdateTexture`·`Upload*FromStaging`)은 "ring·staging에 쓰기 → 복사 기록"으로 쌓인다. 소유 스레드의 다음 제출이 immediate context에서 `UpdateSubresource`로 실행한다.
 - `UpdateSubresource`는 원본을 호출 안에서 드라이버 내부 staging으로 복사한다. 그래서 GPU 복사가 한 번 늘지만 ring 구간은 그 묶음의 fence 뒤에 회수한다(D3D12와 같은 보수적 규칙, 결과가 완료 시점에 좌우되지 않는다).
 - UE도 정적 버퍼 쓰기 lock은 CPU 메모리를 잡았다가 unlock 때 올리고(`Private/D3D11Buffer.cpp:278`, `:320`), 텍스처 갱신은 `UpdateSubresource`다(`Private/D3D11Texture.cpp:1188,1220`).
 - 생성 초기 데이터는 `D3D11_SUBRESOURCE_DATA`로 생성 호출 안에서 올린다(장치 호출이라 스레드 안전, 생성 즉시 내용이 정해진다).

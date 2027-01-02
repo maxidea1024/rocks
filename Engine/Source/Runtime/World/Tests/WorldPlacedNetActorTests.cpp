@@ -125,6 +125,37 @@ TEST(PlacedNetActors_KeptOnlyWhenAsked) {
     REQUIRE(client->Shutdown());
 }
 
+// key를 끈 셀은 서버에서도 클라이언트에서도 명단이 없고, 그 Actor는 자기 것이다. 같은 레벨의 다른
+// 셀은 그대로이고, 내렸다 다시 올려도 같다(Docs/Design/Hlod 7.5절).
+TEST(PlacedNetActors_LevelsCanGoWithoutAKey) {
+    RosterScene scene;
+    REQUIRE(scene.ready);
+    for (const bool authority : {false, true}) {
+        UniquePtr<World> world = scene.MakeWorld(authority);
+        REQUIRE(world);
+        world->SetKeepsPlacedNetActors(true);
+        for (const bool keyed : {false, true, false}) {
+            LevelAdoptOptions options = RosterScene::MapOptions();
+            options.streamingCell = SomeCell;
+            options.hasNetKey = keyed;
+            const ObjectHandle level = scene.Open(*world, Move(options));
+            REQUIRE(!level.IsNull());
+            CHECK((world->GetLevelNetKey(level) != Guid{}) == keyed);
+            CHECK(world->GetLevelRosterState(level).kept == keyed);
+            CHECK(world->PlacedNetActors(level).Size() == (keyed ? 2u : 0u));
+            const ObjectHandle plain = scene.Find(*world, MemberPlain);
+            CHECK(world->IsPlacedNetActor(plain) == keyed);
+            CHECK(world->IsActorReceived(plain) == (keyed && !authority));
+            auto cell = world->GetLevelStreamingCell(level);
+            CHECK(cell && cell.Value() == SomeCell);
+            REQUIRE(world->DestroyLevel(level));
+            REQUIRE(world->Settle());
+        }
+
+        REQUIRE(world->Shutdown());
+    }
+}
+
 // 서버와 클라이언트는 같은 레벨에서 같은 key와 같은 명단을 얻는다. 클라이언트의 것은 서버가 정하는
 // Actor이고, 첫 hook부터 그렇다.
 TEST(PlacedNetActors_ClientListsTheSameAndHoldsThem) {

@@ -427,6 +427,8 @@ TEST(Terrain_ResizeCopiesProperties) {
     REQUIRE(SetTerrainEditLayerSubtractive(world, scene.owner, upper, OpsRock, true));
     REQUIRE(SetTerrainEditLayerVisible(world, scene.owner, upper, false));
     REQUIRE(SetTerrainEditLayerLocked(world, scene.owner, upper, true));
+    SoftObjectRef<Object> hlodLayer(TerrainAllocator());
+    REQUIRE(hlodLayer.TryAssign(AssetId{Guid{0x4c41, 1}}, ""));
     REQUIRE(world.With<Terrain>(scene.owner, [&](Terrain& owner) noexcept -> Result<void> {
         owner.castShadow = false;
         owner.lod0ScreenSize = 0.75f;
@@ -434,6 +436,14 @@ TEST(Terrain_ResizeCopiesProperties) {
         if (auto assigned = owner.terrainMaterial.TryAssign(ResizeMaterial, StringView());
             !assigned) {
             return assigned;
+        }
+
+        if (auto set = owner.SetIncludeInHlod(false); !set) {
+            return set;
+        }
+
+        if (auto set = owner.SetHlodLayer(hlodLayer); !set) {
+            return set;
         }
 
         return owner.SetLabel("Highlands");
@@ -447,6 +457,7 @@ TEST(Terrain_ResizeCopiesProperties) {
         CHECK(owner.maxPaintedLayersPerComponent == 3);
         CHECK(owner.terrainMaterial.asset == ResizeMaterial);
         CHECK(owner.Label() == StringView("Highlands"));
+        CHECK(!owner.IncludesInHlod() && owner.HlodLayer() == hlodLayer);
         CHECK(owner.targetLayers.Count() == 2);
         CHECK(owner.componentSizeQuads == 15 && owner.subsectionSizeQuads == 15);
         CHECK(owner.numSubsections == 1 && owner.sectionBase == IntVec2());
