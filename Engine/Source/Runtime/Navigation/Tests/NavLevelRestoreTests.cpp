@@ -2,6 +2,9 @@
 // 5.5절 떼기). 얹혀 있는 동안 modifier를 치우면, 내린 뒤 아래 바닥이 다시 나와야 한다.
 #include "NavStreamedLevelFixture.h"
 
+#include <Base/InitializerList.h>
+#include <Navigation/NavLevelData.h>
+
 namespace rocks::test::nav_level_restore_tests_file {
 
 using namespace nav_level_attach_fixture;
@@ -103,6 +106,50 @@ TEST(NavLevelRestore_TileEmptyWhenSaved) {
     REQUIRE(SettleTiles(fixture));
     CHECK(navigation.AgentNavMesh(0).TileCount() == 0u);
     CHECK(navigation.IsTileUnloaded(0, center));
+}
+
+// 위 레벨이 저장할 때 비운 좌표(표면만 있다)는 아래 레벨의 바닥을 가리지 않는다(ND118). 올리고
+// 내리는 차례와 상관없다.
+TEST(NavLevelRestore_SurfaceOnlyTileHidesNothing) {
+    const Array<uint8> holed = LevelData(
+        WideBox,
+        [](AttachFixture& f) noexcept {
+            return f.AddWideFloor() && !f.AddHole(Vec3d::Zero(), {}, WholeHole).IsNull();
+        },
+        StringView(ModifiersOnlyLayer));
+    const Array<uint8> data = WideData();
+    REQUIRE(!holed.IsEmpty() && !data.IsEmpty());
+    Result<NavLevelData> opened = NavLevelData::Open(holed.View());
+    REQUIRE(opened);
+    REQUIRE(!opened.Value().Agents()[0].tiles.IsEmpty());
+    CHECK(opened.Value().Agents()[0].tiles[0].bytes.IsEmpty());
+
+    for (const bool holedFirst : {false, true}) {
+        for (const bool dropHoled : {false, true}) {
+            AttachFixture fixture;
+            REQUIRE(fixture.ready);
+            const ObjectHandle first = fixture.AdoptLevel(holedFirst ? holed.View() : data.View());
+            REQUIRE(!first.IsNull());
+            fixture.FinishAdoption(first);
+            REQUIRE(fixture.world->BeginPlay());
+            NavigationWorldSubsystem& navigation = fixture.Navigation();
+            CHECK(HasFloorAt(navigation, Vec3d::Zero()) != holedFirst);
+            CHECK(!navigation.IsTileUnloaded(0, CenterTile(fixture)));
+
+            const ObjectHandle second = fixture.AdoptLevel(holedFirst ? data.View() : holed.View());
+            REQUIRE(!second.IsNull());
+            fixture.FinishAdoption(second);
+            CHECK(HasFloorAt(navigation, Vec3d::Zero()));
+
+            const NavTileCoord center = CenterTile(fixture);
+            REQUIRE(fixture.world->DestroyLevel(holedFirst == dropHoled ? first : second));
+            CHECK(HasFloorAt(navigation, Vec3d::Zero()) == dropHoled);
+            CHECK(!navigation.IsTileUnloaded(0, center));
+            REQUIRE(fixture.world->DestroyLevel(holedFirst == dropHoled ? second : first));
+            CHECK(navigation.AgentNavMesh(0).TileCount() == 0u);
+            CHECK(navigation.IsTileUnloaded(0, center));
+        }
+    }
 }
 
 } // namespace rocks::test::nav_level_restore_tests_file

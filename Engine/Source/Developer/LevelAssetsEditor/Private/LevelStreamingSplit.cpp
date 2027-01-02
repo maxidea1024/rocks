@@ -227,6 +227,7 @@ private:
     Result<void> ReadNavigation(const WorldNavigationSettings& settings) noexcept {
         LevelMapNavigation& map = state_.mapNavigation;
         map.enabled = settings.enabled;
+        map.strictlyStatic = settings.strictlyStatic;
         map.agents.Clear();
         NamePool* const names = registry_.Names();
         for (const Name& agent : settings.supportedAgents) {

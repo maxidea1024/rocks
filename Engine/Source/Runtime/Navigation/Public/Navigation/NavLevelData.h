@@ -20,8 +20,11 @@ namespace rocks {
 
 class NamePool;
 
-// 형식 판이다(다르면 열기가 Unsupported — 다시 지어 저장한다).
-inline constexpr uint32 NavLevelDataVersion = 2;
+// 형식 판이다. 쓰기는 늘 이 판이다. 3: tile 표면을 담는다(14.4절).
+inline constexpr uint32 NavLevelDataVersion = 3;
+// 읽는 가장 오랜 판이다. 더 오래됐거나 새 판이면 열기가 Unsupported다(다시 지어 저장한다). 판 2는
+// 표면 없는 데이터로 읽는다.
+inline constexpr uint32 NavOldestLevelDataVersion = 2;
 // tile 빌드 판이다. tile을 짓는 코드나 형상을 모으는 규칙이 결과를 바꾸면 올린다(지문에 들어가 옛
 // 데이터를 버린다 — 5.2절 ND17). 2: 인스턴스 정적 메시를 인스턴스마다 넣는다(13장).
 inline constexpr uint32 NavTileBuildVersion = 2;
@@ -32,10 +35,13 @@ inline constexpr uint32 NavMaxTileBytes = uint32{64} << 20;
 // 레벨 데이터 agent 하나의 경계 상자 수 상한이다.
 inline constexpr uint32 NavMaxLevelBoxes = 65536;
 
-// 연 레벨 데이터의 tile 하나다(bytes는 연 byte를 가리킨다 — Detour 형식, link 영역 0).
+// 연 레벨 데이터의 tile 하나다(두 범위는 연 byte를 가리킨다). bytes는 Detour 형식이고 link 영역이
+// 0이다. surface는 누른 tile 표면이다(14.3절). 저장할 때 modifier가 통째로 비운 좌표는 bytes가 비고
+// 표면만 있다.
 struct NavLevelTile {
     NavTileCoord coord{};
     Span<const uint8> bytes;
+    Span<const uint8> surface;
 };
 
 // 연 레벨 데이터의 agent 항목 하나다(5.3절 — 문자열·tile byte는 연 byte를 가리킨다).
@@ -56,6 +62,9 @@ struct NavLevelAgent {
     // 만든 navmesh 빌드 계획의 높이 범위다(원점 기준 cm).
     float minHeight = 0.0f;
     float maxHeight = 0.0f;
+    // tile 표면을 담은 데이터인지다. 거짓이면 실행 중 modifier를 따르지 못한다(14.5절). 참이어도
+    // 걸을 바닥이 없는 좌표에는 표면이 없다.
+    bool hasSurfaces = false;
     // 그 레벨 경계 volume 상자다(World cm, (min, max) 사전순).
     Array<Box<double>> boxes;
     // 스트리밍 셀에 있는 tile의 좌표다((y, x) 순서 — NavLevelDataKind::Main만).
@@ -92,7 +101,8 @@ public:
     //   if (!NavLevelData::IsTileValid(tile)) { ... }   // CorruptData로 다룬다
     static Result<NavLevelData> OpenFrame(Span<const uint8> bytes) noexcept;
 
-    // tile 하나의 내용이 Detour addTile에 넘겨도 안전한지다(5.3절 tile 검사).
+    // tile 하나의 내용이 Detour addTile에 넘겨도 안전한지다(5.3절 tile 검사). 표면만 있는 좌표도
+    // 참이다. 표면의 내용은 보지 않는다(풀 때 본다).
     static bool IsTileValid(const NavLevelTile& tile) noexcept;
 
     // 데이터의 종류다(Docs/Design/Navigation 8.3절).
@@ -128,8 +138,12 @@ public:
     // 실패(쓴 것은 그대로): NotReady(빈 navmesh), InvalidArgument(유효하지 않은 상자, 이름이 너무
     // 김, names 없음 — Warning), CapacityExceeded(agent·상자·byte 상한, 상자가 원점의 float 정밀도
     // 한도 밖 — Warning), OutOfMemory, 이름 pool의 오류.
+    //
+    // withSurfaces면 navMesh가 쥔 tile 표면(NavMeshBuilder::Build의 keepSurfaces)도 담는다. tile이
+    // 비었어도 표면이 있는 좌표는 쓴다.
     Result<void> AddAgent(const NavMesh& navMesh, StringView agentName,
-                          Span<const Box<double>> boxes, NamePool* names) noexcept;
+                          Span<const Box<double>> boxes, NamePool* names,
+                          bool withSurfaces = false) noexcept;
 
     // AddAgent와 같되 replaced 좌표는 navMesh 대신 replacement의 tile을 쓴다(8.8절 — 그 좌표에
     // replacement의 tile이 없으면 쓰지 않는다). replacement는 NavMeshBuilder::BuildSubset이
@@ -137,7 +151,8 @@ public:
     // 순서). 실패: AddAgent와 같다, InvalidArgument(원점이나 tile 폭이 다른 replacement — Warning).
     Result<void> AddAgentReplacing(const NavMesh& navMesh, const NavMesh& replacement,
                                    Span<const NavTileCoord> replaced, StringView agentName,
-                                   Span<const Box<double>> boxes, NamePool* names) noexcept;
+                                   Span<const Box<double>> boxes, NamePool* names,
+                                   bool withSurfaces = false) noexcept;
 
     // 머리말을 붙인 byte를 돌려준다(쓴 내용을 옮긴다 — 다시 쓰려면 새 writer). 실패: OutOfMemory.
     Result<Array<uint8>> Finish() noexcept;
@@ -146,7 +161,8 @@ private:
     // replacement가 null이면 모든 tile이 navMesh의 것이다.
     Result<void> WriteAgent(const NavMesh& navMesh, const NavMesh* replacement,
                             Span<const NavTileCoord> replaced, StringView agentName,
-                            Span<const Box<double>> boxes, NamePool* names) noexcept;
+                            Span<const Box<double>> boxes, NamePool* names,
+                            bool withSurfaces) noexcept;
 
     Array<uint8> body_;
     uint32 agentCount_ = 0;

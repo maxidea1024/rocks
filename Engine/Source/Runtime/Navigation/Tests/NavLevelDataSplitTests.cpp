@@ -35,8 +35,8 @@ constexpr usize AgentCountOffset = 20;
 constexpr usize VersionOffset = 4;
 constexpr uint32 FirstVersion = 1;
 // 이름이 빈 첫 agent에서 좌표 목록 수의 자리다: 머리말 24, 이름 길이 4, 지문 32, 원점 24, 폭과
-// 높이 12, 상자 수 4 byte 다음이다(상자가 없는 데이터).
-constexpr usize StreamedCountOffset = 100;
+// 높이 12, 표면 표시 4, 상자 수 4 byte 다음이다(상자가 없는 데이터).
+constexpr usize StreamedCountOffset = 104;
 constexpr uint32 UnknownKind = 3;
 constexpr uint8 MutationMask = 0xa5;
 

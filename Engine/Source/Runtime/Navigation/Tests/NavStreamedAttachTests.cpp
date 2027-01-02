@@ -112,9 +112,10 @@ Array<uint8> AtOnceBytes(const SplitLevel& split) noexcept {
                      : Array<uint8>(NavigationAllocator());
 }
 
-// Walker와 Runner 둘 다의 넓은 바닥 데이터다.
+// Walker와 Runner 둘 다의 넓은 바닥 데이터다. 표면도 담는다.
 SplitLevel TwoAgentFloor() noexcept {
-    AttachFixture source{StringView(WalkerRunnerLayer)};
+    AttachFixture source(StringView(WalkerRunnerLayer), WorldKind::Game, nullptr,
+                         StringView(SavingLayer));
     if (!source.ready || !source.AddWideFloor() || !source.world->BeginPlay()) {
         return SplitLevel();
     }
@@ -122,8 +123,8 @@ SplitLevel TwoAgentFloor() noexcept {
     NavLevelDataWriter writer;
     const Box<double> boxes[] = {WideBox};
     NamePool* names = source.world->Objects().Names();
-    if (!writer.AddAgent(source.Navigation().AgentNavMesh(0), "Walker", boxes, names) ||
-        !writer.AddAgent(source.Navigation().AgentNavMesh(1), "Runner", boxes, names)) {
+    if (!writer.AddAgent(source.Navigation().AgentNavMesh(0), "Walker", boxes, names, true) ||
+        !writer.AddAgent(source.Navigation().AgentNavMesh(1), "Runner", boxes, names, true)) {
         return SplitLevel();
     }
 
