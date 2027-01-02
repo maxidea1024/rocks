@@ -194,7 +194,6 @@ Result<uint32> NetSocket::TrySend(Span<const NetSendDatagram> datagrams,
 }
 
 Result<NetWaitOutcome> NetSocket::TryWaitReadable(uint32 timeoutMs) noexcept {
-    using Waited = Result<NetWaitOutcome>;
     const uint64 startNs = platform::MonotonicNanoseconds();
     while (true) {
         // 남은 시간은 실제 시각으로 잰다. 메모리 소켓도 스레드가 멈춰 있는 시간은 실제 시간이다.
@@ -213,7 +212,7 @@ Result<NetWaitOutcome> NetSocket::TryWaitReadable(uint32 timeoutMs) noexcept {
             const uint64 nowNs = state_->backend->NowNs();
             const bool blocked = state_->releaseBlocked.Load<platform::MemoryOrder::Relaxed>();
             if (dueNs <= nowNs && !blocked) {
-                return Waited::Success(NetWaitOutcome::Readable);
+                return Result<NetWaitOutcome>::Success(NetWaitOutcome::Readable);
             }
 
             // 먼저 깨서 다시 재지 않도록 올림한다.
@@ -239,7 +238,7 @@ Result<NetWaitOutcome> NetSocket::TryWaitReadable(uint32 timeoutMs) noexcept {
 #if ROCKS_WITH_NET_SIMULATION
         if (waited.Value() == NetWaitOutcome::TimedOut && state_->simulator.IsActive() &&
             state_->simulator.NextDueNs() <= state_->backend->NowNs()) {
-            return Waited::Success(NetWaitOutcome::Readable);
+            return Result<NetWaitOutcome>::Success(NetWaitOutcome::Readable);
         }
 #endif
 
