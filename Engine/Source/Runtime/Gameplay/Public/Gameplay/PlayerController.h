@@ -26,6 +26,7 @@
 namespace rocks {
 
 class ScreenHitTarget;
+struct ScreenPointer;
 
 // 로컬 플레이어의 Controller다(UE APlayerController, 20.5절). GameDirector Login이 만들고
 // LocalPlayer와 양방향으로 잇는다(SetPlayer). PlayerState·CameraDirector를 만들고 Spectating으로
