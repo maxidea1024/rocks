@@ -477,6 +477,11 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
+        added = styles.Set<CheckBoxStyle>(BasicFilterButtonStyleName,
+                                          detail::MakeBasicFilterButtonStyle(metrics));
+    }
+
+    if (added) {
         added = styles.Set<CheckBoxStyle>(TransparentCheckBoxStyleName,
                                           detail::MakeTransparentCheckBoxStyle(metrics));
     }

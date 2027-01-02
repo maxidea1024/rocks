@@ -448,6 +448,23 @@ TEST(UiCore_EditorStyleSetDefersEveryPortableKeyToCoreStyle) {
     CHECK(!editor.Find<DockTabStyle>("Docking.Tab"));
 }
 
+// StarshipStyle.cpp의 FilterBar.BasicFilterButton이다(구획 단추 — Docs/Design/UiToolkit 35.24절).
+TEST(UiCore_BasicFilterButtonStyleMatchesUe) {
+    SystemAllocator allocator;
+    StyleSet styles(allocator);
+    REQUIRE(AddCoreStyles(styles));
+    const CheckBoxStyle* button = styles.Find<CheckBoxStyle>(BasicFilterButtonStyleName);
+    REQUIRE(button);
+    CHECK(*button == DefaultBasicFilterButtonStyle());
+    CHECK(button->type == CheckBoxType::ToggleButton);
+    CHECK(button->padding == Vec4(16, 4, 16, 4));
+    CHECK(button->uncheckedImage.fill == ColorRef::FromTheme(ThemeSlot::Header));
+    CHECK(button->uncheckedImage.cornerRadii == Vec4(4, 4, 4, 4));
+    CHECK(button->uncheckedHoveredImage.fill == ColorRef::FromTheme(ThemeSlot::Hover));
+    CHECK(button->checkedImage.fill == ColorRef::FromTheme(ThemeSlot::Primary));
+    CHECK(button->checkedHoveredImage.fill == ColorRef::FromTheme(ThemeSlot::PrimaryHover));
+}
+
 TEST(UiCore_SegmentedComboStylesMatchUe) {
     // StarshipCoreStyle.cpp 1777–1815행. 왼쪽·오른쪽 칸은 바깥 모서리만 둥글다.
     SystemAllocator allocator;

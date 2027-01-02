@@ -1,6 +1,6 @@
 ## 35. 이름·값 격자 — 디테일 패널 부품(UW4d3 — 9.1절)
 
-- 상태: 개정 19(2027-01-02 — 범주 이름과 그 자식 이름의 가로 위치, 35.23). 개정 18(2027-01-02 — 행을 떠난 초점 알림, 35.22 — RocksStrata 29장 STD113). 개정 17(2026-12-31 — 경고를 행 전체 폭으로, 35.21 — RocksStrata 29장 ST6d30). 개정 16(2026-12-30 — 이름의 툴팁, 35.20 — RocksStrata 29장 ST6d29). 개정 15(2026-12-29 — 이름 아래 경고가 있는 행의 이름 칸 위아래 여백 4px, RocksStrata 29장 ST6d26). 개정 14(2026-12-28 — 열을 채우는 값 칸, 35.19 — RocksStrata 29장 ST6d23). 개정 13(2026-12-27 — 이름 아래 경고의 줄바꿈). 개정 12(2026-12-24 — 편집 조건 체크 상자의 툴팁과 읽기 전용 행의 체크 상자, 35.18 — RocksStrata 29장 ST6d14). 개정 11(2026-12-26 — 사용자 정의 거르기 `Args::customFilter`, 35.4). 개정 10(2026-12-11 — 값 칸 폭 리뷰 반영 35.17: InstancedStruct 250 이상, 배열·Map 원소 struct 130·500, 빈 Optional 170, Guid 325, 배열 머리 170을 SizeBox 하나로, 최대 NaN도 Error, "고정" 표현 정정). 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
+- 상태: 개정 20(2027-01-02 — 구획 단추 줄, 35.24 — RocksStrata 29장 ST6d32). 개정 19(2027-01-02 — 범주 이름과 그 자식 이름의 가로 위치, 35.23). 개정 18(2027-01-02 — 행을 떠난 초점 알림, 35.22 — RocksStrata 29장 STD113). 개정 17(2026-12-31 — 경고를 행 전체 폭으로, 35.21 — RocksStrata 29장 ST6d30). 개정 16(2026-12-30 — 이름의 툴팁, 35.20 — RocksStrata 29장 ST6d29). 개정 15(2026-12-29 — 이름 아래 경고가 있는 행의 이름 칸 위아래 여백 4px, RocksStrata 29장 ST6d26). 개정 14(2026-12-28 — 열을 채우는 값 칸, 35.19 — RocksStrata 29장 ST6d23). 개정 13(2026-12-27 — 이름 아래 경고의 줄바꿈). 개정 12(2026-12-24 — 편집 조건 체크 상자의 툴팁과 읽기 전용 행의 체크 상자, 35.18 — RocksStrata 29장 ST6d14). 개정 11(2026-12-26 — 사용자 정의 거르기 `Args::customFilter`, 35.4). 개정 10(2026-12-11 — 값 칸 폭 리뷰 반영 35.17: InstancedStruct 250 이상, 배열·Map 원소 struct 130·500, 빈 Optional 170, Guid 325, 배열 머리 170을 SizeBox 하나로, 최대 NaN도 Error, "고정" 표현 정정). 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
 - 목표: UE 디테일 패널(`SDetailsView`)의 겉모습과 행 동작을 Object 모델 없이 Element로 만든다. 리플렉션 필드 → 행 생성, `FieldHandle`, Transaction 연결은 Rocks Strata ST6 `Inspector`가 이 부품 위에 얹는다. RocksStrata 13장 SO2(겉모습을 ToolElements에 둘지)는 이 장에서 "겉모습은 ToolElements, Object 연결은 Inspector"로 확정한다 — CVar·설정 화면도 같은 격자를 쓴다.
 - 위치: Developer `ToolElements`(RocksStrata 05장 5.1 — 게임 화면이 쓰지 않고 Object 모델에 닿지 않는다). 목록·분할선 보강(35.2)은 UiFramework. rocks-e8 ToolElements 이동 push 뒤 시작한다.
 - 바탕: `TreeView`·`TableRowSource`(UW4w·UW4c), `Splitter`(UW4w), `SearchBox`, `ResetToDefaultButton`·`RotatorInputBox`·`TransformInputBox`(34장), 값 부품 전부(CheckBox·NumericEntryBox·VectorInputBox·ComboBox·EditableTextBox·ColorPickerButton).
@@ -69,7 +69,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 ### 35.4 검색·보기 설정
 
 - 위 줄: `SearchBox`(여백 6, 힌트 "Search"), 오른쪽 보기 설정 버튼(톱니 아이콘 `Settings` — 거르는 옵션이 켜져 있으면 수정 배지, UE `DetailsView.ViewOptions`·`Icons.BadgeModified`).
-- 보기 메뉴(UE 5.8 `SDetailsView.cpp` 127–284행 중): "Show" 묶음 — "Show Only Modified Properties", "Show All Advanced Details", "Show Child On Category Match". 다음 묶음 — "Collapse All", "Expand All". 상태는 `OnViewOptionsChanged`로 호출자가 저장한다. 미룸(ST6a에서 확정): Show Only Differing·Keyable·Animated Properties, Show Hidden Properties while Playing, Show Sections·Helper Sections.
+- 보기 메뉴(UE 5.8 `SDetailsView.cpp` 127–284행 중): "Show" 묶음 — "Show Only Modified Properties", "Show All Advanced Details", "Show Child On Category Match", 그리고 구획을 주는 원본에서만 "Show Sections", "Show Helper Sections"(35.24절). 다음 묶음 — "Collapse All", "Expand All". 상태는 `OnViewOptionsChanged`로 호출자가 저장한다. 미룸(ST6a에서 확정): Show Only Differing·Keyable·Animated Properties, Show Hidden Properties while Playing.
 - 사용자 정의 거르기(개정 11, UE `IDetailsView::SetCustomFilterLabel`·`SetCustomFilterDelegate`): `PropertyGrid::Args::customFilter`(`PropertyGridCustomFilter{label, isActive, toggle}`)를 주면 "Show Only Modified Properties" 바로 뒤에 체크 항목 하나가 온다. 켜져 있으면 보기 설정 버튼에 수정 배지가 붙는다. 격자는 행을 스스로 거르지 않는다. 거르고 상태를 저장하는 것은 준 쪽이다.
 - 검색 규칙(UE `SDetailsViewBase.cpp` 1175–1192행, `DetailItemNode.cpp` 131–147·572–586·731–764·1084–1112행):
   - 앞뒤 공백을 지우고 공백으로 나눈 낱말 전부가 들어 있어야 맞는다(AND, 대소문자 무시).
@@ -319,3 +319,18 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 - 까닭: UE는 편집 조건 체크 상자를 접어도 그 칸의 여백은 남긴다(`SDetailSingleItemRow`). 우리는 칸까지 없앴다.
 - 이름 앞 자리는 `NameLead(grid)` 하나로 얻는다. 단축키 표(`CommandBindingTable`)도 같은 규칙이다.
 - 시험: `ToolElements_PropertyGridNamesAlignWithTheirCategory`(배율 1·1.25·1.5·2).
+
+### 35.24 구획 단추 줄(개정 20)
+
+검색 줄 아래에 UE처럼 구획 단추를 둔다(`SDetailsView.cpp` 413행, `RebuildSectionSelector`, `OnSectionCheckedChanged`). 단추를 누르면 그 구획에 든 범주만 보인다.
+
+- **원본이 구획을 준다.** `PropertyGridSource::OffersSections`, `ListSections`, `IsInSection`, `SelectedSections`, `OnSectionsSelected`. 기본은 구획이 없다. 어느 범주가 어느 구획인지와 고름의 기억은 원본의 몫이다.
+- **단추 차례**: 원본이 준 구획, All, (도움 단추를 켰으면) Modified. 구획이 하나도 없으면 줄 전체를 숨긴다.
+- **누르기**: 그 구획만 남는다. 같은 단추를 다시 눌러도 그 하나가 남는다. Ctrl과 함께 누르면 더하거나 뺀다. All은 고름을 비운다. 아무것도 고르지 않으면 All이 켜진 모양이다.
+- **거르기**: 맨 위 범주만 가린다. 검색 낱말이 있으면 구획으로 거르지 않는다(UE `FDetailCategoryImpl::FilterNode`). Modified는 모든 구획에서 바뀐 속성만 보인다. 보기 메뉴의 "Show Only Modified Properties" 값은 바꾸지 않는다.
+- **고른 구획이 지금 목록에 하나도 없으면** All과 같다. 기억은 지우지 않으므로 그 구획이 다시 나타나면 다시 거른다.
+- **보기 설정**: `PropertyGridViewOptions::showSections`, `showHelperSections`. 둘 다 처음에는 꺼져 있다. 줄을 끄면 거르기도 꺼진다.
+- **단추를 다시 만드는 때**: 보이는 구획의 목록이 바뀐 때뿐이다. `Refresh`마다 만들면 누르는 중인 단추를 잃는다.
+- **모양**: 단추는 `BasicFilterButtonStyleName`("FilterBar.BasicFilterButton", UE `DetailsView.SectionButton`과 같은 값), 글은 작은 글꼴 8이다. 줄 여백은 "PropertyGrid.SectionPadding"(8, 2, 8, 7), 단추 사이는 "PropertyGrid.SectionGap"(4)이다. 폭이 모자라면 줄을 바꾼다.
+- **UE와 다른 것**: 즐겨찾기 구획(Favorites)은 없다. 우리 격자에 즐겨찾기가 없다.
+- 시험: `ToolElements_PropertyGridSectionsFilterCategories`, `ToolElements_PropertyGridSectionHelpersAndMenu`, `ToolElements_PropertyGridSectionRowSpacing`, `UiCore_BasicFilterButtonStyleMatchesUe`.

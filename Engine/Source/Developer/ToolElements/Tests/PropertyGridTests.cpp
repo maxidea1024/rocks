@@ -187,7 +187,8 @@ class SampleSource final : public PropertyGridSource {
 public:
     explicit SampleSource(Allocator& allocator) noexcept
         : allocator_(allocator), copies(allocator), pastes(allocator), resets(allocator),
-          expansions(allocator), arrayActions(allocator), focusLeft(allocator) {
+          expansions(allocator), arrayActions(allocator), focusLeft(allocator),
+          selectedSections(allocator) {
     }
 
     uint32 RootCount() const noexcept override {
@@ -599,6 +600,57 @@ public:
     bool restoreSaved = false;
     // Lighting 범주를 처음엔 비운다(나중에 자식이 생겨도 처음 펼침을 따르는지 본다).
     bool emptyLighting = false;
+
+    // 구획이다: General은 Transform, Rendering은 Rendering과 Lighting 범주다.
+    bool OffersSections() const noexcept override {
+        return offersSections;
+    }
+
+    Result<void> ListSections(Array<PropertyGridSection>& out) noexcept override {
+        auto added = out.TryPushBack({.id = "General", .name = Text::FromValue("General")});
+        if (added && !hidesRenderingSection) {
+            added = out.TryPushBack({.id = "Rendering", .name = Text::FromValue("Rendering")});
+        }
+
+        return added;
+    }
+
+    bool IsInSection(uint64 categoryKey, StringView section) const noexcept override {
+        return section == "General" ? categoryKey == TransformKey
+                                    : categoryKey == RenderingKey || categoryKey == LightingKey;
+    }
+
+    Result<void> SelectedSections(Array<String>& out) const noexcept override {
+        for (const String& section : selectedSections) {
+            String copy(allocator_);
+            auto stored = copy.TryAssign(section.View());
+            if (stored) {
+                stored = out.TryPushBack(Move(copy));
+            }
+
+            if (!stored) {
+                return stored;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    void OnSectionsSelected(Span<const String> sections) noexcept override {
+        ++sectionNotices;
+        selectedSections.Clear();
+        for (const String& section : sections) {
+            String copy(allocator_);
+            if (!copy.TryAssign(section.View()) || !selectedSections.TryPushBack(Move(copy))) {
+                ++lostRecords;
+            }
+        }
+    }
+
+    bool offersSections = false;
+    bool hidesRenderingSection = false;
+    uint32 sectionNotices = 0;
+    Array<String> selectedSections;
     // Notes 행과 Lighting 범주의 표시 이름을 비워 둔다(기본 PropertyGridText — 빈 이름 행).
     bool unnamedRows = false;
     // Location의 도움말을 다른 글로 바꾼다.
@@ -1262,6 +1314,131 @@ TEST(ToolElements_PropertyGridShowOnlyModifiedKeepsChangedRows) {
     REQUIRE(grid.SetViewOptions({}));
     bench.Frame(0);
     CHECK(grid.IsItemVisible(LocationKey) && grid.IsItemVisible(RenderingKey));
+    bench.app.Shutdown();
+}
+
+// 구획 단추(Docs/Design/UiToolkit 35.24절): 하나를 누르면 그 구획의 범주만, Ctrl은 더하고 빼기,
+// All은 비우기다. 검색 중에는 구획으로 거르지 않고, 고른 구획이 사라지면 모두 보인다.
+TEST(ToolElements_PropertyGridSectionsFilterCategories) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.offersSections = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    // 처음에는 꺼져 있다.
+    CHECK(!grid.SectionButton("General"));
+    REQUIRE(grid.SetViewOptions({.showSections = true}));
+    bench.Frame(0);
+    REQUIRE(grid.SectionButton("General") && grid.SectionButton("Rendering"));
+    REQUIRE(grid.SectionButton(PropertyGridAllSectionId));
+    CHECK(!grid.SectionButton(PropertyGridModifiedSectionId));
+    const auto press = [&](StringView id) noexcept {
+        bench.ClickElement(*grid.SectionButton(id));
+        bench.Frame(0);
+    };
+    const auto isChecked = [&](StringView id) noexcept {
+        return grid.SectionButton(id)->GetState() == CheckState::Checked;
+    };
+    const auto shows = [&](bool transform, bool rendering, bool physics, bool lighting) noexcept {
+        return grid.IsItemVisible(TransformKey) == transform &&
+               grid.IsItemVisible(RenderingKey) == rendering &&
+               grid.IsItemVisible(PhysicsKey) == physics &&
+               grid.IsItemVisible(LightingKey) == lighting;
+    };
+    CHECK(isChecked(PropertyGridAllSectionId) && shows(true, true, true, true));
+
+    press("General");
+    CHECK(isChecked("General") && !isChecked(PropertyGridAllSectionId));
+    CHECK(shows(true, false, false, false) && bench.source.sectionNotices == 1);
+    // 같은 단추를 다시 눌러도 그 하나가 남는다.
+    press("General");
+    CHECK(isChecked("General") && shows(true, false, false, false));
+    press("Rendering");
+    CHECK(!isChecked("General") && shows(false, true, false, true));
+
+    bench.Hold(input::Key::LeftControl, true);
+    press("General");
+    CHECK(isChecked("General") && isChecked("Rendering") && shows(true, true, false, true));
+    press("Rendering");
+    bench.Hold(input::Key::LeftControl, false);
+    CHECK(shows(true, false, false, false));
+
+    // 검색은 모든 구획에서 찾고, 끝나면 구획으로 돌아온다.
+    REQUIRE(grid.SetSearchText("visible"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(VisibleKey));
+    REQUIRE(grid.SetSearchText(""));
+    bench.Frame(0);
+    CHECK(shows(true, false, false, false));
+
+    // 고른 구획의 단추가 사라지면 All과 같고, 돌아오면 다시 거른다.
+    press("Rendering");
+    bench.source.hidesRenderingSection = true;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    CHECK(!grid.SectionButton("Rendering") && isChecked(PropertyGridAllSectionId));
+    CHECK(shows(true, true, true, true));
+    bench.source.hidesRenderingSection = false;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    CHECK(isChecked("Rendering") && shows(false, true, false, true));
+
+    press(PropertyGridAllSectionId);
+    CHECK(bench.source.selectedSections.IsEmpty() && shows(true, true, true, true));
+    CHECK(bench.source.lostRecords == 0);
+    bench.app.Shutdown();
+}
+
+// 도움 단추 Modified는 모든 구획의 바뀐 속성만 보인다. 구획 줄을 끄면 거르기도 꺼진다. 메뉴 항목은
+// 구획을 주는 원본에만 있다.
+TEST(ToolElements_PropertyGridSectionHelpersAndMenu) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    bench.ClickElement(*bench.grid->ViewOptionsButton());
+    bench.Frame(0);
+    REQUIRE(bench.MenuEntry("Show All Advanced Details"));
+    CHECK(!bench.MenuEntry("Show Sections") && !bench.MenuEntry("Show Helper Sections"));
+    bench.app.Shutdown();
+
+    GridBench offering(allocator);
+    offering.source.offersSections = true;
+    REQUIRE(offering.Make());
+    PropertyGrid& grid = *offering.grid;
+    offering.ClickElement(*grid.ViewOptionsButton());
+    offering.Frame(0);
+    REQUIRE(offering.MenuEntry("Show Sections") && offering.MenuEntry("Show Helper Sections"));
+    offering.ClickElement(*offering.MenuEntry("Show Sections"));
+    offering.Frame(0);
+    CHECK(grid.ViewOptions().showSections && grid.SectionButton("General"));
+    REQUIRE(grid.SetViewOptions({.showSections = true, .showHelperSections = true}));
+    offering.Frame(0);
+    REQUIRE(grid.SectionButton(PropertyGridModifiedSectionId));
+    offering.ClickElement(*grid.SectionButton(PropertyGridModifiedSectionId));
+    offering.Frame(0);
+    CHECK(grid.IsItemVisible(RotationKey) && !grid.IsItemVisible(LocationKey));
+    CHECK(!grid.IsItemVisible(RenderingKey) && !grid.ViewOptions().showOnlyModified);
+    REQUIRE(grid.SetViewOptions({}));
+    offering.Frame(0);
+    CHECK(!grid.SectionButton("General") && grid.IsItemVisible(LocationKey));
+    CHECK(grid.IsItemVisible(RenderingKey));
+    offering.app.Shutdown();
+}
+
+// 단추 줄의 자리(UE SDetailsView): 줄 여백 8·2·8·7, 단추 사이 4.
+TEST(ToolElements_PropertyGridSectionRowSpacing) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.offersSections = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetViewOptions({.showSections = true}));
+    bench.Frame(0);
+    const Geometry& first = grid.SectionButton("General")->GetGeometry();
+    const Geometry& second = grid.SectionButton("Rendering")->GetGeometry();
+    CHECK(first.render.Apply({}).x == 8.0f);
+    CHECK(second.render.Apply({}).x == first.render.Apply(first.size).x + 4.0f);
+    CHECK(second.render.Apply({}).y == first.render.Apply({}).y);
     bench.app.Shutdown();
 }
 

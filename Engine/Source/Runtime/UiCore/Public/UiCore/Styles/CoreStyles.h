@@ -59,6 +59,7 @@ inline constexpr StringView CheckBoxStyleName = "Checkbox";
 inline constexpr StringView ToggleButtonCheckBoxStyleName = "ToggleButtonCheckbox";
 inline constexpr StringView ToggleButtonCheckBoxAltStyleName = "ToggleButtonCheckboxAlt";
 inline constexpr StringView RadioButtonStyleName = "RadioButton";
+inline constexpr StringView BasicFilterButtonStyleName = "FilterBar.BasicFilterButton";
 inline constexpr StringView TransparentCheckBoxStyleName = "TransparentCheckBox";
 inline constexpr StringView SimpleComboButtonStyleName = "SimpleComboButton";
 inline constexpr StringView ComboBoxStyleName = "ComboBox";
@@ -154,6 +155,10 @@ ROCKS_UICORE_API const CheckBoxStyle& DefaultToggleButtonCheckBoxStyle() noexcep
 // 다른 토글 버튼이다(UE "ToggleButtonCheckboxAlt" — 1729–1745행: 체크 RB(Input, 4)·올림 RB(Hover,
 // 4)·눌림 RB(Input, 4), 해제 없음·올림 RB(Hover, 4)·눌림 RB(Input, 4), 체크 전경 White).
 ROCKS_UICORE_API const CheckBoxStyle& DefaultToggleButtonCheckBoxAltStyle() noexcept;
+// 디테일 격자의 구획 단추다(UE "FilterBar.BasicFilterButton" — StarshipCoreStyle.cpp 957–965행:
+// 해제 RB(Header, 4, Input 1)·올림·눌림 RB(Hover, …), 체크 RB(Primary, …)·올림·눌림
+// RB(PrimaryHover, …), 여백 (16, 4), 전경은 ToggleButtonCheckbox와 같다).
+ROCKS_UICORE_API const CheckBoxStyle& DefaultBasicFilterButtonStyle() noexcept;
 // 투명 토글이다(UE "TransparentCheckBox" — 1688–1706행: 이미지 없음, 전경 Foreground·나머지
 // ForegroundHover).
 ROCKS_UICORE_API const CheckBoxStyle& DefaultTransparentCheckBoxStyle() noexcept;
