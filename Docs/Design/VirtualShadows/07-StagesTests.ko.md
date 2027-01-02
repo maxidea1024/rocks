@@ -59,6 +59,7 @@ CPU 기준 구현은 시험 폴더에 둔다. 셰이더의 식을 옮긴 것이 
 | `cache` | 켬 | | `r.Shadow.Virtual.Cache` | VS6f |
 | `max_pages` | 4096 | 512–16384 | `MaxPhysicalPages` | VS6f |
 | `clipmap.first_level`, `.last_level` | 6, 22 | 0–30 | `Clipmap.FirstLevel`, `LastLevel` | VS6f |
+| `clipmap.world_offset_lod_bias` | 3 | 0–16 | `Clipmap.WPODisableDistance.LodBias` | VS11b |
 | `resolution_bias.directional`, `.directional_moving` | −1.5, −1.5 | −4–4 | `ResolutionLodBiasDirectional…` | VS6f |
 | `resolution_bias.local`, `.local_moving` | 0, 1 | −4–4 | `ResolutionLodBiasLocal…` | VS6f |
 | `max_page_age` | 1000 | 1–100000 | `Cache.MaxPageAgeSinceLastRequest` | VS6f |

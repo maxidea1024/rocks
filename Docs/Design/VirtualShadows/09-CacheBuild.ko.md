@@ -117,7 +117,7 @@
 
 ## 9.7 카메라에 달라지는 물체
 
-**WPO의 거리 전환**(4.1절). 방향광의 단계 `L`에서 끄는 거리가 `2^ceil(L − 3 − 해상도 bias)` cm보다 작으면 그 단계는 WPO 없이 정적으로 그린다. GPU 행(`GpuSceneWorldOffsetFloat4.y`)에는 끄는 거리의 제곱이 있고 0이면 끄지 않는다는 뜻이다. 그래서 `4^ceil(…)`와 견주고 0은 따로 본다.
+**WPO의 거리 전환**(4.1절). 방향광의 단계 `L`에서 끄는 거리가 `2^ceil(L − N − 해상도 bias)` cm보다 작으면 그 단계는 WPO 없이 정적으로 그린다. `N`은 설정 `clipmap.world_offset_lod_bias`이고 기본은 3이다(VSD37). GPU 행(`GpuSceneWorldOffsetFloat4.y`)에는 끄는 거리의 제곱이 있고 0이면 끄지 않는다는 뜻이다. 그래서 `4^ceil(…)`와 견주고 0은 따로 본다.
 
 - 맵 자료의 34번 칸(`VirtualShadowMapWorldOffsetRange`)에 `4^ceil(…)`을 둔다. 지역 광원과 직교 화면의 맵은 0이고, "카메라까지의 거리로 정한다"는 뜻이다.
 - 후보의 행 플래그 `PolyteOffsetByDistance`(26번 bit)가 이런 물체를 알린다. CPU는 `PolyteDeforms`와, 쉬고 있으면 `PolyteDrawsStatic`을 함께 켜 보낸다. culling은 맵마다 둘 가운데 하나를 끄고 26번 bit도 끈다(`VirtualShadowRowInMap`). 꺼지는 맵이면 `PolyteDeforms`를, 아니면 `PolyteDrawsStatic`을 끈다. 그 뒤의 모든 단계(겹침, 낡음 표시, Polyte의 노드와 cluster)는 고친 플래그만 보므로 달라질 것이 없다.
@@ -128,7 +128,7 @@
 - "늘 평가" 머티리얼의 섹션이 있는 물체는 거리로 꺼지지 않는다. `RenderScene::WorldOffsetStopsByDistance`가 섹션을 모두 보고 답한다.
 - 지역 광원과 직교 화면은 지금처럼 거리로 끄고 늘 동적이다. 지역 광원의 맵은 화면들이 함께 쓴다.
 - 이 물체의 9.1절 상자는, 정적 층에 둘 수 있으면(쉬고 있고 GPU 행이 모두 있다) 두 층이고 아니면 동적 층이다. 스킨 메시는 거리와 상관없이 제자리에서 변하므로 이 bit를 켜지 않는다.
-- 해상도 bias는 시야각, 화면 크기, 광원의 움직임, 풀의 압박에 따라 바뀌고, 그러면 물체는 그대로인데 단계의 층이 바뀐다. 식은 단계마다 `L + ceil(−3 − bias)`이므로 화면 칸에 `ceil(−3 − bias)` 하나(직교면 "쓰지 않음")를 기억한다. 달라지면 이런 물체 모두의 상자를 그 화면의 방향광에 낸다. 방향광을 읽지 않은 프레임에는 기억을 그대로 둔다. 그려 둔 페이지가 그 값의 것이기 때문이다. UE는 이때 무효화하지 않아 두 모양이 겹쳐 남을 수 있다.
+- 해상도 bias는 시야각, 화면 크기, 광원의 움직임, 풀의 압박에 따라 바뀌고, 그러면 물체는 그대로인데 단계의 층이 바뀐다. 식은 단계마다 `L + ceil(−N − bias)`이므로 화면 칸에 `ceil(−N − bias)` 하나(직교면 "쓰지 않음")를 기억한다. 달라지면 이런 물체 모두의 상자를 그 화면의 방향광에 낸다. 방향광을 읽지 않은 프레임에는 기억을 그대로 둔다. 그려 둔 페이지가 그 값의 것이기 때문이다. UE는 이때 무효화하지 않아 두 모양이 겹쳐 남을 수 있다.
 
 **지형의 LOD**(5.5절). UE의 식(`LandscapeRender.cpp`의 `ShouldInvalidateShadows`에 해당하는 곳)을 쓴다. 두 LOD를 `[0, component의 마지막 LOD)`로 자른 것 가운데 작은 쪽을 `s`, 큰 쪽을 `d`라 하고 `i = floor(s)`, `j = floor(d)`다. `D(a, b)`는 LOD `a`와 `b` 사이의 가장 큰 높이 차(`mipToMipMaxDeltas`)에 행의 Z 배율을 곱한 것이다.
 

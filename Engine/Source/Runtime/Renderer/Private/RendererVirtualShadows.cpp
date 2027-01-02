@@ -456,7 +456,7 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
             maps.SetDynamicDepthEnd(added.Value(), 0.0);
         } else {
             const double bias = VirtualShadowClipmapBias(setting, screen, poolBias_);
-            worldOffsetShift = VirtualShadowWorldOffsetShift(bias);
+            worldOffsetShift = VirtualShadowWorldOffsetShift(bias, settings_.worldOffsetLodBias);
             maps.SetDetailBias(added.Value(), bias);
             maps.SetWorldOffsetShift(added.Value(), worldOffsetShift);
             maps.SetDynamicDepthEnd(added.Value(), bias);
