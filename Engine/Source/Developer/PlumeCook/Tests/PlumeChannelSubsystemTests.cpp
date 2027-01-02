@@ -2,6 +2,7 @@
 
 #include "PlumeChannelTestSupport.h"
 
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Function.h>
 #include <Core/Move.h>
@@ -11,6 +12,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <EnginePlume/PlumeChannelAccess.h>
 #include <EnginePlume/PlumeChannelAccessContext.h>
+#include <EnginePlume/EnginePlumeSettings.h>
 #include <EnginePlume/PlumeChannelSubsystem.h>
 #include <Plume/PlumeChannel.generated.h>
 #include <Plume/PlumeChannel.h>
@@ -263,7 +265,104 @@ struct LateWriter {
     }
 };
 
+// EnginePlume CVar를 콘솔 줄로 바꾸는 설정 문맥이다(EnginePlume 시험의 DebugDrawVariables와 같은
+// 틀).
+struct ChannelVariables {
+    ChannelVariables() noexcept : fixture(rocks::test::config::DevelopmentRules()) {
+        Need(RegisterEnginePlumeSettings(fixture.Context()).IsOk() &&
+                 fixture.Context().Sync().IsOk() && fixture.Context().CompleteStartup().IsOk(),
+             "Plume channel test settings could not be made");
+    }
+
+    bool Run(StringView line) noexcept {
+        const auto queued = fixture.Context().ExecuteConsoleLine(line, nullptr);
+        return queued && queued.Value() == config::ConsoleLineResult::Queued &&
+               fixture.Context().Sync().IsOk();
+    }
+
+    rocks::test::config::ConfigFixture fixture;
+};
+
 } // namespace
+
+// CVar plume.channels.warn_on_late_writes를 끄면 늦은 쓰기를 보지 않는다(Warning도 개수도 없다 — UE
+// WarnOnLateWrites와 같다). 자료는 그대로 받고, 다시 켜면 그 뒤 늦은 쓰기를 센다(12.14.6절).
+TEST(PlumeChannelSubsystem_LateWriteWarningOff) {
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    ChannelVariables variables;
+    REQUIRE(variables.Run("plume.channels.warn_on_late_writes false"));
+    CookLoadRig rig;
+    REQUIRE(StartChannels(rig));
+    LateWriter late;
+    ChannelProbe::act = &LateWriter::Act;
+    ChannelProbe::user = &late;
+    const uint32 lateIndex = PhaseIndex(TickPhase::LateUpdate);
+    REQUIRE(rig.Tick());
+    REQUIRE(rig.Tick());
+    CHECK(Count(Channels(rig), EnforceLow) == 1);
+    CHECK(Channels(rig).GetStats().lateWrites[lateIndex] == 0);
+    CHECK(logs.CountContaining(LogLevel::Warning, "after its final write phase") == 0);
+
+    REQUIRE(variables.Run("plume.channels.warn_on_late_writes true"));
+    REQUIRE(rig.Tick());
+    CHECK(Channels(rig).GetStats().lateWrites[lateIndex] == 1);
+    CHECK(logs.CountContaining(LogLevel::Warning, "after its final write phase") == 1);
+    ChannelProbe::act = nullptr;
+    ChannelProbe::user = nullptr;
+}
+
+namespace {
+
+// Physics 고정 스텝 쓰기 기록이다: 스텝마다 MainLow에 스텝 번호 값을 쓰고 PostPhysics 처음 원소
+// 수를 남긴다.
+struct FixedSteps {
+    int32 writes = 0;
+    int32 postPhysics = -2;
+
+    static void Write(void* user, World& world) noexcept {
+        FixedSteps& steps = *static_cast<FixedSteps*>(user);
+        CHECK(WriteValue(Channels(world), MainLow, static_cast<double>(steps.writes)));
+        ++steps.writes;
+    }
+
+    static void Act(void* user, World& world, TickPhase phase) noexcept {
+        if (phase == TickPhase::PostPhysics) {
+            static_cast<FixedSteps*>(user)->postPhysics = Count(Channels(world), MainLow);
+        }
+    }
+};
+
+} // namespace
+
+// Physics 고정 스텝(기본 1/60초)의 쓰기: 1/30초 프레임의 두 스텝이 쓴 원소 둘은 PostPhysics
+// 처음에 모두 보인다(스텝 차례). 스텝이 없는 짧은 프레임에는 쓰기도 원소도 없다(12.14.6절).
+TEST(PlumeChannelSubsystem_FixedStepWritesSeenInPostPhysics) {
+    CookLoadRig rig;
+    REQUIRE(StartChannels(rig));
+    auto spawned = rig.world->SpawnActor<CookLoadFixedActor>();
+    REQUIRE(static_cast<bool>(spawned));
+    FixedSteps steps;
+    CookLoadFixedActor::fixed = &FixedSteps::Write;
+    CookLoadFixedActor::user = &steps;
+    ChannelProbe::act = &FixedSteps::Act;
+    ChannelProbe::user = &steps;
+    REQUIRE(rig.world->Tick(1.0 / 30.0).IsOk());
+    CHECK(steps.writes == 2);
+    CHECK(steps.postPhysics == 2);
+    CHECK(ValueAt(Channels(rig), MainLow, 0) == 0.0);
+    CHECK(ValueAt(Channels(rig), MainLow, 1) == 1.0);
+
+    // 고정 스텝 누적이 남지 않게 한 스텝보다 짧은 프레임이다.
+    steps = FixedSteps{};
+    REQUIRE(rig.world->Tick(1.0 / 1000.0).IsOk());
+    CHECK(steps.writes == 0);
+    CHECK(steps.postPhysics == 0);
+    CookLoadFixedActor::fixed = nullptr;
+    CookLoadFixedActor::user = nullptr;
+    ChannelProbe::act = nullptr;
+    ChannelProbe::user = nullptr;
+}
 
 // 늦은 쓰기: enforce 참·finalWritePhase Physics 채널에 LateUpdate 쓰기는 Warning 한 번과 개수 셈,
 // 자료는 늘 받는다. PrePhysics 쓰기는 Warning 없다. enforce 거짓 채널은 세지 않는다.

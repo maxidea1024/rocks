@@ -211,6 +211,27 @@ public:
     }
 };
 
+// Physics 고정 스텝마다 fixed(user, World)를 부르는 시험 actor다(Fixed hook — 효과 채널의 고정 스텝
+// 쓰기 시험, Docs/Design/Plume/12-GameplayIntegration/12.14-Pu11b1ChannelCore.ko.md 12.14.12절).
+// 콜백은 시험이 두고 끝에 비운다.
+class CookLoadFixedActor final : public Actor {
+    ROCKS_NATIVE_TYPE(CookLoadFixedActor, Actor, 0x3d8f61a2c94b07e5ull, 0x9a2e5c17b0f43d68ull)
+
+public:
+    explicit CookLoadFixedActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryTick().fixedTick = true;
+    }
+
+    void OnFixedTick(const TickContext&) noexcept override {
+        if (fixed != nullptr) {
+            fixed(user, GetWorld());
+        }
+    }
+
+    static inline void (*fixed)(void* user, World& world) = nullptr;
+    static inline void* user = nullptr;
+};
+
 // 처리기로 쿠킹한 시스템 패키지(id systemLow) byte다. corrupt면 compiled를 손상 byte로 두고 기본
 // 처리기로 쓴다(로드 때 ReadPlumeSystemRuntimeData가 실패한다).
 inline Array<uint8> LoadCookedSystem(Allocator& allocator, uint64 systemLow, bool corrupt,
@@ -566,12 +587,18 @@ struct CookLoadRig {
                 RegisterMaterialTypes(modules).IsOk() &&
                 RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
         auto token = RegisterNativeClass<CookLoadActor>(types);
+        auto fixedToken = RegisterNativeClass<CookLoadFixedActor>(types);
         auto box = RegisterNativeClass<engine_plume_collision_test::CollisionQueryBox>(types);
-        ready = ready && token.IsOk() && box.IsOk();
+        ready = ready && token.IsOk() && fixedToken.IsOk() && box.IsOk();
         // 하나만 성공해도 그것은 소멸자가 놓는다.
         if (token) {
             actorToken = token.Value();
             registeredActor = true;
+        }
+
+        if (fixedToken) {
+            fixedActorToken = fixedToken.Value();
+            registeredFixedActor = true;
         }
 
         if (box) {
@@ -605,6 +632,10 @@ struct CookLoadRig {
 
         if (registeredActor) {
             CHECK(types.Unregister(actorToken).IsOk());
+        }
+
+        if (registeredFixedActor) {
+            CHECK(types.Unregister(fixedActorToken).IsOk());
         }
 
         CHECK(modules.Unregister());
@@ -1045,8 +1076,10 @@ struct CookLoadRig {
     TypeRegistry types;
     ModuleRegistration modules;
     TypeRegistrationToken actorToken{};
+    TypeRegistrationToken fixedActorToken{};
     TypeRegistrationToken boxToken{};
     bool registeredActor = false;
+    bool registeredFixedActor = false;
     bool registeredBox = false;
     NamePool names;
     CookedManifest manifest;
