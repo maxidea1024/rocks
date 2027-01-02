@@ -164,6 +164,8 @@ void ResetResult(PrefabRebaseResult& out, PrefabInstanceId instance) noexcept {
     out.replaced.Clear();
     out.ended.Clear();
     out.held = AssetId{};
+    out.key = Guid{};
+    out.level = ObjectHandle{};
 }
 
 // asset 원형을 만드는 prefab 가운데 options.isHeld가 막는 첫 prefab이다(없으면 null). 구성이 있는
@@ -193,6 +195,8 @@ AssetId HeldSource(const PrefabWorld& prefabs, AssetId asset,
 Result<bool> NeedsRebase(PrefabLevelPlacements& placements, const PrefabInstanceRecord& record,
                          const PrefabRebaseOptions& options, PrefabRebaseResult& result,
                          AssetDiagnostic* failure) noexcept {
+    result.key = record.key;
+    result.level = record.level;
     auto changed = Changed(placements, record, failure);
     if (options.isHeld == nullptr || (changed && !changed.Value())) {
         return changed;

@@ -103,6 +103,10 @@ struct PrefabRebaseResult {
     // 지금 살아 있는 id다(키가 같거나 상태 불변 실패거나 제자리 갱신이면 old, 다시 spawn했으면 새
     // id, 되돌렸으면 되돌린 새 id, 잃었으면 무효).
     PrefabInstanceId current;
+    // 그 인스턴스의 열쇠(PrefabInstanceRecord::key)와 Level이다. 잃은 뒤에도 남는다. 부를 때 이미
+    // 없던 인스턴스면 빈다.
+    Guid key;
+    ObjectHandle level{};
     // 새 원형으로 갱신했는지다(제자리 또는 다시 spawn — 되돌렸거나 키가 같으면 거짓).
     bool rebased = false;
     // 제자리로 갱신했는지다(16.24절 — 참이면 rebased도 참이고 current == old, 객체 handle이

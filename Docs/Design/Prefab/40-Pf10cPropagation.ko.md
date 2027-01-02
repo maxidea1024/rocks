@@ -9,7 +9,7 @@
 **시작.**
 - `EditorLevelSession::QueuePrefabRebase()`를 더한다. prefab을 저장한 쪽이 저장에 성공한 뒤 부른다. 열린 레벨이 없거나 서비스가 없으면 아무것도 하지 않는다.
 - 대기열은 표지 하나다. 저장한 prefab이 무엇인지는 받지 않는다. 바뀐 인스턴스는 해석 키 비교가 찾고, 저장한 prefab을 중첩한 다른 prefab의 인스턴스도 같은 비교로 잡힌다.
-- 인스턴스를 되살린 단계(E7)도 같은 표지를 세운다: 지우기의 undo와 놓기의 redo다. 되살린 항목의 원형은 없앨 때의 것이라 키가 다르면 걸린다. 기록 단계는 `PlacedPrefabServices`에 더하는 대기열 함수로 알린다.
+- 인스턴스를 되살린 단계(E7)도 같은 표지를 세운다: 지우기의 undo와 놓기의 redo다. 되살린 항목의 원형은 없앨 때의 것이라 키가 다르면 걸린다. 기록 단계가 따로 알리지 않는다. `PrefabWorld::RestoredInstances()`(되살린 누적 수)가 마지막 전파 때와 다르면 표지가 선 것으로 본다.
 
 **저장하지 않은 prefab.** 편집기의 원형 공급은 연 패키지의 지금 객체로 원형을 만든다. 그래서 키 비교만으로는 저장하지 않은 다른 prefab의 편집이 레벨로 퍼진다(E6 위반).
 - `PrefabRebaseOptions::isHeld(AssetId, user)`를 더한다. 새 원형을 해석하는 데 쓰인 prefab(자기, 기준, 중첩) 가운데 하나라도 참이면 그 인스턴스는 그대로 두고 결과에 `held`와 그 prefab을 적는다. 오류가 아니다.
@@ -66,7 +66,7 @@
 
 **저장 안 한 편집.** 전파 앞의 값 편집은 기록(Capture)에 override로 담겨 새 객체에 적용된다. 그 편집의 undo는 표로 이어진 새 객체에 옛 값을 쓴다. 옛 값이 새 원형과 다르면 저장이 override로 잡는다(16.45.7절 "제자리 갱신"과 같다).
 
-**알림.** 인스턴스마다 실패는 `PlacedPrefabIssue`로 모아 `EditorLevelSession`이 지금의 배치 진단과 함께 준다. 편집기 알림은 Strata 몫이다(PF10e).
+**알림.** 인스턴스마다 실패는 `PlacedPrefabIssue`로 모아 `EditorLevelSession::PrefabRebaseIssues`가 준다. 저장 진단(`PlacedPrefabIssues`)과 나눈다. 저장할 때마다 비워지는 목록이라 섞으면 사라진다. 편집기 알림은 Strata 몫이다(PF10e).
 
 **단계.**
 
