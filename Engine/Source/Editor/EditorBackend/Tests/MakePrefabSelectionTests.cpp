@@ -162,6 +162,23 @@ TEST(MakePrefabSelection_RefusesEmptyAndUnsaved) {
     CHECK(fixture.failure.refusal == MakePrefabRefusal::None);
 }
 
+TEST(MakePrefabSelection_RefusesSeveralLevels) {
+    SelectionFixture fixture;
+    REQUIRE(fixture.ready);
+    auto second = fixture.world->CreateLevel("Second");
+    REQUIRE(second);
+    SpawnParams params;
+    params.level = second.Value();
+    const ObjectHandle first = fixture.Spawn();
+    const ObjectHandle other = fixture.Spawn({}, params);
+    REQUIRE(!first.IsNull() && !other.IsNull());
+    const ObjectHandle mixed[] = {first, other};
+    MakePrefabSelection out(fixture.allocator);
+    CHECK(fixture.Collect(mixed, out).Error() == ErrorCode::Unsupported);
+    CHECK(fixture.failure.refusal == MakePrefabRefusal::SeveralLevels);
+    CHECK(fixture.failure.object == other);
+}
+
 // 자식 Actor는 컴포넌트가 다시 만들므로 넣지 않는다. 고를 수도 없고, 다른 Actor가 거기에 붙어
 // 있으면 그 부착을 저장할 수 없다.
 TEST(MakePrefabSelection_LeavesChildActors) {

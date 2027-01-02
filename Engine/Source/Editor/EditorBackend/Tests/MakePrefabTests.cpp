@@ -1,7 +1,9 @@
 #include "PlacedPrefabEditTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/MakePrefab.h>
@@ -10,6 +12,7 @@
 #include <TestSupport/Test.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
+#include <WorldTestFixtures/EntityReferenceFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 
 // 레벨에서 고른 Actor로 prefab을 만드는 시험이다(Docs/Design/Prefab/42-Pf10gMakePrefab.ko.md).
@@ -30,6 +33,7 @@ using editor::MakePrefabRequest;
 using editor::PlacePrefabsRecorded;
 using editor::PrefabPivotKind;
 using editor::TransactionScope;
+using world_fixture::EntityReferenceProbeComponent;
 using world_fixture::PrefabEventComponent;
 
 namespace {
@@ -277,6 +281,122 @@ TEST(MakePrefab_RefusalsChangeNothing) {
     CHECK(scene.failure.refusal == MakePrefabRefusal::FixedReference);
     CHECK(scene.failure.object == sender.Value());
     unchanged();
+}
+
+// 밖의 SoftEntityId도 새 인스턴스의 Actor를 가리키고, undo하면 원래 값이다. 안에서 밖을 가리키는
+// 값은 거부한다.
+TEST(MakePrefab_MovesEntityIds) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    MakeScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    const ObjectHandle actor = scene.SpawnPlain(Vec3d(100.0, 0.0, 0.0));
+    const ObjectHandle outside = scene.SpawnPlain(Vec3d(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull() && !outside.IsNull());
+    auto outer = world.AddComponent<EntityReferenceProbeComponent>(outside);
+    auto inner = world.AddComponent<EntityReferenceProbeComponent>(actor);
+    REQUIRE(outer && inner);
+    const auto point = [&](ObjectHandle probe, const Guid& entity) noexcept {
+        return world.With<EntityReferenceProbeComponent>(
+            probe,
+            [&](EntityReferenceProbeComponent& value) noexcept { value.target.entity = entity; });
+    };
+    const auto pointed = [&](ObjectHandle probe) noexcept {
+        auto read = world.With<EntityReferenceProbeComponent>(
+            probe,
+            [](EntityReferenceProbeComponent& value) noexcept { return value.target.entity; });
+        return read ? read.Value() : Guid{};
+    };
+    const Guid before = world.GetEntityId(actor);
+    REQUIRE(point(outer.Value(), before));
+    REQUIRE(point(inner.Value(), world.GetEntityId(outside)));
+    const ObjectHandle chosen[] = {actor};
+    CHECK(scene.Make(chosen).Error() == ErrorCode::Unsupported);
+    CHECK(scene.failure.refusal == MakePrefabRefusal::OutsideReference);
+    CHECK(pointed(outer.Value()) == before);
+
+    REQUIRE(point(inner.Value(), before));
+    auto made = scene.Make(chosen);
+    REQUIRE(made);
+    const Array<ObjectHandle> placed = scene.ActorsOf(made.Value());
+    REQUIRE(placed.Size() == 1);
+    CHECK(pointed(outer.Value()) == world.GetEntityId(placed[0]));
+    CHECK(!(pointed(outer.Value()) == before));
+    REQUIRE(world.Settle());
+    REQUIRE(scene.History().Undo());
+    CHECK(pointed(outer.Value()) == before);
+    CHECK(pointed(inner.Value()) == before);
+}
+
+// 고른 Actor가 모두 같은 폴더에 있으면 새 인스턴스도 그 폴더에 든다.
+TEST(MakePrefab_KeepsCommonFolder) {
+    for (const bool shared : {true, false}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        MakeScene scene(env);
+        REQUIRE(scene.Start());
+        World& world = scene.GetWorld();
+        const ObjectHandle left = scene.SpawnPlain(Vec3d(100.0, 0.0, 0.0));
+        const ObjectHandle right = scene.SpawnPlain(Vec3d(200.0, 0.0, 0.0));
+        REQUIRE(!left.IsNull() && !right.IsNull());
+        const Guid folder{0x464f4c44ull, 1};
+        const auto set = [&](ObjectHandle actor) noexcept {
+            return world.With<Actor>(actor,
+                                     [&](Actor& value) noexcept { value.SetFolderId(folder); });
+        };
+        REQUIRE(set(left));
+        REQUIRE(!shared || set(right));
+        const ObjectHandle chosen[] = {left, right};
+        auto made = scene.Make(chosen);
+        REQUIRE(made);
+        const Array<ObjectHandle> placed = scene.ActorsOf(made.Value());
+        REQUIRE(placed.Size() == 2);
+        CHECK(FindPlacedPrefab(world, placed[0]).folder == (shared ? folder : Guid{}));
+    }
+}
+
+// 밖의 부모가 만든 기울임은 저장할 수 없다.
+TEST(MakePrefab_RefusesShear) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    MakeScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    const ObjectHandle parent = scene.SpawnPlain(Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle child = scene.SpawnPlain(Vec3d(100.0, 0.0, 0.0));
+    REQUIRE(!parent.IsNull() && !child.IsNull());
+    REQUIRE(world.With<SceneComponent>(scene.RootOf(child), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(scene.RootOf(parent));
+    }));
+    REQUIRE(world.With<SceneComponent>(scene.RootOf(child), [](SceneComponent& value) noexcept {
+        return value.SetRelativeRotation(Rotator<double>(0.0, 45.0, 0.0).ToQuaternion());
+    }));
+    REQUIRE(world.With<SceneComponent>(scene.RootOf(parent), [](SceneComponent& value) noexcept {
+        return value.SetRelativeScale(Vec3d(3.0, 1.0, 1.0));
+    }));
+    const ObjectHandle chosen[] = {child};
+    CHECK(scene.Make(chosen).Error() == ErrorCode::Unsupported);
+    CHECK(scene.failure.refusal == MakePrefabRefusal::Shear);
+    CHECK(scene.failure.object == child);
+    CHECK(scene.IsFree(CampPath));
+    CHECK(scene.IsAlive(child));
+}
+
+TEST(MakePrefab_RefusesReadOnlyLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    MakeScene scene(env);
+    REQUIRE(scene.Start());
+    const ObjectHandle actor = scene.SpawnPlain(Vec3d(100.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull());
+    REQUIRE(scene.expanded.group.base.session.Packages().MarkWriteProtected(FixedId(GroupLevelId)));
+    REQUIRE(scene.expanded.levels->IsReadOnly());
+    const ObjectHandle chosen[] = {actor};
+    CHECK(scene.Make(chosen).Error() == ErrorCode::Unsupported);
+    CHECK(scene.failure.refusal == MakePrefabRefusal::ReadOnlyLevel);
+    CHECK(scene.IsFree(CampPath));
+    CHECK(scene.IsAlive(actor));
 }
 
 // 이미 쓰는 경로면 레벨을 바꾸지 않는다.
