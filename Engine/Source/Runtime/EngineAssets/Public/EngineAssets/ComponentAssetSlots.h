@@ -131,10 +131,14 @@ inline constexpr uint32 ComponentTextFontAssetSlot = ComponentControlRigAssetSlo
 inline constexpr uint32 ComponentHapticEffectAssetSlot = ComponentTextFontAssetSlot + 1;
 inline constexpr uint32 ComponentHapticAttenuationAssetSlot = ComponentHapticEffectAssetSlot + 1;
 
+// 소리에 거는 효과 체인의 slot이다(AudioComponent — AudioSystem 3.72.3절).
+inline constexpr uint32 ComponentSoundEffectChainAssetSlot =
+    ComponentHapticAttenuationAssetSlot + 1;
+
 // 머티리얼 빌보드의 커브 에셋 slot 범위다(MaterialBillboardComponent — 요소 i의 크기 커브 → 시작 +
 // i × 2, 불투명도 커브 → 그다음, EngineRuntime 48.5절).
 inline constexpr uint32 ComponentBillboardCurveAssetSlotFirst =
-    ComponentHapticAttenuationAssetSlot + 1;
+    ComponentSoundEffectChainAssetSlot + 1;
 inline constexpr uint32 ComponentBillboardCurveAssetSlotCount = 128;
 
 static_assert(ComponentMaterialSlotFirst > ComponentPreviewBaseClipAssetSlot,

@@ -17,9 +17,9 @@ namespace rocks {
 AudioComponent::AudioComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), playStateChanged(allocator), playbackFinished(allocator),
       virtualizationChanged(allocator), soundAsset_(allocator), attenuationAsset_(allocator),
-      concurrencyAssets_(allocator), categoryAsset_(allocator), parameters_(allocator),
-      modulationSettings_(allocator), allocator_(&allocator), codeParameters_(allocator),
-      parameterAssets_(allocator), loadedModulators_(allocator) {
+      concurrencyAssets_(allocator), categoryAsset_(allocator), effectChainAsset_(allocator),
+      parameters_(allocator), modulationSettings_(allocator), allocator_(&allocator),
+      codeParameters_(allocator), parameterAssets_(allocator), loadedModulators_(allocator) {
 }
 
 float AudioComponent::PlaybackVolume() const noexcept {
@@ -153,6 +153,7 @@ PlayOptions AudioComponent::MakePlayOptions() const noexcept {
     options.remainActiveIfDropped = remainActiveIfDropped;
     options.attenuation = attenuation_;
     options.category = category_;
+    options.effectChain = effectChain_;
     options.modulation = modulation_ ? modulation_ : savedModulation_;
     options.alwaysPlay = alwaysPlay;
     options.isUiSound = isUiSound;

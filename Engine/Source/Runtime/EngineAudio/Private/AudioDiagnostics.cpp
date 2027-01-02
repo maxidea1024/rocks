@@ -521,6 +521,12 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         "reverbWet={} zone={}\n",
         stats.activeStreams, stats.activeWideStreams, stats.liveBuses, stats.liveEffects,
         stats.drainingBuses, stats.reverbSends, stats.reverbWet, stats.reverbZoneId);
+    if (stats.liveVoiceEffects != 0 || stats.voiceEffectFailures != 0) {
+        (void)out.TryAppendFormat("audio voiceEffects={} tails={} tailCuts={} effectFailures={}\n",
+                                  stats.liveVoiceEffects, stats.tailPlaybacks, stats.tailCuts,
+                                  stats.voiceEffectFailures);
+    }
+
     if (stats.convolutionEffects != 0 || stats.convolutionBuildMaxMicroseconds != 0) {
         (void)out.TryAppendFormat(
             "audio convolution effects={} partitions={} impulseBytes={} buildUs={} buildMaxUs={}\n",

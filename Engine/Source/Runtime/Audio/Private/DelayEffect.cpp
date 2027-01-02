@@ -101,6 +101,14 @@ void DelayEffect::Process(const PlanarConstView& input, const PlanarConstView* k
     }
 }
 
+uint32 DelayEffect::TailHoldFrames() const noexcept {
+    const float longest = currentMs_ > targetMs_ ? currentMs_ : targetMs_;
+    // 분수 지연은 다음 칸까지 읽으므로 하나를 더한다.
+    return static_cast<uint32>(longest * static_cast<float>(sampleRate_) /
+                               DelayMillisecondsPerSecond) +
+           1;
+}
+
 void DelayEffect::Reset() noexcept {
     const usize floats = static_cast<usize>(channels_) * capacity_;
     for (usize index = 0; index < floats; ++index) {
@@ -108,6 +116,8 @@ void DelayEffect::Reset() noexcept {
     }
 
     writeIndex_ = 0;
+    // 옮기던 길이도 끝낸다(지울 소리와 이을 것이 없다).
+    Target(targetMs_, true);
 }
 
 } // namespace rocks::audio

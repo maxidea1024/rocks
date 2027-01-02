@@ -35,7 +35,7 @@ inline constexpr float CookedSceneLevelTolerance = 1.0e-2f;
 struct CookedAudioAssets {
     explicit CookedAudioAssets(asset_test::AssetEnv& sceneEnv) noexcept
         : env(sceneEnv), preparer(sceneEnv.allocator), rig(sceneEnv), files(sceneEnv.allocator),
-          packages(sceneEnv.allocator) {
+          packages(sceneEnv.allocator), assets(sceneEnv.allocator) {
     }
 
     bool PrepareTypes() noexcept {
@@ -49,6 +49,7 @@ struct CookedAudioAssets {
         }
 
         packages.Clear();
+        assets.Clear();
         return rig.Cook();
     }
 
@@ -68,12 +69,18 @@ struct CookedAudioAssets {
 
         const ObjectHandle package = packages[packages.Size() - 1].Handle();
         const ObjectHandle asset = asset_test::Make<T>(source, TypeIdOf<T>(), package, "");
-        T* object = asset_test::Pointer<T>(source, asset);
-        if (object == nullptr) {
+        if (!assets.TryPushBack(asset)) {
             return false;
         }
 
-        fill(*object);
+        // 컨테이너와 참조를 바꾸는 동안 owner의 Borrow를 쥐어야 한다.
+        if (!asset_test::WithBorrow<T>(source, asset, [&](T& object) noexcept {
+                fill(object);
+                return true;
+            })) {
+            return false;
+        }
+
         PackageWriteOptions options = asset_test::CookedOptions();
         options.bulkSource = bulk;
         Array<uint8> bytes = asset_test::Write(env.allocator, source, package, options);
@@ -104,8 +111,10 @@ struct CookedAudioAssets {
     asset_test::SavedEntriesPreparer preparer;
     asset_test::ManagerRig rig;
     Array<Array<uint8>> files;
-    // 쓰는 동안 살려 두는 원본 패키지다.
+    // 쓰는 동안 살려 두는 원본 패키지와 그 안의 에셋이다(id − 1 차례). fill이 도는 동안에는 지금
+    // 채우는 에셋이 마지막이므로, 다른 에셋을 참조하는 필드는 assets[id − 1]로 잇는다.
     Array<RootRef<Package>> packages;
+    Array<ObjectHandle> assets;
 };
 
 struct CookedAudioScene : CookedAudioAssets {

@@ -103,8 +103,8 @@ void AudioDeviceContext::RestartFadesAt(Record& record, uint64 frame) noexcept {
 void AudioDeviceContext::ApplyFadePlayback(const ControlCommand& command, ControlBatch& batch,
                                            uint64 now) noexcept {
     Record* record = FindRecord(command.handle);
-    // 정지 중이면 정지 fade가 이미 끝을 정했다.
-    if (record == nullptr || record->stopRequested) {
+    // 정지 중이면 정지 fade가 이미 끝을 정했다. 정지한 뒤에 남은 꼬리는 줄일 수 있다.
+    if (record == nullptr || (record->stopRequested && (!record->playsTail || record->tailCut))) {
         return;
     }
 
@@ -145,12 +145,12 @@ void AudioDeviceContext::UpdateFades(ControlBatch& batch, uint64 now) noexcept {
     for (uint32 slot = 0; slot < records_.Size(); ++slot) {
         Record& record = records_[slot];
         if (record.state == RecordState::Inactive || record.state == RecordState::BeatPending ||
-            record.stopRequested) {
+            (record.stopRequested && (!record.playsTail || record.tailCut))) {
             continue;
         }
 
         const uint64 at = RecordNow(record, now);
-        if (at >= record.fadeInEndFrame) {
+        if (at >= record.fadeInEndFrame && !record.stopRequested) {
             record.fadeInEndFrame = NoFadeFrame;
             Emit(batch, PlaybackHandle{slot, record.generation}, PlaybackEventKind::FadedIn,
                  PlaybackEndReason::None, now);
@@ -164,7 +164,9 @@ void AudioDeviceContext::UpdateFades(ControlBatch& batch, uint64 now) noexcept {
         if (record.state == RecordState::Voiceless || record.state == RecordState::Virtual) {
             EndWithoutVoice(slot, PlaybackEndReason::Stopped, batch);
         } else {
-            RequestStop(record, audio::DefaultStopFadeFrames, PlaybackEndReason::Stopped);
+            // 사용자의 정지와 같이 꼬리를 남긴다.
+            RequestStop(record, audio::DefaultStopFadeFrames, PlaybackEndReason::Stopped,
+                        audio::AudioStopTail::Play);
         }
     }
 }

@@ -36,6 +36,9 @@ public:
         return MaxBlockFrames;
     }
 
+    // 다음 메아리까지의 시간이다(옮기는 중이면 긴 쪽).
+    uint32 TailHoldFrames() const noexcept override;
+
     // 지연선 칸 수다(UE AudioBufferSize = (int)(최대 s × fs) + 1).
     static uint32 CapacityFor(float maximumDelayMs, uint32 sampleRate) noexcept;
 
