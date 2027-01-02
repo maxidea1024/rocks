@@ -386,6 +386,10 @@ private:
     bool WalkPiece(float end, Result<void>& result) noexcept;
     void ArriveOnPath(const Moment& moment) noexcept;
     Result<void> PassRange(const AnimationCompositionRange& range) noexcept;
+    // 지금 자리에서 길이가 0인 구간을 지나간다. 일반 이벤트만 모으고, 즉시 이벤트는 다음에 움직일
+    // 때 본다.
+    Result<void> PassPlace() noexcept;
+    Result<void> TakeRange(const AnimationCompositionRange& range) noexcept;
     // 구간을 다 지나간 뒤 블렌드를 진행한다.
     void FinishPath() noexcept;
     // 지나간 구간을 적는다.

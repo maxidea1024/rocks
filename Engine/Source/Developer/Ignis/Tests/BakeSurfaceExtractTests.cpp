@@ -219,7 +219,8 @@ TEST(BakeSurfaceExtract_ChannelSpaces) {
                     return connected;
                 }
 
-                return graph.ToSurface(first, "OpacityMask");
+                // 표면 노드에는 없는, 출력 노드의 핀이다.
+                return graph.Connect(first, "Result", TestMaterialOutputNode, "OpacityMask");
             }));
         SoftObjectRef<MaterialBase> reference(fixture.env.allocator);
         REQUIRE(reference.TryAssign(id, "").IsOk());
