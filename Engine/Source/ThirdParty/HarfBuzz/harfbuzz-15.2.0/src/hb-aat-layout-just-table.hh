@@ -330,7 +330,7 @@ struct JustificationCategory
 				 * glyph if nonzero. */
   };
 
-  bool sanitize (hb_sanitize_context_t *c, const void *base) const
+  bool sanitize (hb_sanitize_context_t *c, const void *base HB_UNUSED) const
   {
     TRACE_SANITIZE (this);
     return_trace (likely (c->check_struct (this) &&

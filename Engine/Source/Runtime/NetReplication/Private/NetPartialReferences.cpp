@@ -1,4 +1,4 @@
-#include "NetPartialReferences.h"
+#include <NetReplication/NetPartialReferences.h>
 
 #include <Core/Text/NamePool.h>
 #include <Platform/Fatal.h>

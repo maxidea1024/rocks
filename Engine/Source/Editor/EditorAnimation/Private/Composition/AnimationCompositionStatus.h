@@ -11,7 +11,8 @@ namespace rocks::editor {
 // 툴바의 상태 아이콘이 보이는 것이다(Docs/Design/AnimationComposition 13.14.9절).
 enum class AnimationCompositionState : uint8 {
     Ready,
-    // 재생할 수 있지만 알릴 것이 있다(길이가 다른 줄, 눈금에 맞지 않는 frame rate).
+    // 재생할 수 있지만 알릴 것이 있다(길이가 다른 줄, 눈금에 맞지 않는 frame rate, 부모가 쓰지 않는
+    // 바꾸기).
     Notice,
     // 세그먼트가 없는 것 말고는 문제가 없다. 막 만든 컴포지션이 붉게 보이지 않게 따로 둔다.
     Empty,

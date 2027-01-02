@@ -128,14 +128,14 @@ public static class IspcTools
         if (!string.IsNullOrEmpty(configured))
         {
             path = System.IO.Path.GetFullPath(configured);
-            if (!File.Exists(path))
+            if (!PathProbe.IsFile(path))
             {
                 throw new InvalidOperationException($"{EnvironmentVariable} points to a missing file: {path}. {install}");
             }
         }
         else
         {
-            path = DefaultLocations(root, version).FirstOrDefault(File.Exists);
+            path = DefaultLocations(root, version).FirstOrDefault(PathProbe.IsFile);
             if (path is null)
             {
                 throw new InvalidOperationException($"ISPC {version} is required to build ISPC sources but was not found " +

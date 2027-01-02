@@ -20,6 +20,7 @@
 namespace rocks::ui {
 
 class DebugTextLayer;
+class LaneUiRenderer;
 class ScreenInputRouter;
 class VirtualJoystickElement;
 
@@ -210,11 +211,20 @@ public:
     //   (void)viewport.AttachRenderer(screenHost.UiRenderer());
     //   ... 프레임 ...
     //   viewport.DetachRenderer();   // 렌더러를 멈추기 전
+    //
+    // LaneUiRenderer를 붙이면 그 렌더러로 render target에도 그린다(UiTargetPasses.h). 다른
+    // UiRenderer면 화면만 그린다.
+    Result<void> AttachRenderer(ui::LaneUiRenderer& renderer,
+                                ui::VectorImageResolver* vectorImages = nullptr) noexcept;
     Result<void> AttachRenderer(ui::UiRenderer& renderer,
                                 ui::VectorImageResolver* vectorImages = nullptr) noexcept;
     // 타깃을 모두 돌려주고 렌더러를 뗀다. 붙지 않았으면 아무것도 하지 않는다. 마지막 Record의
     // 버퍼가 이 객체의 pass를 가리키므로 그 버퍼를 넘긴 뒤에 부른다.
     void DetachRenderer() noexcept;
+    // 붙인 LaneUiRenderer다. 없거나 다른 UiRenderer면 null이다.
+    ui::LaneUiRenderer* LaneRenderer() const noexcept {
+        return laneRenderer_;
+    }
     // 거리장으로 바뀐 글리프처럼 그리기 목록은 그대로인데 화면이 바뀌었다. 다음 기록에서 보관
     // 표면을 모두 다시 그린다. 렌더러가 없으면 아무것도 하지 않는다.
     void InvalidateSurfaces() noexcept;
@@ -442,6 +452,8 @@ private:
     ui::DrawBatch batch_;
     // 붙인 렌더러와 이 화면의 표면 기록기다(AttachRenderer — 둘은 함께 있거나 함께 없다).
     ui::UiRenderer* renderer_ = nullptr;
+    // renderer_가 LaneUiRenderer면 그것이다.
+    ui::LaneUiRenderer* laneRenderer_ = nullptr;
     UniquePtr<ui::SurfaceRecorder> surfaces_;
     uint64 surfaceFrame_ = 0;
     ui::UiStatisticsPublisher statistics_;

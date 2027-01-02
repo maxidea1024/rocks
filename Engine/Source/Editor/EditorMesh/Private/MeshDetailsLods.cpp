@@ -261,7 +261,8 @@ Result<void> MeshDetailsLayout::AddLodPicker(InspectorLayoutBuilder& layout,
     // 덮으므로 콤보가 아니라 행이 정한다.
     select.enabled = Delegate<bool()>::CreateLambda([weak]() noexcept {
         const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-        return layout && !layout->customLods_ && layout->LodCount() > 1;
+        return layout && !layout->customLods_ && layout->LodCount() > 1 &&
+               layout->preview_ != nullptr && layout->preview_->CanChangeLod();
     });
     select.makeValue = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
         const SharedPtr<MeshDetailsLayout> layout = weak.Lock();

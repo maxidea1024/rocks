@@ -6,11 +6,12 @@
 
 #include "ActorLabelSet.h"
 #include "ActorLabelText.h"
+#include "ChildActorEdits.h"
+#include "DuplicateInstances.h"
 #include "StructuralEntry.h"
 
 #include <EditorBackend/EditorBackendLog.h>
 
-#include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
@@ -36,19 +37,15 @@ bool RemapFromLess(const EntityRemap& left, const EntityRemap& right) noexcept {
     return GuidLess(left.from, right.from);
 }
 
-// sorted(from 순)에서 id의 새 값을 찾는다. 없으면 null이다.
-const EntityRemap* FindEntity(Span<const EntityRemap> sorted, const Guid& id) noexcept {
-    const usize at = algo::LowerBound(sorted, EntityRemap{id, {}}, &RemapFromLess);
-    return at < sorted.Size() && sorted[at].from == id ? &sorted[at] : nullptr;
-}
-
 } // namespace
 
-ActorDuplicator::ActorDuplicator(Allocator& allocator, World& world) noexcept
-    : allocator_(allocator), world_(world), levels_(allocator), sources_(allocator),
-      nodes_(allocator), nodeSources_(allocator), nodeIndex_(allocator), skipped_(allocator),
-      scenes_(allocator), labels_(allocator), graph_(allocator), held_(allocator),
-      ownIds_(allocator), copies_(allocator) {
+ActorDuplicator::ActorDuplicator(Allocator& allocator, World& world, DuplicateEntityIds& ids,
+                                 const DuplicateInstances& instances) noexcept
+    : allocator_(allocator), world_(world), ids_(ids), instances_(instances), levels_(allocator),
+      sources_(allocator), nodes_(allocator), nodeSources_(allocator), nodeIndex_(allocator),
+      skipped_(allocator), scenes_(allocator), ordered_(allocator), labels_(allocator),
+      graph_(allocator), held_(allocator), ownIds_(allocator), table_(allocator),
+      copies_(allocator) {
 }
 
 Result<void> ActorDuplicator::Plan(Span<const DuplicateEntry> sources,
@@ -56,6 +53,15 @@ Result<void> ActorDuplicator::Plan(Span<const DuplicateEntry> sources,
     offset_ = offset;
     if (auto sized = copies_.TryResize(sources.Size()); !sized) {
         return sized;
+    }
+
+    if (!ordered_.TryReserve(sources.Size()) || !labels_.TryReserve(sources.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const DuplicateEntry& source : sources) {
+        (void)ordered_.TryPushBack(source.actor); // 예약했다
+        (void)labels_.TryPushBack(String(allocator_));
     }
 
     if (auto gathered = GatherSources(sources); !gathered) {
@@ -66,11 +72,7 @@ Result<void> ActorDuplicator::Plan(Span<const DuplicateEntry> sources,
         return gathered;
     }
 
-    if (auto gathered = GatherScenes(offset); !gathered) {
-        return gathered;
-    }
-
-    return MakeLabels();
+    return GatherScenes(offset);
 }
 
 Result<void> ActorDuplicator::GatherSources(Span<const DuplicateEntry> sources) noexcept {
@@ -123,6 +125,12 @@ Result<void> ActorDuplicator::GatherSources(Span<const DuplicateEntry> sources) 
         }
 
         source.newId = fresh.Value();
+        if (auto added = ids_.Add(level.Value(), levels_[at].instance, source.localId, source.newId,
+                                  source.worldId);
+            !added) {
+            return added;
+        }
+
         (void)sources_.TryPushBack(source); // 예약했다
     }
 
@@ -178,11 +186,10 @@ Result<void> ActorDuplicator::GatherScenes(const Vec3d& offset) noexcept {
         for (uint32 node = source.firstNode; node < source.firstNode + source.nodeCount; ++node) {
             DuplicateScene scene;
             scene.node = node;
-            bool absolute = false;
             auto read =
                 world_.With<SceneComponent>(nodes_[node], [&](SceneComponent& value) noexcept {
                     scene.parent = value.Parent();
-                    absolute = value.IsAbsoluteLocation();
+                    scene.absolute = value.IsAbsoluteLocation();
                 });
             if (!read) {
                 // SceneComponent가 아닌 노드다.
@@ -193,8 +200,20 @@ Result<void> ActorDuplicator::GatherScenes(const Vec3d& offset) noexcept {
                 return read;
             }
 
-            // 복제하지 않는 부모는 건너뛰고 그 위의 부모에 붙인다.
-            while (!scene.parent.IsNull() && skipped_.Contains(scene.parent)) {
+            // 복제하지 않는 부모는 건너뛰고 그 위의 부모에 붙인다. 자식 Actor 안이면 그것을 만든
+            // 컴포넌트다(편집이 붙이는 자리와 같다, EngineRuntime 47.8절).
+            while (!scene.parent.IsNull()) {
+                if (const ObjectHandle mount = AttachTargetOf(world_, scene.parent);
+                    !(mount == scene.parent)) {
+                    scene.parent = mount;
+                    scene.reparented = true;
+                }
+
+                if (!skipped_.Contains(scene.parent) &&
+                    (!instances_.Contains(scene.parent) || instances_.HasCopy(scene.parent))) {
+                    break;
+                }
+
                 auto above = world_.With<SceneComponent>(
                     scene.parent, [](SceneComponent& value) noexcept { return value.Parent(); });
                 if (!above) {
@@ -207,13 +226,17 @@ Result<void> ActorDuplicator::GatherScenes(const Vec3d& offset) noexcept {
 
             if (const uint32* parent = nodeIndex_.Find(scene.parent); parent != nullptr) {
                 scene.parentNode = *parent;
+            } else {
+                scene.underInstance = instances_.HasCopy(scene.parent);
             }
+
+            const bool parentCopied = scene.parentNode != NotCopied || scene.underInstance;
 
             if (nodes_[node] == root.Value()) {
                 source.parentSource =
                     scene.parentNode == NotCopied ? NotCopied : nodeSources_[scene.parentNode];
-                scene.moves = moving && (scene.parentNode == NotCopied || absolute);
-            } else if (root.Value().IsNull() && scene.parentNode == NotCopied) {
+                scene.moves = moving && (!parentCopied || scene.absolute);
+            } else if (root.Value().IsNull() && !parentCopied) {
                 // 루트를 정하지 않은 Actor는 Actor 안에 부모가 없는 것이 모두 자리를 정한다.
                 scene.moves = moving;
             }
@@ -269,41 +292,11 @@ Result<void> ActorDuplicator::PlanPlace(DuplicateScene& scene, const Vec3d& offs
     return Result<void>::Success();
 }
 
-Result<void> ActorDuplicator::MakeLabels() noexcept {
-    ActorLabelSet labels(allocator_);
-    if (auto collected = labels.Collect(world_); !collected) {
-        return collected;
-    }
-
-    if (auto reserved = labels_.TryReserve(sources_.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (usize place = 0; place < sources_.Size(); ++place) {
-        (void)labels_.TryPushBack(String(allocator_)); // 예약했다
-    }
-
-    // 받은 차례로 짓는다.
-    Array<ObjectHandle> ordered(allocator_);
-    if (auto sized = ordered.TryResize(sources_.Size()); !sized) {
-        return sized;
-    }
-
-    for (const DuplicateSource& source : sources_) {
-        ordered[source.place] = source.actor;
-    }
-
-    for (usize place = 0; place < ordered.Size(); ++place) {
-        String& label = labels_[place];
-        auto made = VisitShownActorLabel(world_, ordered[place], [&](StringView name) noexcept {
-            return labels.MakeUnique(name, label);
-        });
-        if (!made) {
-            return made;
-        }
-    }
-
-    return Result<void>::Success();
+Result<void> ActorDuplicator::MakeLabel(usize place, ActorLabelSet& labels) noexcept {
+    String& label = labels_[place];
+    return VisitShownActorLabel(world_, ordered_[place], [&](StringView name) noexcept {
+        return labels.MakeUnique(name, label);
+    });
 }
 
 Result<void> ActorDuplicator::Create() noexcept {
@@ -319,12 +312,30 @@ Result<void> ActorDuplicator::Create() noexcept {
             return saved;
         }
 
+        RedirectImports();
         if (auto built = Build(); !built) {
             return built;
         }
     }
 
     return Adopt();
+}
+
+void ActorDuplicator::RedirectImports() noexcept {
+    for (ObjectHandle& target : graph_.imports) {
+        if (instances_.Contains(target)) {
+            target = instances_.FindCopy(target);
+            continue;
+        }
+
+        // 자식 Actor는 저장하지 않아 짝이 없다. 함께 복제한 컴포넌트가 만든 것을 사본이 가리키면
+        // 소스의 자식에 매이므로 비운다.
+        const ObjectHandle mount = AttachTargetOf(world_, target);
+        if (!(mount == target) && (nodeIndex_.Contains(mount) || skipped_.Contains(mount) ||
+                                   instances_.Contains(mount))) {
+            target = ObjectHandle{};
+        }
+    }
 }
 
 Result<void> ActorDuplicator::Build() noexcept {
@@ -409,25 +420,20 @@ Span<const ObjectHandle> ActorDuplicator::CopyNodes(uint32 firstSource,
 
 Result<Guid> ActorDuplicator::IssueEntityId(void* user, Guid old) noexcept {
     const auto& self = *static_cast<const ActorDuplicator*>(user);
-    const EntityRemap* own = FindEntity(self.ownIds_.View(), old);
+    const EntityRemap* own = FindEntityRemap(self.ownIds_.View(), old);
     return own != nullptr ? Result<Guid>::Success(own->to)
                           : Result<Guid>::Failure(ErrorCode::NotFound);
 }
 
 Result<void> ActorDuplicator::AddWorldIds(void* user, Array<EntityRemap>& out) noexcept {
     const auto& self = *static_cast<const ActorDuplicator*>(user);
-    for (const DuplicateSource& source : self.sources_) {
-        // 이 Level의 지역 Guid가 앞선다(World::Resolve와 같다). 레벨 인스턴스가 아니면 둘이 같다.
-        if (source.worldId == Guid{} ||
-            FindEntity(self.ownIds_.View(), source.worldId) != nullptr) {
+    for (const EntityRemap& entry : self.table_) {
+        // 사본 자신의 Guid는 이미 들어 있다.
+        if (FindEntityRemap(self.ownIds_.View(), entry.from) != nullptr) {
             continue;
         }
 
-        const Guid& instance = self.levels_[source.level].instance;
-        const Guid fresh = instance == Guid{} ? source.newId
-                                              : DeriveGuid(World::LevelInstanceEntityDomain,
-                                                           instance, source.newId);
-        if (auto pushed = out.TryPushBack(EntityRemap{source.worldId, fresh}); !pushed) {
+        if (auto pushed = out.TryPushBack(entry); !pushed) {
             return pushed;
         }
     }
@@ -451,6 +457,10 @@ Result<void> ActorDuplicator::RemapEntityIds(ConstructionContext& transaction,
     }
 
     algo::Sort(ownIds_.View(), &RemapFromLess);
+    if (auto made = ids_.MakeTable(owner.level, table_); !made) {
+        return made;
+    }
+
     EntityRemapCallbacks callbacks;
     callbacks.issue = &IssueEntityId;
     callbacks.deriveExpanded = &AddWorldIds;
@@ -534,8 +544,20 @@ Result<void> ActorDuplicator::Place() noexcept {
 
 Result<void> ActorDuplicator::Attach(const DuplicateScene& scene) noexcept {
     const ObjectHandle copy = stage_->Nodes()[scene.node];
-    const ObjectHandle parent =
-        scene.parentNode == NotCopied ? scene.parent : stage_->Nodes()[scene.parentNode];
+    ObjectHandle parent = scene.parent;
+    if (scene.parentNode != NotCopied) {
+        parent = stage_->Nodes()[scene.parentNode];
+    } else if (scene.underInstance) {
+        parent = instances_.FindCopy(scene.parent);
+        if (parent.IsNull()) {
+            Log::Warning(LogEditorBackend,
+                         "The copy of actor #{Slot} cannot be attached: component #{Parent} of the "
+                         "copied prefab instance has no copy",
+                         sources_[nodeSources_[scene.node]].actor.slot, scene.parent.slot);
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+    }
+
     auto current = world_.With<SceneComponent>(
         copy, [](SceneComponent& value) noexcept { return value.Parent(); });
     if (!current) {
@@ -563,8 +585,19 @@ Result<void> ActorDuplicator::Attach(const DuplicateScene& scene) noexcept {
     });
 }
 
+bool ActorDuplicator::IsCarried(const DuplicateScene& scene,
+                                Span<const uint32> scenes) const noexcept {
+    const DuplicateScene* at = &scene;
+    while (!at->absolute && !at->underInstance && at->parentNode != NotCopied) {
+        at = &scenes_[scenes[at->parentNode]];
+    }
+
+    return !at->absolute && at->underInstance;
+}
+
 Result<void> ActorDuplicator::KeepWorldPlaces() noexcept {
     Array<const DuplicateScene*> kept(allocator_);
+    Array<uint32> scenes(allocator_);
     for (const DuplicateScene& scene : scenes_) {
         if (!scene.reparented) {
             continue;
@@ -575,14 +608,32 @@ Result<void> ActorDuplicator::KeepWorldPlaces() noexcept {
         }
     }
 
+    if (kept.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (auto sized = scenes.TryResize(nodes_.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < scenes_.Size(); ++index) {
+        scenes[scenes_[index].node] = static_cast<uint32>(index);
+    }
+
     // 부모의 자리가 먼저 맞아야 자식의 상대 값을 셀 수 있다.
     algo::Sort(kept.View(), [](const DuplicateScene* left, const DuplicateScene* right) noexcept {
         return left->depth != right->depth ? left->depth < right->depth : left->node < right->node;
     });
     for (const DuplicateScene* scene : kept) {
         const ObjectHandle copy = stage_->Nodes()[scene->node];
+        Transform place = scene->world;
+        // 인스턴스의 사본은 이미 옮긴 자리에 있다. 보통 사본의 루트는 이 뒤에 옮긴다.
+        if (IsCarried(*scene, scenes.View())) {
+            place.translation = place.translation + offset_;
+        }
+
         auto placed = world_.With<SceneComponent>(copy, [&](SceneComponent& value) noexcept {
-            auto relative = value.TryRelativeTransformForWorld(scene->world);
+            auto relative = value.TryRelativeTransformForWorld(place);
             return relative ? value.SetRelativeTransform(relative.Value())
                             : Result<void>::Failure(relative.Error());
         });

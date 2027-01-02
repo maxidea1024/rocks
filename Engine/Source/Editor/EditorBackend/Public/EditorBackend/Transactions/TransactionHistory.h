@@ -234,16 +234,19 @@ public:
         return resetRequested_;
     }
 
-    // selection(닫는 문서의 선택 집합)을 가리키는 선택 단계를 모든 기록(닫힌 것·redo 목록·열린
-    // Transaction·열린 동안 떼어 둔 것)에서 뗀다(Docs/Design/RocksStrata/19-EditDocuments.ko.md
-    // 19.5절 문서 닫기 2). 열린 Transaction이 없으면 그 결과 효과 있는 단계가 하나도 없는 닫힌
-    // Transaction을 목록에서 빼고(장벽은 15.7절 버리기처럼 보정한다) HistoryChanged를 알린다. 열려
-    // 있으면 떼기만 한다(열린 동안 떼어 둔 목록·장벽과 섞이지 않게 — 빈 기록은 남는다). 오류: 적용
-    // 중·통지 발행 중·추적기 콜백 안 Busy(아무것도 바꾸지 않는다).
+    // owner를 가리키는 구조 단계(StructuralStep::DetachFrom)와 objects의 값 기록을 모든 기록(닫힌
+    // 것·redo 목록·열린 Transaction·열린 동안 떼어 둔 것)에서 뗀다. owner나 objects가 곧 사라질 때
+    // 부른다: 닫는 문서의 선택 집합(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절), 끝난
+    // 메시 도구와 그 설정 객체(Docs/Design/MeshModeling 2.4절). owner는 단계를 넣은 쪽과 같은
+    // 타입의 포인터다. null이면 값 기록만 뺀다. 열린 Transaction이 없으면 그 결과 효과 있는 단계가
+    // 하나도 없는 닫힌 Transaction을 목록에서 빼고(장벽은 15.7절 버리기처럼 보정한다)
+    // HistoryChanged를 알린다. 열려 있으면 떼기만 한다(열린 동안 떼어 둔 목록·장벽과 섞이지 않게 —
+    // 빈 기록은 남는다). 오류: 적용 중·통지 발행 중·추적기 콜백 안 Busy, objects를 줬는데 편집이
+    // 열려 있어도 Busy다(아무것도 바꾸지 않는다).
     //
     // 사용 예(문서 소멸 전):
-    //   if (auto detached = history.DetachSelection(document.Selection()); !detached) { ... }
-    Result<void> DetachSelection(const SelectionSet& selection) noexcept;
+    //   if (auto detached = history.DetachSteps(&document.Selection()); !detached) { ... }
+    Result<void> DetachSteps(const void* owner, Span<const ObjectHandle> objects = {}) noexcept;
 
     // 지금 기록부가 쉬는지다(19.5절 저장·닫기 앞검사): 열린 Transaction, 적용 중(기록부·Registry
     // undo), 통지 발행 중, 추적기 콜백 안, 기록 없는 편집 구간(40.17절 2)이면 Busy다.
@@ -253,7 +256,7 @@ public:
     // reload가 옛 객체를 끝내고 새 객체를 만든 뒤 기록부가 그것을 다시 잇기까지, UE
     // OnObjectsReinstanced 처리 구간). 보통 ObjectReplaceScope로 쓴다. 열린 동안 CheckIdle·
     // CheckCommandEntry·CheckStructuralEntry, Begin·BeginToken·Undo·Redo·Reset·장벽·
-    // DetachSelection이 Busy이고(아직 잇지 않은 기록을 적용하지 않게) RequestReset은 예약만 한다.
+    // DetachSteps가 Busy이고(아직 잇지 않은 기록을 적용하지 않게) RequestReset은 예약만 한다.
     // 구간 안의 남의 undo 적용(코어 ReplaceReferences 등)은 세어 둔다 — 문서는 그동안 revision
     // 올리기를 미룬다(EditDocument). 기록부 변경은 RemapObjects가 표시한다. 닫으면 예약된 비우기를
     // 하고(그 통지가 나간다), 비우지 않았는데 기록부가 바뀌었거나 남의 적용을 보았으면
@@ -301,7 +304,7 @@ public:
     // — UE SpawnActorDeferred와 FinishSpawning 사이의 설정). 보통 SpawnActorRecorded(…,
     // SpawnPrepare) 진입점만 쓴다. 열린 동안 CheckStructuralEntry(열린 Transaction이 없어도 —
     // NotFound보다 먼저 본다)·CheckCommandEntry·CheckIdle, Begin·BeginToken·Undo·Redo·Reset·장벽·
-    // DetachSelection·BeginObjectReplace가 Busy다 — prepare 안의 기록 진입점과 명령은 Busy로
+    // DetachSteps·BeginObjectReplace가 Busy다 — prepare 안의 기록 진입점과 명령은 Busy로
     // 돌아온다. 값 편집(EditObjects·EditField)은 관찰자가 거부할 수 없으므로(코어 EditObserver는
     // void) 기록하지 않고 Error 로그로 알리며 위반을 표시한다(그 객체의 패키지는 기록 없는
     // 변경으로 모은다 — prepare는 새 Actor의 필드를 직접 쓴다). 출처가 Undo인 편집(기록부 밖 코어
@@ -473,6 +476,11 @@ public:
     // receipt를 주면(빈 영수증이어야 한다 — 아니면 InvalidArgument) 쓴 기록을 남겨 RevertCut이
     // 되돌릴 수 있게 한다(자리는 쓰기 전에 확보한다).
     //
+    // pairs를 주면 targets 가운데 짝(from)이 있는 것은 null 대신 to로 바꾼다. 그 필드는
+    // Required여도 받는다. 지울 것을 새로 만든 것으로 갈아 끼우는 명령이 쓴다. to는 살아 있고 그
+    // 자리에 들어갈 수 있는 형이어야 한다(아니면 그 owner의 쓰기가 실패하고 아무것도 쓰지 않는다).
+    // from이 겹치면 InvalidArgument다.
+    //
     // 오류: CheckStructuralEntry의 오류, 찾기 오류(생성 트랜잭션 진행 중 Busy 등), 거른 항목 중
     // 끊을 수 없는 모양(None)이나 끊을 handle이 남은 Required 필드가 있으면 Unsupported, 할당 실패,
     // ApplyUndo의 Failure(모두 아무것도 쓰지 않는다). 대상별 쓰기 실패는 쓰인 owner를 기록으로
@@ -483,8 +491,8 @@ public:
     //   auto cut = history.CutStrongReferences(doomed, &SkipLedger, &AcrossRoots, &context);
     //   if (!cut) { return cut.Error(); }   // 아무것도 지우지 않는다
     Result<usize> CutStrongReferences(Span<const ObjectHandle> targets, ReferrerFilter filter,
-                                      EdgeFilter edge, void* user,
-                                      CutReceipt* receipt = nullptr) noexcept;
+                                      EdgeFilter edge, void* user, CutReceipt* receipt = nullptr,
+                                      Span<const ObjectReplacement> pairs = {}) noexcept;
 
     // object의 저장되는 최상위 필드(Transient와 이벤트를 뺀 모두)의 지금 내용을 열린 Transaction에
     // 확정 기록으로 넣는다(UE Modify — Docs/Design/MeshEditor 10.9절). 편집 진입점을 거치지 않고
@@ -503,6 +511,24 @@ public:
     //   }
     //   ... 임포터가 output의 필드를 바로 고친다 ...
     Result<void> RecordObject(ObjectHandle object) noexcept;
+
+    // 준비한 값을 객체와 맞바꿔 쓰고 기록한다. 편집 진입점을 거치지 않으므로 ReadOnly와 CanEdit를
+    // 보지 않고, 관찰자는 OnUndoApplied(origin Undo)로 받는다(CutStrongReferences와 같다). 참조를
+    // 한 번에 옮기는 명령이 쓴다. edits는 owner마다 연속이고 (owner, field)가 겹치지 않아야 한다.
+    //
+    // 성공하면 상자들은 쓰기 전 값을 담는다. 같은 Transaction에서 같은 edits로 한 번 더 부르면
+    // 되돌아간다. 같은 값 단계에 이미 기록된 필드는 그 옛 기록을 둔다(첫 기록 규칙).
+    //
+    // 오류: 차례나 겹침 InvalidArgument, RecordObject의 오류, 할당 실패, ApplyUndo의 오류. 대상
+    // 하나라도 쓰지 못하면 쓴 것을 되돌리고 첫 오류로 실패한다. 되돌리지 못한 owner는 Error 로그를
+    // 남기고 Transaction의 undo와 Cancel이 되돌린다. 실패해도 바뀌지 않은 필드의 기록과 dirty는
+    // 남을 수 있다.
+    //
+    // 사용 예:
+    //   auto collected = CollectWeakEdits(registry, access, table, nullptr, nullptr, edits,
+    //   refused); auto written = history.SwapRecorded(edits.View()); if (written && !rest()) {
+    //   (void)history.SwapRecorded(edits.View()); }   // 되돌린다
+    Result<void> SwapRecorded(Span<FieldValueEdit> edits) noexcept;
 
     // object의 저장되는 최상위 필드의 지금 내용과 패키지 저장 상태를 capture에 뜬다(Docs/Design/
     // RocksStrata/15-Transactions.ko.md 15.14절). 기록부와 객체는 바꾸지 않는다. 하위 객체는
@@ -786,6 +812,9 @@ private:
 
     Transaction* Open() noexcept;
     // 열린 값 단계(마지막 단계가 값 단계일 때)다(없으면 nullptr — 첫 기록 찾기는 이것만 본다).
+    // object의 최상위 필드 fields를 기록한다(RecordObject와 같다). fields가 비면 저장되는 모든
+    // 필드다.
+    Result<void> RecordFields(ObjectHandle object, Span<const Guid> fields) noexcept;
     static TransactionStep* OpenValueStep(Transaction& transaction) noexcept;
     // step에서 object의 기록을 찾는다(없으면 nullptr).
     static TransactionTarget* FindTarget(TransactionStep& step, ObjectHandle object) noexcept;
@@ -870,13 +899,13 @@ private:
     // 확정 기록 0건으로 버리는 Transaction의 패키지 dirty를 기록 때로 되돌린다(19.3절 빈
     // Transaction — 저장 수가 같고 기록 실패가 없을 때만).
     void RestorePackagesOnDiscard(const Transaction& transaction) noexcept;
-    // 단계가 있고 그 모두가 효과 없는 Transaction인지다(뗀 선택 단계·대상 없는 값 단계 — 19.5절).
+    // 단계가 있고 그 모두가 효과 없는 Transaction인지다(뗀 단계·대상 없는 값 단계 — 19.5절).
     static bool HasNoEffect(const Transaction& transaction) noexcept;
     // 적용된 transactions_[at]을 빼기 전에 그 패키지 기록을 뒤의 적용된 Transaction 중 같은
     // 패키지를 기록한 첫 것에 넘긴다(그 기록의 wasDirty·saves를 앞 것으로 — 둘을 차례로 undo한 것과
     // 같게). 넘길 곳이 없으면 dirty를 그대로 둔다(사이의 기록 밖 변경을 모르므로 보수적으로).
     void HandOverPackages(usize at) noexcept;
-    // 깊이 0에서 효과 없는 닫힌 Transaction을 뒤에서부터 뺀다(DetachSelection, 그리고 End·Cancel이
+    // 깊이 0에서 효과 없는 닫힌 Transaction을 뒤에서부터 뺀다(DetachSteps, 그리고 End·Cancel이
     // 깊이 0으로 돌아온 모든 경로 — 열린 동안 뗀 기록을 남기지 않는다)(적용된 것은 HandOverPackages
     // 뒤 장벽을 내리고, redo 목록의 것은 redo 수를 줄인다). 뺀 수를 낸다(통지는 부른 쪽이 한다).
     usize DropNoEffect() noexcept;

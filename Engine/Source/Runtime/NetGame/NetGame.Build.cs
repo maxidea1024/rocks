@@ -12,8 +12,8 @@ public sealed class NetGame : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // ObjectRuntime: the reflected NetPlayer. NetReplication: the RPC limits in the host settings.
-    protected override string[] PublicDependencies => ["ObjectRuntime", "Gameplay", "NetReplication", "NetSession"];
+    // ObjectRuntime: the reflected NetPlayer. NetReplication, NetPrediction: the RPC limits and the tick clock in the host settings.
+    protected override string[] PublicDependencies => ["ObjectRuntime", "Gameplay", "NetPrediction", "NetReplication", "NetSession"];
 
     // Prefab, AssetRuntime: actors the server spawned from a prefab are created from the same prefab. ContentHashing: their entity IDs and the
     // schema hash of the join request. ObjectSerialization: the class defaults in that hash. EngineAssets: the content hash of the cooked manifest.

@@ -28,6 +28,7 @@
 #include <NetGame/NetGameSettings.h>
 #include <NetGame/NetGameStats.h>
 #include <NetGame/NetPlayer.generated.h>
+#include <NetReplication/NetInputReferences.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
@@ -41,6 +42,8 @@
 #include <math.h>
 
 namespace rocks::net {
+
+static_assert(NetMaxInputMembers <= NetMaxControlledObjects);
 namespace {
 
 // 명단 파일은 레벨이 달라도 이만큼까지만 쓴다. 상대가 디스크를 채우지 못한다.
@@ -68,6 +71,10 @@ Result<uint16> TickRateOf(const World& world) noexcept {
     }
 
     return Result<uint16>::Success(static_cast<uint16>(rounded));
+}
+
+constexpr uint64 TickNsOf(uint16 rate) noexcept {
+    return rate != 0 ? 1'000'000'000 / uint64{rate} : 1;
 }
 
 // 접속자의 값을 게임이 받는 꼴로 옮긴다. 글은 player와 아래 저장소를 가리킨다.
@@ -142,6 +149,7 @@ Result<void> NetServerHost::TryOpenWorld(World& world, const MapDesc& map) noexc
 
     world_ = &world;
     commands_.Attach(world);
+    DriveSteps(true);
     UpdateTick();
     OpenBots();
     return opened;
@@ -244,8 +252,20 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     return Result<void>::Success();
 }
 
+void NetServerHost::DriveSteps(bool enabled) noexcept {
+    if (world_ == nullptr || world_->State() == WorldState::Destroyed) {
+        return;
+    }
+
+    if (auto* steps = world_->GetSubsystem<NetStepSubsystem>()) {
+        steps->SetDriver(enabled ? this : nullptr);
+    }
+}
+
 void NetServerHost::EndWorld() noexcept {
     commands_.Detach();
+    DriveSteps(false);
+    predicted_.Clear();
     // 이어지는 Actor의 정리와 로그아웃은 복제하지 않는다. 접속자는 이 World를 떠난다.
     views_.Reset();
     calls_.Reset();
@@ -434,6 +454,7 @@ void NetServerHost::ReceiveOnce(GameInstance& game) noexcept {
     RecordTickStats();
     RemoveLeftPlayers(game);
     game_ = &game;
+    receiveNs_ = session_.Endpoint().NowNs();
     auto received = session_.Receive(tick_);
     game_ = nullptr;
     RemoveLeftPlayers(game);
@@ -509,6 +530,7 @@ bool NetServerHost::TryStart(GameInstance& game, Entry& entry, NetSessionPlayer&
 
     // 이 뒤로 온 RPC는 받는다. 상대는 시작하라는 메시지를 받은 뒤에만 보낸다.
     rpcs_->SetStarted(entry.link);
+    entry.ticks->Start(ranTick_);
     entry.start.Finish(*replication_, entry.link, player.Id(), session_.Endpoint().NowNs(),
                        player.Connection().Stats().Total(StatPacketSentBytes),
                        session_.Endpoint().Stats().Host());
@@ -517,10 +539,133 @@ bool NetServerHost::TryStart(GameInstance& game, Entry& entry, NetSessionPlayer&
     return true;
 }
 
-void NetServerHost::BeginStep() noexcept {
+void NetServerHost::BeginStep(uint64 fixedStepIndex) noexcept {
+    ranTick_ = NetTick(tickBase_ + fixedStepIndex + 1);
     if (rpcs_) {
         lastStepNs_ = session_.Endpoint().NowNs();
         rpcs_->Run(lastStepNs_);
+    }
+
+    // RPC가 조종하는 것을 바꿨으면 이 스텝부터 그것을 돌린다.
+    PrepareInputs();
+}
+
+void NetServerHost::ListControlled(const Entry& entry) noexcept {
+    controlled_.Clear();
+    const auto pawn = world_->With<PlayerController>(
+        ControllerOf(entry), [](PlayerController& value) noexcept { return value.PawnHandle(); });
+    uint64 bits = 0;
+    const NetServerReplication& replication = replication_->Replication();
+    const auto add = [&](ObjectHandle actor) noexcept {
+        const uint64 more = replication.PredictedBitsOf(replication.Find(actor));
+        if (bits + more <= NetMaxGroupStateBits) {
+            bits += more;
+            // 메모리가 모자라 빠진 것은 이번만 묶음을 떠난다.
+            (void)controlled_.TryPushBack(actor);
+            return;
+        }
+
+        replication_->Placements().SetMovedByController(actor, false);
+        if (!toldTooLarge_.Contains(actor) && toldTooLarge_.TryPushBack(actor)) {
+            Log::Error(
+                LogNetGame,
+                "Actor #{Slot} is not predicted by its player: its Predicted fields can take "
+                "{Bits} bits, and {Used} of the {Most} bits of the player are in use",
+                actor.slot, more, bits, NetMaxGroupStateBits);
+        }
+    };
+    if (pawn && !pawn.Value().IsNull()) {
+        add(pawn.Value());
+    }
+
+    for (const ObjectHandle actor : predicted_) {
+        if (replication_->OwnerConnectionOf(actor) == entry.link && !controlled_.Contains(actor)) {
+            add(actor);
+        }
+    }
+}
+
+void NetServerHost::PrepareInputs() noexcept {
+    if (!replication_) {
+        return;
+    }
+
+    for (usize index = predicted_.Size(); index-- > 0;) {
+        if (!world_->HasActor(predicted_[index])) {
+            (void)predicted_.TryRemoveAt(index);
+        }
+    }
+
+    for (usize index = toldTooLarge_.Size(); index-- > 0;) {
+        if (!world_->HasActor(toldTooLarge_[index])) {
+            (void)toldTooLarge_.TryRemoveAt(index);
+        }
+    }
+
+    const auto* steps = world_->GetSubsystem<NetStepSubsystem>();
+    const uint32 maxRepeat = shared_.Replication().ticks.maxRepeat;
+    for (Entry& entry : players_) {
+        if (entry.link == 0) {
+            continue;
+        }
+
+        ListControlled(entry);
+        NetInputServerReferences references(replication_->Replication(), entry.link,
+                                            world_->Objects(), world_->Access());
+        NetInputQueue& inputs = entry.ticks->Inputs();
+        inputs.SetMaxRepeat(maxRepeat);
+        if (steps != nullptr) {
+            entry.control.Sync(*steps, controlled_.View(), replication_->Types().Table(), inputs);
+            for (const ObjectHandle actor : controlled_) {
+                replication_->Placements().SetMovedByController(
+                    actor, entry.control.MovesRootOf(*steps, actor, references));
+            }
+        }
+
+        entry.ticks->Run(ranTick_, receiveNs_, {.references = &references});
+    }
+}
+
+void NetServerHost::RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept {
+    NetStepContext step{.tick = ranTick_.value,
+                        .deltaSeconds = static_cast<float>(context.deltaSeconds),
+                        .stepTimeSeconds =
+                            static_cast<double>(ranTick_.value) * context.deltaSeconds};
+    for (Entry& entry : players_) {
+        if (entry.link != 0) {
+            NetInputServerReferences references(replication_->Replication(), entry.link,
+                                                world_->Objects(), world_->Access());
+            entry.control.Run(steps, entry.ticks->Inputs().Group(), step, references);
+        }
+    }
+
+    step.flags = NetStepFlags::Authority | NetStepFlags::FirstRun | NetStepFlags::InputReal;
+    steps.StepRest(step);
+}
+
+void NetServerHost::EndStep(NetStepSubsystem& steps, const TickContext&) noexcept {
+    for (Entry& entry : players_) {
+        if (entry.link != 0 && replication_) {
+            entry.control.EndStep(steps, replication_->Replication(), replication_->Types().Table(),
+                                  world_->Objects(), world_->Access());
+        }
+    }
+}
+
+Result<void> NetServerHost::AddToPredictionGroup(ObjectHandle actor) noexcept {
+    if (!replication_ || world_ == nullptr || !world_->HasActor(actor)) {
+        return Result<void>::Failure(replication_ ? ErrorCode::NotFound : ErrorCode::NotReady);
+    }
+
+    return predicted_.Contains(actor) ? Result<void>::Success() : predicted_.TryPushBack(actor);
+}
+
+void NetServerHost::RemoveFromPredictionGroup(ObjectHandle actor) noexcept {
+    for (usize index = 0; index < predicted_.Size(); ++index) {
+        if (predicted_[index] == actor) {
+            (void)predicted_.TryRemoveAt(index);
+            return;
+        }
     }
 }
 
@@ -538,6 +683,19 @@ void NetServerHost::RunCallsWithoutSteps() noexcept {
 
 NetFrameOutcome NetServerHost::OnFrame(NetSessionPlayer& player, NetFrameKind kind,
                                        NetBitReader& reader) noexcept {
+    if (kind == NetFrameKind::Input) {
+        for (Entry& entry : players_) {
+            if (entry.connectionId == player.Id() && entry.link != 0) {
+                NetInputServerReferences references(replication_->Replication(), entry.link,
+                                                    world_->Objects(), world_->Access());
+                return entry.ticks->ReadInput(reader, player.Connection().LastReceiveNs(),
+                                              {.references = &references});
+            }
+        }
+
+        return NetFrameOutcome::Accepted;
+    }
+
     if (kind != NetFrameKind::Rpc) {
         return NetFrameOutcome::Rejected;
     }
@@ -584,6 +742,11 @@ bool NetServerHost::CanRun(ObjectHandle object) noexcept {
 }
 
 void NetServerHost::OnViolation(uint32 link, StringView rpc, StringView what) noexcept {
+    ReportViolation(link, rpc, what, NetFrameKind::Rpc);
+}
+
+void NetServerHost::ReportViolation(uint32 link, StringView rpc, StringView what,
+                                    NetFrameKind kind) noexcept {
     NetSessionPlayer* player = PlayerOfLink(link);
     if (player == nullptr) {
         return;
@@ -610,7 +773,7 @@ void NetServerHost::OnViolation(uint32 link, StringView rpc, StringView what) no
         break;
     }
 
-    player->Connection().ReportClientViolation(static_cast<uint32>(NetFrameKind::Rpc));
+    player->Connection().ReportClientViolation(static_cast<uint32>(kind));
 }
 
 void NetServerHost::OnFlood(uint32 link, StringView rpc) noexcept {
@@ -861,6 +1024,7 @@ void NetServerHost::Replicate() noexcept {
     const NetServerLevels& levels = replication_->Replication().Levels();
     const bool hasNotes = shared_.WritesCaptureNotes() && replication_->CaptureNames();
     session_.Endpoint().SetCaptureNotes(hasNotes);
+    clockIntervalNs_ = NetMsToNs(settings.ticks.intervalMs);
     for (Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
@@ -883,6 +1047,29 @@ void NetServerHost::Replicate() noexcept {
             }
         } else if (player != nullptr) {
             PublishScope(entry, player->Connection());
+            entry.ticks->SetState(tick_, world_->IsPaused(),
+                                  static_cast<float>(world_->Clock().TimeScale()));
+            NetInputServerReferences references(replication_->Replication(), entry.link,
+                                                world_->Objects(), world_->Access());
+            NetControlMember members[NetMaxInputMembers];
+            entry.ticks->SetLayout(entry.control.Describe(references, members));
+            // 구성원은 Actor와 그 Component이고 상태는 Actor마다 하나로 간다.
+            NetObjectId predicted[NetMaxControlledObjects];
+            usize predictedCount = 0;
+            for (const NetControlMember& member : entry.ticks->Layout().Members()) {
+                bool isKnown = false;
+                for (usize at = 0; at < predictedCount; ++at) {
+                    isKnown = isKnown || predicted[at] == member.object.object;
+                }
+
+                if (!isKnown) {
+                    predicted[predictedCount++] = member.object.object;
+                }
+            }
+
+            replication_->Replication().SetControlled(
+                entry.link, Span<const NetObjectId>(predicted, predictedCount));
+            PublishTicks(entry, player->Connection().Stats());
             if (hasNotes) {
                 // 메시지를 넣기 앞이어야 그 쪽지가 이 표의 것이 된다.
                 player->Connection().SetCaptureNames(replication_->CaptureNames());
@@ -985,7 +1172,9 @@ void NetServerHost::SyncPlayer(const Entry& entry) noexcept {
     const ObjectHandle owner = ControllerOf(entry);
     auto pawn = world_->With<PlayerController>(
         owner, [](PlayerController& value) noexcept { return value.PawnHandle(); });
-    replication_->SyncPlayer(entry.link, owner, pawn ? pawn.Value() : ObjectHandle{});
+    ListControlled(entry);
+    replication_->SyncPlayer(entry.link, owner, pawn ? pawn.Value() : ObjectHandle{},
+                             controlled_.View());
     views_->Sync(entry.link, owner, entry.connectionId);
 }
 
@@ -1039,6 +1228,19 @@ bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packe
                                 uint32 worker) noexcept {
     for (Entry& entry : players_) {
         if (entry.connectionId == player.Id() && entry.link != 0) {
+            // 작고, 클라이언트의 시계가 이것을 기다린다. 상태를 쓸 자리가 없어도 보낸다.
+            // 예측하는 것의 상태를 그 앞에 둔다. 이 패킷만 받아도 견줄 수 있는지를 함께 알린다.
+            const uint64 nowNs = session_.Endpoint().NowNs();
+            if (entry.ticks->IsClockDue(nowNs, clockIntervalNs_)) {
+                const bool isComplete =
+                    canWriteState_ && entry.ticks->Layout().count != 0 &&
+                    replication_->WriteControlledAs(worker, entry.link, packet,
+                                                    entry.ticks->MostClockBytes());
+                if (entry.ticks->WriteClock(packet, nowNs, clockIntervalNs_, isComplete)) {
+                    return true;
+                }
+            }
+
             if (!canWriteState_) {
                 return false;
             }
@@ -1096,6 +1298,32 @@ void NetServerHost::PublishSending(Entry& entry, NetStatBlock& stats) noexcept {
     entry.counted.skipped = counts.skipped;
 }
 
+void NetServerHost::PublishTicks(Entry& entry, NetStatBlock& stats) noexcept {
+    if (const NetRecentMinimum::Entry* margin =
+            entry.ticks->SmallestMargin(session_.Endpoint().NowNs())) {
+        stats.Set(StatClockMargin, margin->value);
+    }
+
+    const NetServerTickCounts counts = entry.ticks->Counts();
+    stats.Add(StatInputMissed, counts.missed - entry.countedTicks.missed);
+    stats.Add(StatInputGaps, counts.gaps - entry.countedTicks.gaps);
+    stats.Add(StatInputLate, counts.late - entry.countedTicks.late);
+    stats.Add(StatInputTooEarly, counts.tooEarly - entry.countedTicks.tooEarly);
+    entry.countedTicks = counts;
+
+    const NetInputGroupCounts& inputs = entry.ticks->Inputs().Group().Counts();
+    stats.Add(StatInputRepeated, inputs.repeated - entry.countedInputs.repeated);
+    stats.Add(StatInputNeutral, inputs.neutral - entry.countedInputs.neutral);
+    stats.Add(StatInputLateEdges, inputs.movedEdges - entry.countedInputs.movedEdges);
+    stats.Add(StatInputLostEdges, inputs.lostEdges - entry.countedInputs.lostEdges);
+    if (inputs.rejected != entry.countedInputs.rejected) {
+        ReportViolation(entry.link, {}, "sent an input that does not fit its type",
+                        NetFrameKind::Input);
+    }
+
+    entry.countedInputs = inputs;
+}
+
 bool NetServerHost::WantsWholePacket(NetSessionPlayer& player) noexcept {
     const uint32 link = ReplicationLinkOf(player.Id());
     return link != 0 && replication_->Replication().WantsWholePacket(link);
@@ -1142,6 +1370,11 @@ void NetServerHost::OnMessageDelivered(NetSessionPlayer& player, uint32 sequence
 void NetServerHost::OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept {
     if (const uint32 link = ReplicationLinkOf(player.Id()); link != 0) {
         replication_->Replication().OnPacketFate(link, fate);
+        for (Entry& entry : players_) {
+            if (entry.link == link) {
+                entry.ticks->OnPacketFate(fate);
+            }
+        }
     }
 }
 
@@ -1242,6 +1475,18 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
     if (auto added = players_.TryPushBack(Move(entry)); !added) {
         return added;
     }
+
+    auto ticks = UniquePtr<NetServerTicks>::TryMake(
+        NetAllocator(), NetServerTicksDesc{.tickNs = TickNsOf(tickRate_),
+                                           .windowMs = shared_.Replication().ticks.windowMs,
+                                           .worldEpoch = static_cast<uint8>(session_.WorldNumber()),
+                                           .firstPacket = player.Connection().NextPacketNumber()});
+    if (!ticks) {
+        RemoveEntry(handle);
+        return Result<void>::Failure(ticks.Error());
+    }
+
+    players_.Last().ticks = Move(ticks.Value());
 
     // 로그인이 만드는 것의 소유 연결 번호가 먼저 있어야 한다.
     auto link = replication_->AddConnection(player.Connection().NextPacketNumber());

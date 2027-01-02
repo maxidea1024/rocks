@@ -75,6 +75,11 @@ public:
     // actor에 붙은 다른 Actor를 다시 정하게 한다. 메모리가 들지 않는다.
     void MarkAttachedTo(ObjectHandle actor) noexcept;
 
+    // 조종하는 연결이 등록한 actor의 루트를 스스로 옮기는지다(NetSteppable::MovesRoot). 그동안 그
+    // 연결에는 배치와 속도를 처음에만 보낸다. 다른 것에 붙어 있는 동안에는 그대로 보낸다. 끄면 그
+    // 연결이 서버의 자리로 돌아가도록 배치를 새것으로 만든다. 메모리가 모자라면 계속 보낸다.
+    void SetMovedByController(ObjectHandle actor, bool isMoved) noexcept;
+
     // 표시된 Actor를 꺼낸다. Update가 쓸 것에 더하고, 이번에 꺼낸 것만 돌려준다. 다음
     // Take나 Update까지 유효하다. 오류: OutOfMemory. 표시는 남는다.
     Result<Span<const MovedActor>> Take() noexcept;
@@ -292,8 +297,9 @@ private:
     // 때까지 자리를 보내지 않는다.
     bool IsKeptInPlace(ObjectHandle actor) const noexcept;
     void FindFields(ObjectHandle transform) noexcept;
-    // 배치와 속도를 처음부터 보내는 레코드에만 싣거나 언제나 싣는다.
-    Result<void> SendOnlyFirst(ObjectHandle transform, bool first) noexcept;
+    // placement를 쓸 actor의 배치와 속도를 누구에게 처음에만 보낼지 정한다.
+    Result<void> LimitSends(ObjectHandle actor, ObjectHandle transform,
+                            const NetPlacement& placement) noexcept;
     // component에 붙은 것을 상대 값으로 보낼 수 있는지와 그 대상이다.
     NetAttachment FindAttachment(ObjectHandle actor, NetObjectId object,
                                  ObjectHandle component) noexcept;
@@ -334,6 +340,8 @@ private:
     Array<Guid> fields_;
     // 등록한 딸린 Actor마다 마지막으로 쓴 붙은 곳이다.
     HashMap<ObjectHandle, Link> links_;
+    // 조종하는 연결이 루트를 옮기는 것이다.
+    HashMap<ObjectHandle, bool> selfMoved_;
     // 이 Actor가 바뀌지 않아도 다음 Update가 다시 정할 것이다.
     Array<ObjectHandle> recheck_;
     // NetTransform의 placement와 velocity다.

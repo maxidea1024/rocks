@@ -414,6 +414,19 @@ public:
     // 사용 예(WorldSettings의 ClassRef<Actor> 필드를 GameDirector로):
     //   layout.RestrictFieldClass("directorOverride", GeneratedType<GameDirector>::Id());
     Result<void> RestrictFieldClass(StringView toolName, TypeId base) noexcept;
+    // 기준 타입의 최상위 필드 하나와 그 아래 행의 ClassReference 후보 가운데 accepts가 참을 돌려준
+    // 클래스만 남긴다(기반 하나로 적을 수 없는 조건 — UE OnlyPlaceable). RestrictFieldClass와 함께
+    // 쓰면 둘 다 통과해야 한다. accepts는 후보를 물을 때마다 불리므로 잡은 상태는 보기가 놓이거나
+    // 다시 지어질 때까지 살아야 한다. 그 밖의 규칙과 오류는 RestrictFieldClass와 같고, 빈 accepts는
+    // InvalidArgument다.
+    //
+    // 사용 예(놓을 수 있는 Actor만):
+    //   layout.FilterFieldClasses("childActorClass",
+    //       Delegate<bool(const TypeLease&)>::CreateLambda([](const TypeLease& type) noexcept {
+    //           return IsPlaceableActorType(type);
+    //       }));
+    Result<void> FilterFieldClasses(StringView toolName,
+                                    Delegate<bool(const TypeLease&)>&& accepts) noexcept;
     // 기준 타입의 최상위 필드 하나와 그 아래 행의 에셋 참조(AssetId·SoftObjectRef·에셋 문서의 객체
     // 참조)가 받는 에셋을 base나 그 파생(interface면 구현도)으로 더 좁힌다(필드 형을 적은 모듈이 그
     // 에셋 형을 몰라 SoftObjectRef<Object>로 둔 칸). 고르는 창의 후보, Use Selected, 끌어 놓기,
@@ -565,6 +578,9 @@ public:
     bool IsInitiallyCollapsed(StringView category) const noexcept;
     // RestrictFieldClass의 마지막 기록 base다(없으면 빈 TypeId).
     TypeId FieldClassOf(StringView toolName) const noexcept;
+    // FilterFieldClasses의 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
+    SharedPtr<Delegate<bool(const TypeLease&)>>
+    FieldClassFilterOf(StringView toolName) const noexcept;
     // RestrictFieldAsset의 마지막 기록 base다(없으면 빈 TypeId).
     TypeId FieldAssetOf(StringView toolName) const noexcept;
     // SetFieldToggle의 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
@@ -682,6 +698,7 @@ private:
         HiddenCategory,
         HiddenField,
         FieldClass,
+        FieldClassFilter,
         FieldAsset,
         FieldToggle,
         FieldNote,
@@ -703,6 +720,8 @@ private:
         Text displayName{};
         // 좁힐 형이다(RestrictFieldClass와 RestrictFieldAsset만).
         TypeId type{};
+        // 클래스 후보의 조건이다(FilterFieldClasses만).
+        SharedPtr<Delegate<bool(const TypeLease&)>> classFilter{};
         // 범주 머리 내용 공장이다(SetCategoryHeader만).
         InspectorRowFactory header{};
         // 고급 행 펼침이다(SetShowAdvanced만).

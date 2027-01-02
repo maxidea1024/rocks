@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "AnimationCompositionChildTestBench.h"
 #include "AnimationCompositionCommandsTestBench.h"
 
 #include <Base/InitializerList.h>
@@ -217,6 +218,37 @@ TEST(EditorAnimation_CompositionDropChecksAgain) {
     bench.closesOnNotice = true;
     CHECK(!bench.Area().OnDrop(event) && bench.assets.Order(1, "Jog"));
     CHECK(bench.notices == 1 && !bench.drops);
+}
+
+// 파생 컴포지션에서는 세그먼트 위에만 놓고, 그 클립을 바꾼다.
+TEST(EditorAnimation_CompositionDropReplacesInAChild) {
+    DropBench bench;
+    REQUIRE(bench.ready && MakeChild(bench.assets) && bench.Refresh());
+    const auto sprint = bench.Drag(BlendWindowBench::Item("/Game/Sprint", SprintId));
+    REQUIRE(sprint);
+    constexpr StringView Elsewhere = "Drop on a segment to replace its animation";
+    CHECK(bench.Hovers(sprint, bench.At(1.8, Upper, 0.5f), Reject, Elsewhere));
+    CHECK(bench.Hovers(sprint, bench.At(0.5, Header, 0.5f), Reject, Elsewhere));
+    CHECK(bench.Hovers(sprint, bench.Empty(0.5), Reject, Elsewhere));
+    CHECK(!bench.Drop(sprint, bench.Empty(0.5)) && bench.Steps() == 0);
+
+    CHECK(bench.Hovers(sprint, bench.At(0.5, Base, 0.25f), Accept, "Replace Walk with Sprint"));
+    REQUIRE(bench.Drop(sprint, bench.At(0.5, Base, 0.25f)));
+    CHECK(bench.assets.Order(0, "Sprint,Run,Jog") && bench.Steps() == 1);
+
+    // 부모의 클립을 놓으면 되돌아간다.
+    const auto walk = bench.Drag(BlendWindowBench::Item("/Game/Walk", WalkId));
+    REQUIRE(walk && bench.Drop(walk, bench.At(0.5, Base, 0.25f)));
+    CHECK(bench.assets.Order(0, "Walk,Run,Jog") && SubstitutionCount(bench.assets) == 0);
+
+    const auto lean = bench.Drag(BlendWindowBench::Item("/Game/Lean", LeanId));
+    REQUIRE(lean && !bench.Drop(lean, bench.At(0.5, Base, 0.25f)));
+    const AssetDragItem both[] = {Jog(), Run()};
+    const auto many = bench.Drag(Span<const AssetDragItem>(both, 2));
+    REQUIRE(many);
+    CHECK(bench.Hovers(many, bench.At(0.5, Base, 0.25f), Reject,
+                       "Only one animation can replace another"));
+    CHECK(bench.assets.Order(0, "Walk,Run,Jog") && bench.assets.failures == 0);
 }
 
 } // namespace animation_composition_drop_target_tests_file

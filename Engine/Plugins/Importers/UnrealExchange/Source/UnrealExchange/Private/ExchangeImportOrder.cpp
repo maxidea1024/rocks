@@ -711,7 +711,7 @@ Result<void> BuildEdges(OrderState& state, const ExchangeOrderOptions& options,
         for (usize at = 0; at < asset.dependencies.Size(); ++at) {
             const ExchangeDependency& dependency = asset.dependencies[at];
             if (dependency.kind != ExchangeDependencyKind::Hard ||
-                !IsExchangeReferenceTarget(asset.exchangeClass, dependency.targetClass)) {
+                !IsExchangeReference(asset, dependency)) {
                 continue;
             }
 

@@ -162,6 +162,15 @@ internal static class CompileStoreTests
         new StoreCollector(layout, settings) { Budget = TimeSpan.FromMinutes(5) }.Run();
         Check(large.Where(File.Exists).All(path => !path.EndsWith("4.blob", StringComparison.Ordinal)) && large.Count(File.Exists) == 400,
             "a shard over its share keeps its most recently used files: " + large.Count(File.Exists));
+
+        string entry = Put(layout.Entry(key, Hash("00", 99)), 1, 1);
+        using (new FileStream(layout.CollectLock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            Check(settings.Clear() is null && File.Exists(entry), "a store that another process collects is not cleared");
+        }
+
+        Check(settings.Clear() is { Freed: > 400 * 400, Left: 0 } && !File.Exists(entry) && !large.Any(File.Exists), "clearing removes every result");
+        Check(File.Exists(used) && File.Exists(other) && !File.Exists(layout.CollectStamp), "clearing leaves other versions and files alone");
     }
 
     private static void MetadataResults(string folder)
@@ -238,10 +247,10 @@ internal static class CompileStoreTests
         Add(first, "M");
         MetadataResultStore verifier = MetadataResultStore.Open(settings with { Mode = CompileStoreMode.Verify }, near, nearOut)!;
         Add(verifier, "M");
-        Check(!verifier.Restores && verifier.Differences.Count == 0, "verify agrees");
+        Check(!verifier.Restores && verifier.Compared == 1 && verifier.Differences.Count == 0, "verify agrees");
         File.WriteAllText(header, kept + "y");
         Add(verifier, "M");
-        Check(verifier.Differences.ContainsKey("M"), "verify notices a different result");
+        Check(verifier.Compared == 2 && verifier.Differences.ContainsKey("M"), "verify notices a different result");
     }
 
     private static async Task SharesAsync(Workspace near, Workspace far)
@@ -514,6 +523,69 @@ internal static class CompileStoreTests
         NativeBuildResult verified = await verifier.BuildAsync();
         Check(verified.RestoredActions == 0 && verified.CompileStore!.Verified == compiles && verified.CompileStore.Differences.Count == 0,
             "verify compiles and agrees: " + verified.CompileStore!.Summary(CompileStoreMode.Verify));
+
+        // 도는 중의 비교는 기록을 저장할 때마다, 그리고 멈췄을 때 그때까지의 수를 남긴다. 컴파일은 멈출 때까지 붙잡아 둔다.
+        using (var stop = new CancellationTokenSource())
+        {
+            int turns = 0;
+            TextWriter console = Console.Out;
+            var written = new StringWriter();
+            Console.SetOut(TextWriter.Synchronized(written));
+            try
+            {
+                await new NativeBuildEngine().BuildAsync(first.Another("modes stopped").Request with
+                {
+                    CompileStore = new(store, CompileStoreMode.Verify),
+                    RunProcess = async (_, token) =>
+                    {
+                        await Task.Delay(Timeout.Infinite, token);
+                        throw new InvalidOperationException("a held compile must be cancelled");
+                    },
+                    Checkpoints = new CheckpointSchedule(token =>
+                    {
+                        if (turns++ == 0)
+                        {
+                            return Task.CompletedTask;
+                        }
+
+                        stop.Cancel();
+                        return Task.Delay(Timeout.Infinite, token);
+                    })
+                }, stop.Token);
+                Check(false, "the build must stop");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            finally
+            {
+                Console.SetOut(console);
+            }
+
+            string[] lines = written.ToString().Split('\n');
+            Check(lines.Count(line => line.StartsWith("So far: Compile store (verify): ", StringComparison.Ordinal)) == 1, "a running verify build reports its counts: " + written);
+            Check(lines.Count(line => line.StartsWith("Compile store (verify): ", StringComparison.Ordinal)) == 1, "a stopped verify build reports its counts: " + written);
+        }
+
+        // 저장소에 결과가 있는데 컴파일이 실패하면 켠 빌드는 낡은 출력을 받았을 것이다.
+        NativeBuildResult broken = await new NativeBuildEngine().BuildAsync(first.Another("modes broken").Request with
+        {
+            CompileStore = new(store, CompileStoreMode.Verify),
+            RunProcess = (_, _) => Task.FromResult(new ProcessResult(1, "", "broken on purpose"))
+        });
+        Check(!broken.Succeeded && broken.CompileStore!.Differences.Values.Any(reason => reason.Contains("exit code 1, but the store has a result", StringComparison.Ordinal)),
+            "verify counts a failed compile as different: " + broken.CompileStore!.Summary(CompileStoreMode.Verify));
+
+        // 받은 출력은 켠 빌드에서만 그대로 쓴다. include 검증을 견주기로 되돌리면 모두 다시 컴파일한다.
+        Workspace taken = first.Another("modes taken");
+        taken.Mode = CompileStoreMode.On;
+        int restored = (await taken.BuildAsync()).RestoredActions;
+        string log = File.ReadAllText(Path.Combine(taken.Request.OutputDirectory, CompileStoreSession.LogFileName));
+        Check(log.Split("  restored: ").Length - 1 == restored && log.Contains("restored=" + restored, StringComparison.Ordinal), "the log names every restored action: " + log);
+        NativeBuildResult again = await taken.BuildAsync();
+        Check(restored > 0 && again.RestoredActions == 0 && Compiled(again).Length == 0, "restored results stay current");
+        NativeBuildResult reverted = await new NativeBuildEngine().BuildAsync(taken.Request with { IncludeCheck = NativeIncludeCheck.Shadow });
+        Check(reverted.Succeeded && Compiled(reverted).Length >= restored, $"a shadow build compiles the {restored} restored results again: {Compiled(reverted).Length}");
 
         // 항목 하나가 다른 출력을 가리키게 한다. 해시는 모두 맞으므로 견주어 봐야만 안다.
         var layout = new StoreLayout(store);

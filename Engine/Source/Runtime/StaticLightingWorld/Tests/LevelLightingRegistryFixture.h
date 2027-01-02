@@ -335,7 +335,8 @@ struct RegistryScene {
         return true;
     }
 
-    // author에 Level을 짓는다(main이면 WorldSettings 먼저, 다음 Actor 하나와 SceneComponent).
+    // author에 Level을 짓는다(main이면 WorldSettings 먼저, 다음 Actor 하나와 SceneComponent). 편집
+    // World는 Level과 함께 WorldSettings를 만든다.
     AuthoredLevel Author(bool main) noexcept {
         AuthoredLevel authored;
         auto level = author->CreateLevel("Lit");
@@ -345,7 +346,7 @@ struct RegistryScene {
 
         SpawnParams params;
         params.level = level.Value();
-        if (main && !author->SpawnActor<WorldSettings>(params)) {
+        if (main && worldKind != WorldKind::Editor && !author->SpawnActor<WorldSettings>(params)) {
             return authored;
         }
 

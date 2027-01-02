@@ -923,6 +923,97 @@ CommandResult WorldCommands::DuplicateActors(const CommandHeader& header,
     return result;
 }
 
+CommandResult WorldCommands::MakePrefab(const CommandHeader& header, EditorAssetSession& assets,
+                                        const MakePrefabRequest& request,
+                                        MakePrefabFailure* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = MakePrefabFailure{};
+    }
+
+    CommandResult result = StartResult(header);
+    WorldDocument* document = nullptr;
+    if (!CheckWorldDocument(documents_, header, document, result)) {
+        return result;
+    }
+
+    TransactionHistory& history = document->History();
+    World& world = document->GetWorld();
+    if (!CheckTargets(*document, history.Registry(), history.Access(), request.actors, result,
+                      PlacedTargets::Allow)) {
+        return result;
+    }
+
+    for (uint32 index = 0; index < request.actors.Size(); ++index) {
+        if (!world.HasActor(request.actors[index])) {
+            Reject(result, CommandIssue::InvalidTarget, index);
+            return result;
+        }
+    }
+
+    if (!CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    // 고른 목록이 선택 자체일 수 있어, 선택을 비우기 전에 베낀다.
+    Array<ObjectHandle> previous(allocator_);
+    Array<ObjectHandle> actors(allocator_);
+    Result<void> done = previous.TryAppend(document->Selection().Elements());
+    if (done) {
+        done = actors.TryAppend(request.actors);
+    }
+
+    const bool topLevel = history.Depth() == 0;
+    uint64 scope = 0;
+    if (done) {
+        auto begun = history.Begin(MakePrefabTitle);
+        if (begun) {
+            scope = begun.Value();
+        } else {
+            done = Result<void>::Failure(begun.Error());
+        }
+    }
+
+    if (!done) {
+        Fail(result, done.Error());
+        result.revision = document->Revision();
+        return result;
+    }
+
+    // 없앨 객체를 먼저 선택에서 뺀다. undo가 그 객체를 되살린 뒤에 선택을 되돌리게 된다.
+    auto cleared = document->Selection().Apply({SelectionMode::Replace, {}});
+    done = cleared ? Result<void>::Success() : Result<void>::Failure(cleared.Error());
+    Array<ObjectHandle> placed(allocator_);
+    if (done) {
+        MakePrefabRequest copied = request;
+        copied.actors = actors.View();
+        auto made = MakePrefabFromActorsRecorded(assets, history, world, copied, failure);
+        done = made ? AppendPlacedActors(world, made.Value(), placed)
+                    : Result<void>::Failure(made.Error());
+    }
+
+    if (done) {
+        auto picked = document->Selection().Apply({SelectionMode::Replace, placed.View()});
+        if (picked) {
+            result.selection = picked.Value();
+            result.created = placed.IsEmpty() ? ObjectHandle{} : placed[0];
+        } else {
+            done = Result<void>::Failure(picked.Error());
+        }
+    }
+
+    if (!done) {
+        Fail(result, done.Error());
+        if (RevertRemoval(*document, scope, topLevel, cleared.IsOk(), previous.View(), result)) {
+            result.revision = document->Revision();
+            return result;
+        }
+    }
+
+    CloseScope(history, scope);
+    result.revision = document->Revision();
+    return result;
+}
+
 CommandResult WorldCommands::DuplicateComponents(const CommandHeader& header,
                                                  Span<const ObjectHandle> components, bool select,
                                                  Array<ObjectHandle>& copies) noexcept {

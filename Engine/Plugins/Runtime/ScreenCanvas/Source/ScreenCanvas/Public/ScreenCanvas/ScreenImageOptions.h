@@ -2,6 +2,7 @@
 
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector2.h>
+#include <UiCore/PaintBlend.h>
 
 namespace rocks {
 
@@ -17,6 +18,8 @@ struct ScreenImageOptions {
     // 시계 방향 각도(도)와 축이다. 축은 사각형 크기에 대한 비율이다.
     float rotation = 0.0f;
     Vec2 pivot{0.5f, 0.5f};
+    // 뒤의 화면과 섞는 방법이다. 머티리얼은 자기 블렌드로 그리므로 Translucent여야 한다.
+    ui::PaintBlend blend = ui::PaintBlend::Translucent;
 };
 
 } // namespace rocks

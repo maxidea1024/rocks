@@ -2,6 +2,8 @@
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
 #include <Prefab/PrefabBody.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
 #include <World/World.h>
@@ -20,6 +22,22 @@
 //
 // 스레드: 편집기 게임 스레드(World·EditorPackageSet 소유 스레드) 전용이다.
 namespace rocks {
+
+// 저장할 prefab의 원점이다(Docs/Design/Prefab/42-Pf10gMakePrefab.ko.md 16.45.21절 M1). 레벨에 놓인
+// Actor로 prefab을 만들 때 쓴다.
+struct PrefabSaveSpace {
+    // World의 이 점(cm)이 prefab의 원점이 된다. 회전과 크기는 그대로다.
+    Vec3d pivot{0.0, 0.0, 0.0};
+};
+
+// 저장한 객체와 그 prefab 안 주소다. 놓은 인스턴스에서 같은 노드를 찾을 때 쓴다(FindPrefabNode).
+struct PrefabSavedNode {
+    explicit PrefabSavedNode(Allocator& allocator) noexcept : address(allocator) {
+    }
+
+    ObjectHandle object{};
+    PrefabNodeAddress address;
+};
 
 // 저장 입력이다(15.29.3절). 모든 Span·포인터는 SavePrefab이 돌아올 때까지 살아 있어야 한다.
 struct PrefabSaveInput {
@@ -56,6 +74,13 @@ struct PrefabSaveInput {
     // 세션 Actor로 입력을 직접 조립하는 호출자는 이 칸을 옮겨야 한다(레벨 쪽 채우기는 ScriptRuntime
     // 32.131절 c2-D11 후속).
     uint32 retypedFields = 0;
+    // 있으면 본문과 중첩을 이 원점 기준의 자리로 저장한다. 묶음 밖의 부모에 붙은 본문 root는 World
+    // 자리를 지킨 채 떼어 저장한다. 편집 World는 저장 앞뒤로 같다. 없으면 지금 상대 값을 그대로
+    // 쓴다(prefab 편집 세션). variant 저장에는 줄 수 없다.
+    Optional<PrefabSaveSpace> space;
+    // null이 아니면 저장에 성공했을 때 저장한 객체와 주소로 채운다(비우고 시작한다). 본문 노드가
+    // 앞이고 본문 순서다. 중첩 인스턴스의 노드는 그 뒤에 순서 없이 온다.
+    Array<PrefabSavedNode>* savedNodes = nullptr;
 };
 
 // 본문만 있는 저장 입력이다(중첩·variant 없음 — 평범한 prefab 저장).
@@ -142,5 +167,17 @@ ROCKS_PREFABEDITOR_API Result<PrefabSaveResult>
 SavePrefab(Allocator& allocator, EditorPackageSet& set, const AssetDatabaseLock& lock, World& world,
            const PrefabSaveInput& input, AssetId asset,
            AssetDiagnostic* failure = nullptr) noexcept;
+
+// SavePrefab에서 마지막 디스크 저장만 뺀 것이다. 패키지의 칸과 본문까지 채우고 dirty로 둔다. 저장을
+// 다른 곳이 맡을 때 쓴다(EditorAssetSession::CreateAsset의 init — 그 뒤 CreateAsset이 저장한다).
+// 순서, 오류, 스레드는 SavePrefab과 같다.
+//
+// 사용 예:
+//   auto written = WritePrefabPackage(allocator, args.packages, world, input, args.asset,
+//                                     args.failure);
+ROCKS_PREFABEDITOR_API Result<PrefabSaveResult>
+WritePrefabPackage(Allocator& allocator, EditorPackageSet& set, World& world,
+                   const PrefabSaveInput& input, AssetId asset,
+                   AssetDiagnostic* failure = nullptr) noexcept;
 
 } // namespace rocks

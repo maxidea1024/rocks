@@ -27,6 +27,8 @@
 //   }
 namespace rocks::render {
 
+class RenderTargetPasses;
+
 // 번호의 bit 수다. tag에서 번호가 갖는 자리다.
 inline constexpr uint32 RenderTargetDrawNumberBits = 40;
 inline constexpr uint64 RenderTargetDrawNumberLimit = 1ull << RenderTargetDrawNumberBits;
@@ -37,7 +39,9 @@ enum class RenderTargetDrawKind : uint8 {
     // 모든 mip과 층을 color로 지운다.
     Clear,
     // source의 mip 0을 대상의 mip 0에 옮긴다. 둘 다 2D이고 크기와 형식이 같다.
-    Copy
+    Copy,
+    // passes가 대상에 그리는 pass를 더한다(있는 내용 위에 — Docs/Design/ScreenCanvas 7장).
+    Passes
 };
 
 // 그릴 텍스처와 그 모양이다. 렌더 lane은 handle만으로 장치 텍스처의 설정을 알 수 없다.
@@ -64,11 +68,13 @@ struct RenderTargetDrawRequest {
     bool generatesMips = false;
     // mip을 평균 대신 가장 가까운 점으로 만든다(render target의 필터가 Nearest다).
     bool nearestMips = false;
-    // Material과 Copy는 2D만 받는다.
+    // Material, Copy, Passes는 2D만 받는다.
     RenderTargetDrawTarget target;
     // Copy가 읽는 텍스처다.
     RenderTargetDrawTarget source;
     RenderMaterialId material;
+    // Passes가 부를 것이다(RenderGraph/RenderTargetPasses.h). packet의 arena에 산다.
+    const RenderTargetPasses* passes = nullptr;
     LinearColor color;
     // 부른 때의 장면 시간이다(초 — ViewDesc의 time, realTime, deltaTime, realDeltaTime과 같다).
     float time = 0.0f;

@@ -48,7 +48,7 @@ internal sealed class MetadataOutputFiles : IMetadataOutputFiles
 {
     public static MetadataOutputFiles Instance { get; } = new();
 
-    public bool Exists(string path) => File.Exists(path);
+    public bool Exists(string path) => PathProbe.IsFile(path);
 
     public byte[] Read(string path) => File.ReadAllBytes(path);
 
@@ -287,13 +287,13 @@ internal static class MetadataOutputTransaction
         }
 
         // 이 호출의 백업 디렉터리는 비었을 때만 지운다(다른 파일이 있으면 남긴다).
-        if (failures.Count == 0 && directory is not null && Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
+        if (failures.Count == 0 && directory is not null && PathProbe.IsDirectory(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
         {
             try
             {
                 Directory.Delete(directory);
                 string? parent = Path.GetDirectoryName(Path.GetFullPath(directory));
-                if (parent is not null && Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
+                if (parent is not null && PathProbe.IsDirectory(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
                 {
                     Directory.Delete(parent);
                 }

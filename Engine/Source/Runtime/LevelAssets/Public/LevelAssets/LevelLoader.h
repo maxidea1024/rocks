@@ -406,6 +406,14 @@ private:
     };
 
     static ValidationResult ValidationEnded(const Request& request) noexcept;
+    // 본문 해석을 시작하고 검증을 건다(실패면 Fail). inlined면 호출 스레드에서 검증한다.
+    void StartValidation(Request& request, bool inlined) noexcept;
+    // 등록되지 않은 PropertyBag 배치 때문에 멈춘 검증을, 배치를 등록해 쥔 뒤 다시 건다(참). 다시
+    // 걸 까닭이 없으면 아무것도 하지 않는다(거짓).
+    bool RetryValidation(Request& request) noexcept;
+    // worker 검증의 error가 등록되지 않은 PropertyBag 배치 때문이면 RetryValidation이 보게 적는다.
+    // 첫 검증이면 본문의 배치를 모은다. 검증의 오류를 돌려준다(모으지 못하면 그 오류).
+    ErrorCode NoteMissingLayouts(Request& request, ErrorCode error) const noexcept;
 
     // 엔진 단계 LevelStreaming 콜백이다(user = 이 loader — 편입 대기 요청을 편입한다).
     static Result<void> RunLevelStreamingStage(World& world, const TickContext& context,

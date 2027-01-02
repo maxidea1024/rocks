@@ -14,6 +14,8 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -1419,6 +1421,113 @@ TEST(StructuralEdit_DestroyComponentPromotesChildren) {
               fixture.ParentOf(other) == doomed);
         CHECK(fixture.RelativeOf(promoted) == Vec3d(0.0, 2.0, 0.0));
         REQUIRE(history.Redo());
+    }
+}
+
+// 자식 Actor는 기록에 들지 않는다: 부모를 지우면 함께 없어지고, undo가 되살린 컴포넌트가 새로
+// 만든다. 컴포넌트에 붙어 있던 다른 Actor는 원래 자리로 돌아온다.
+TEST(StructuralEdit_DeleteLeavesChildActorsOut) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    auto guest = world.SpawnActor<EditActor>();
+    REQUIRE(actor && guest);
+    const ObjectHandle root = fixture.MakeScene(actor.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle mount =
+        fixture.MakeScene<ChildActorComponent>(actor.Value(), root, Vec3d(10.0, 0.0, 0.0));
+    const ObjectHandle guestRoot = fixture.MakeScene(guest.Value(), {}, Vec3d(0.0, 5.0, 0.0));
+    REQUIRE(fixture.SetRoot(actor.Value(), root) && fixture.SetRoot(guest.Value(), guestRoot));
+    REQUIRE(world.With<ChildActorComponent>(mount, [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<SubobjectActor>()));
+    }));
+    const ObjectHandle child = world.ChildActorOf(mount);
+    REQUIRE(!child.IsNull());
+    auto childRoot =
+        world.With<Actor>(child, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(childRoot && !childRoot.Value().IsNull());
+
+    // 자식에 붙이면 자식을 만든 컴포넌트에 붙는다.
+    {
+        TransactionScope scope(history, "Attach");
+        REQUIRE(AttachRecorded(history, world, guestRoot, childRoot.Value()));
+    }
+
+    CHECK(fixture.ParentOf(guestRoot) == mount);
+    const Vec3d guestAt = fixture.WorldOf(guestRoot);
+
+    // 자식은 따로 지우거나 떼거나 고칠 수 없다.
+    {
+        TransactionScope scope(history, "Refused");
+        const ObjectHandle actors[] = {child};
+        auto deleted = DestroyActorsRecorded(history, world, actors);
+        CHECK(!deleted && deleted.Error() == ErrorCode::Unsupported);
+        auto detached = DetachRecorded(history, world, childRoot.Value());
+        CHECK(!detached && detached.Error() == ErrorCode::Unsupported);
+        auto added = AddComponentRecorded(history, world, child, ObjectTypeIdOf<SceneComponent>());
+        CHECK(!added && added.Error() == ErrorCode::Unsupported);
+    }
+
+    CHECK(world.ChildActorOf(mount) == child);
+
+    const auto checkDelete = [&](auto&& destroy) noexcept {
+        for (uint32 round = 0; round < 2; ++round) {
+            const ObjectHandle before = world.ChildActorOf(mount);
+            if (round == 0) {
+                TransactionScope scope(history, "Delete");
+                CHECK(destroy());
+            } else {
+                CHECK(history.Redo());
+            }
+
+            CHECK(!fixture.IsAlive(mount) && !fixture.IsAlive(before));
+            CHECK(fixture.IsAlive(guestRoot) && Near(fixture.WorldOf(guestRoot), guestAt));
+            CHECK(history.Undo());
+            const ObjectHandle after = world.ChildActorOf(mount);
+            CHECK(!after.IsNull() && !(after == before));
+            CHECK(fixture.ParentOf(guestRoot) == mount);
+            CHECK(Near(fixture.WorldOf(guestRoot), guestAt));
+        }
+    };
+    checkDelete([&]() noexcept {
+        const ObjectHandle actors[] = {actor.Value()};
+        return DestroyActorsRecorded(history, world, actors).IsOk();
+    });
+
+    // 컴포넌트를 지우면 붙어 있던 Actor는 없어질 자식이 아니라 컴포넌트의 부모에 붙는다.
+    checkDelete([&]() noexcept {
+        const ObjectHandle components[] = {mount};
+        const bool destroyed = DestroyComponentsRecorded(history, world, components).IsOk();
+        CHECK(fixture.ParentOf(guestRoot) == root);
+        return destroyed;
+    });
+
+    // 코드가 자식의 컴포넌트에 직접 붙인 Actor는 지우기 전에 컴포넌트로 옮겨 기록한다.
+    for (uint32 round = 0; round < 2; ++round) {
+        auto inner = world.With<Actor>(world.ChildActorOf(mount),
+                                       [](Actor& value) noexcept { return value.RootComponent(); });
+        REQUIRE(inner && !inner.Value().IsNull());
+        REQUIRE(world.With<SceneComponent>(guestRoot, [&inner](SceneComponent& scene) noexcept {
+            return scene.AttachTo(inner.Value(), AttachmentRules::KeepWorldTransform());
+        }));
+        {
+            TransactionScope scope(history, "Delete");
+            if (round == 0) {
+                const ObjectHandle actors[] = {actor.Value()};
+                CHECK(DestroyActorsRecorded(history, world, actors));
+                CHECK(fixture.ParentOf(guestRoot).IsNull());
+            } else {
+                const ObjectHandle components[] = {mount};
+                CHECK(DestroyComponentsRecorded(history, world, components));
+                CHECK(fixture.ParentOf(guestRoot) == root);
+            }
+        }
+
+        CHECK(Near(fixture.WorldOf(guestRoot), guestAt));
+        CHECK(history.Undo());
+        CHECK(fixture.ParentOf(guestRoot) == mount);
+        CHECK(Near(fixture.WorldOf(guestRoot), guestAt));
     }
 }
 

@@ -49,6 +49,9 @@ public:
     void RequestReshape() noexcept override {
         text_.RequestReshape(source_);
     }
+    bool HasPendingGlyphs(Span<const PaintBox> boxes) const noexcept override {
+        return text_.HasPendingGlyphs(boxes);
+    }
 
 private:
     // 글꼴을 고르지 않은 지정에 defaultFont_를 넣는다.

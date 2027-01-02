@@ -82,6 +82,98 @@ TEST(DynamicMeshAttributes_LayersStartOff) {
     CHECK(mesh.AttributeVersion() == disabled);
 }
 
+TEST(DynamicMeshAttributes_NamedLayersAreFoundByName) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 1, 1);
+    MeshAttributes& attributes = mesh.Attributes();
+    CHECK(attributes.SkinLayer(0) == nullptr && attributes.MorphLayer(0) == nullptr);
+    CHECK(attributes.FindSkinLayer("") == InvalidMeshId);
+    const auto weights = attributes.AddSkinLayer("");
+    const auto low = attributes.AddSkinLayer("Low");
+    REQUIRE(weights && low);
+    CHECK(weights.Value() == 0 && low.Value() == 1);
+    const uint64 version = mesh.AttributeVersion();
+    const auto again = attributes.AddSkinLayer("LOW");
+    REQUIRE(again);
+    CHECK(again.Value() == 1 && mesh.AttributeVersion() == version);
+    CHECK(attributes.AddMorphLayer("").Error() == ErrorCode::InvalidArgument);
+    CHECK(attributes.AddMorphLayer("\xFF").Error() == ErrorCode::InvalidArgument);
+    REQUIRE(attributes.AddMorphLayer("Smile") && attributes.AddMorphLayer("Frown"));
+    CHECK(attributes.MorphLayerCount() == 2 && mesh.AttributeVersion() > version);
+
+    MeshMorphLayer* const frown = attributes.MorphLayer(1);
+    CHECK(frown->Set(1, Vec3(1, 2, 3)) == MeshEditStatus::Ok);
+    CHECK(frown->Set(9, Vec3()) == MeshEditStatus::NotAVertex);
+    CHECK(frown->Set(1, Vec3(0, NotANumber(), 0)) == MeshEditStatus::InvalidValue);
+    CHECK(attributes.SkinLayer(0)->Set(9, {}) == MeshEditStatus::NotAVertex);
+    CHECK(attributes.RenameMorphLayer(0, "frown").Error() == ErrorCode::InvalidArgument);
+    CHECK(attributes.RenameMorphLayer(0, "").Error() == ErrorCode::InvalidArgument);
+    CHECK(attributes.RenameMorphLayer(2, "Grin").Error() == ErrorCode::InvalidArgument);
+    // 대소문자만 바꿀 수 있다.
+    REQUIRE(attributes.RenameMorphLayer(1, "FROWN"));
+    CHECK(frown->Name() == "FROWN");
+
+    const uint64 filled = mesh.AttributeVersion();
+    CHECK(attributes.RemoveMorphLayer(0) && !attributes.RemoveMorphLayer(1));
+    // 남은 층은 포인터와 값이 그대로다.
+    CHECK(attributes.MorphLayer(0) == frown && frown->Get(1) == Vec3(1, 2, 3));
+    CHECK(mesh.AttributeVersion() > filled && attributes.FindMorphLayer("Smile") == InvalidMeshId);
+}
+
+TEST(DynamicMeshAttributes_NamedLayersAreMixed) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 1, 1);
+    MeshAttributes& attributes = mesh.Attributes();
+    REQUIRE(attributes.AddSkinLayer("") && attributes.AddMorphLayer("Smile"));
+    MeshSkinLayer& skin = *attributes.SkinLayer(0);
+    MeshMorphLayer& morph = *attributes.MorphLayer(0);
+    const MeshBoneWeight first[] = {{1, 1}};
+    const MeshBoneWeight second[] = {{2, 1}};
+    // 삼각형 0은 [0, 2, 1]이다. 정점 3은 비워 둔다.
+    (void)skin.Set(0, MeshBoneWeights::From(first));
+    (void)skin.Set(1, MeshBoneWeights::From(second));
+    (void)skin.Set(2, MeshBoneWeights::From(second));
+    (void)morph.Set(0, Vec3(4, 0, 0));
+    MeshEdgeSplit split;
+    REQUIRE(mesh.SplitEdge(mesh.FindEdge(0, 1), 0.5, split) == MeshEditStatus::Ok);
+    const MeshBoneWeights middle = skin.Get(split.newVertex);
+    CHECK(middle.Count() == 2 && middle.WeightOf(1) + middle.WeightOf(2) == MeshBoneWeights::Total);
+    CHECK(middle.WeightOf(1) >= 32767 && middle.WeightOf(1) <= 32768);
+    CHECK(morph.Get(split.newVertex) == Vec3(2, 0, 0));
+    // 비어 있는 정점은 섞지 않는다.
+    REQUIRE(mesh.SplitEdge(mesh.FindEdge(1, 3), 0.5, split) == MeshEditStatus::Ok);
+    CHECK(skin.Get(split.newVertex) == MeshBoneWeights::From(second));
+    CHECK(IsSound(mesh));
+}
+
+// 이름이 같은 층끼리 잇는다. 한쪽에만 있는 층은 켜고, 없던 쪽은 비어 있다.
+TEST(DynamicMeshAttributes_AppendJoinsNamedLayers) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    DynamicMesh other(allocator);
+    BuildGrid(mesh, 1, 1);
+    BuildGrid(other, 1, 1);
+    REQUIRE(mesh.Attributes().AddMorphLayer("Smile") && mesh.Attributes().AddMorphLayer("Frown"));
+    REQUIRE(other.Attributes().AddMorphLayer("Blink") && other.Attributes().AddMorphLayer("smile"));
+    REQUIRE(other.Attributes().AddSkinLayer("Low"));
+    (void)mesh.Attributes().MorphLayer(1)->Set(0, Vec3(1, 0, 0));
+    (void)other.Attributes().MorphLayer(0)->Set(0, Vec3(2, 0, 0));
+    (void)other.Attributes().MorphLayer(1)->Set(0, Vec3(3, 0, 0));
+    MeshAppendOffsets offsets;
+    REQUIRE(mesh.Append(other, offsets));
+    const MeshAttributes& attributes = mesh.Attributes();
+    REQUIRE(attributes.MorphLayerCount() == 3 && attributes.SkinLayerCount() == 1);
+    CHECK(attributes.MorphLayer(2)->Name() == "Blink" && attributes.SkinLayer(0)->Name() == "Low");
+    CHECK(attributes.MorphLayer(0)->Get(offsets.vertex) == Vec3(3, 0, 0));
+    CHECK(attributes.MorphLayer(1)->Get(0) == Vec3(1, 0, 0));
+    CHECK(attributes.MorphLayer(1)->Get(offsets.vertex) == Vec3());
+    CHECK(attributes.MorphLayer(2)->Get(0) == Vec3());
+    CHECK(attributes.MorphLayer(2)->Get(offsets.vertex) == Vec3(2, 0, 0));
+    CHECK(IsSound(mesh));
+}
+
 TEST(DynamicMeshAttributes_SetsCornerValues) {
     SystemAllocator allocator;
     DynamicMesh mesh(allocator);

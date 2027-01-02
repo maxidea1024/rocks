@@ -68,6 +68,7 @@ internal static class FrontEndModelDump
         ["editorOnly"] = type.EditorOnly,
         ["noDefaultRoot"] = type.NoDefaultRoot,
         ["atomic"] = type.Atomic,
+        ["netInput"] = type.NetInput,
         ["within"] = type.WithinSpelling,
         ["withinResolved"] = type.WithinResolved,
         ["subobjectClasses"] = new JsonArray([.. type.SubobjectClassSpellings.Select((entry, index) => (JsonNode?)JsonValue.Create(
@@ -166,5 +167,5 @@ internal static class FrontEndModelDump
 
     private static JsonNode? Site(SourceSite? site) => site is null ? null : new JsonObject { ["file"] = Normalize(site.File), ["line"] = site.Line };
 
-    private static string Normalize(string path) => File.Exists(path) ? CanonicalPath.Resolve(path) : Path.GetFullPath(path);
+    private static string Normalize(string path) => PathProbe.IsFile(path) ? CanonicalPath.Resolve(path) : Path.GetFullPath(path);
 }

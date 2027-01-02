@@ -116,8 +116,10 @@ action 하나의 판정 순서(`NativeBuildEngine`·`Executor`):
 
 - PCH action은 저장소를 쓰지 않으므로 계획대로 지역에서 만든다. 소비 TU가 모두 저장소에서 왔으면 PCH를 만들 필요가 없지만, 지금은 PCH가 소비 TU보다 먼저 돈다. "소비자가 실행될 때만 PCH를 만든다"는 후속 개선이다(BR18).
 - 빌드 증거(`build-evidence.json`)의 원본 안정 검사(빌드 전후 원본 digest가 다르면 종료 1)는 그대로다. 저장소는 원본 트리에 쓰지 않고, 받은 출력도 지역 의존 검증을 거친다.
-- 방식(`ROCKS_COMPILE_STORE` 또는 `--compile-store`): `off`(기본), `read`(받기만), `on`, `verify`(받을 것이 있어도 컴파일하고 출력 해시를 견준다. 다르면 표준 오류로 알린다). 라이브러리(`NativeBuildRequest.CompileStore`)의 기본은 늘 쓰지 않음이고 환경 변수는 빌드 CLI만 읽는다 — 시험이 사용자의 저장소를 건드리지 않는다.
+- 방식(`ROCKS_COMPILE_STORE` 또는 `--compile-store`): `off`(기본), `read`(받기만), `on`, `verify`(받을 것이 있어도 컴파일하고 출력 해시를 견준다. 다르면 표준 오류로 알린다. 저장소에 결과가 있는데 컴파일이 실패한 것도 다르다고 센다. 도는 중에도 기록을 저장할 때마다, 그리고 멈췄을 때 그때까지 견준 수를 적는다). 라이브러리(`NativeBuildRequest.CompileStore`)의 기본은 늘 쓰지 않음이고 환경 변수는 빌드 CLI만 읽는다 — 시험이 사용자의 저장소를 건드리지 않는다.
 - 요약: `Native build: PASS; executed=…; cached=…; restored=…`와 `Compile store (on): restored=… (… MiB, … s over all slots); missed=… (no entry …, changed file …, changed include …); published=…`. 액션 보고에는 받은 액션에 `Restored`가 있다.
+- 저장소에서 받은 출력은 지역 기록의 `Key`(10.5절)에 어느 key와도 같지 않은 값을 적는다. 그래서 `ROCKS_INCLUDE_CHECK`를 `shadow`나 `off`로 한 번 지으면 받은 것을 모두 다시 컴파일한다. 저장소가 잘못 준 것이 의심될 때의 되돌리기다.
+- 빌드마다 `<출력>/compile-store.log`에 요약 한 줄과 받은 액션, 다른 액션의 이름을 쌓는다. 어느 object가 저장소에서 왔는지 여기서 찾는다.
 
 ### 3.6 동시성·손상·정리
 
@@ -143,6 +145,7 @@ action 하나의 판정 순서(`NativeBuildEngine`·`Executor`):
 - 지우는 것: 14일 넘게 쓰지 않은 파일, 1차 key 하나의 후보 가운데 최근 8개 밖의 것, shard의 몫(한도/256)을 넘으면 몫의 90%까지 오래된 것부터. 항목이 가리키는 blob인지는 조사하지 않는다 — 항목이 남고 blob이 지워지면 조회가 miss로 보고 그 항목을 지운다.
 - 다시 재지 않은 shard의 크기는 마지막 측정에 이 빌드가 넣은 양을 더해 어림한다. 14일 넘게 쓰지 않은 옛 형식 판의 폴더(`v<번호>`)도 지운다.
 - 한도는 기본 100 GiB이고 `ROCKS_COMPILE_STORE_MAX_GB`로 바꾼다. 드라이브의 빈 공간이 200 GiB(작은 드라이브는 크기의 5분의 1)보다 적으면 새 결과를 넣지 않고 한 줄로 알린다. 있는 것은 계속 받는다(`ROCKS_COMPILE_STORE_MIN_FREE_GB`, BR50). 24시간 지난 임시 파일을 지운다. 시각은 주입한 시계로 판단한다.
+- **비우기**: `Rocks.Build.Cli clear-compile-store --root .`가 지금 형식 판의 항목과 blob을 모두 지운다. 항목부터 지우므로 도는 빌드는 miss로 보고 컴파일한다. 다른 프로세스가 정리 중이거나 읽는 중이라 남은 파일이 있으면 알리고 1로 끝난다. 이미 받은 출력은 그대로이므로, 그것까지 되돌리려면 `ROCKS_INCLUDE_CHECK=shadow`로 한 번 짓는다(3.5절).
 - 규모(실측): Commandlet Debug 한 번의 object가 2,872개·491 MiB다. 100 GiB면 서로 다른 입력의 전체 빌드 200번쯤을 담는다. EngineTests Debug는 한 벌이 5.5 GiB라 18벌쯤이다. C: 여유 공간은 523 GB다.
 
 ### 3.7 메타 결과 공유(SCS5)
@@ -154,6 +157,7 @@ action 하나의 판정 순서(`NativeBuildEngine`·`Executor`):
 - 받은 결과는 stage에 풀고 생성한 것과 같은 길로 게시한다. 지역 기록도 남아 다음 빌드부터는 지역 hit다. 넣는 것은 메타 단계의 안정 검사(2.6절)를 통과한 실행이 게시본을 다시 해시하며 한다.
 - **도구가 작업 사본과 commit에 기대지 않아야 한다.** 도구 ID는 도구 디렉터리의 내용이다(2.3절). .NET SDK는 기본으로 commit 번호를 어셈블리의 `InformationalVersion`에, 소스의 절대 경로를 PDB에 넣는다. 그래서 commit한 뒤 도구를 다시 지으면 소스가 그대로여도 메타데이터를 모두 다시 만들었다 — 공유와 상관없이 모든 작업 사본이 내던 비용이다(EngineTests 2–21분). `Programs/Directory.Build.props`가 둘을 끈다(`IncludeSourceRevisionInInformationalVersion`, `PathMap`). Visual Studio 안의 빌드는 중단점 때문에 실제 경로를 둔다. 도구가 최신인지 보는 검사(`SourceFreshness`)는 `/_/`를 저장소 루트로 읽는다.
 - 셰이더 파라미터(모듈 셋)는 clang으로 읽어 key 밖의 헤더에 기댄다. 먼저 찾아지는 새 헤더를 지역 판정이 보지 않으므로 아직 나눠 쓰지 않는다.
+- `verify`는 모듈마다 새로 만든 결과를 같은 key의 저장된 결과와 견주고, 견준 수와 다른 수를 `Rocks metadata: compile store:` 줄에 적는다. key가 같은 결과가 없던 모듈은 견준 수에 넣지 않는다.
 - `meta-ids-set`은 출력이 없어 저장소에 넣지 않는다(검사 자체가 수 초다).
 
 ### 3.8 시험 환경

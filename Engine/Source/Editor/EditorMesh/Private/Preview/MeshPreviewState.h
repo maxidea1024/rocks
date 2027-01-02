@@ -51,6 +51,17 @@ public:
     // LOD를 바꾸고 알린다(같으면 알리지 않는다). AutoLod보다 작은 값은 AutoLod다. 그리는 LOD가
     // 달라지면 섹션 강조·격리를 지운다. LOD 수는 부르는 쪽이 본다.
     void SetLod(int32 lod) noexcept;
+    // held가 참을 돌려주는 동안 고른 LOD를 바꾸지 않는다(메시 도구가 켜진 동안 —
+    // Docs/Design/MeshModeling 3.4절). 그리는 LOD를 바꿔야 하는 섹션 강조·격리도 하지 않는다.
+    // 없어진 LOD를 놓는 KeepLodBelow와 SetMinimumLod는 막지 않는다. 비우면 늘 바꿀 수 있다. 묻는
+    // 대상이 부서지기 전에 비운다.
+    void SetLodHeld(Delegate<bool()>&& held) noexcept;
+
+    // 지금 LOD를 바꿀 수 있는지다(메뉴와 콤보를 끄는 데 쓴다).
+    bool CanChangeLod() const noexcept {
+        return !held_.IsBound() || !held_.Execute();
+    }
+
     // LOD가 count개만 남았다. 고른 LOD가 없어졌으면 AutoLod로 돌아가고 알린다.
     void KeepLodBelow(uint32 count) noexcept;
 
@@ -140,6 +151,10 @@ private:
     // 미리보기 LOD를 lod로 그릴 값이다(이미 그리고 있으면 그대로).
     int32 LodToDraw(uint32 lod) const noexcept;
 
+    // section을 강조하려면 그리는 LOD를 바꿔야 하는데 막혀 있으면 참이다.
+    bool IsHeldFrom(MeshSectionRef section) const noexcept;
+
+    Delegate<bool()> held_{};
     int32 lod_ = AutoLod;
     uint32 minimumLod_ = 0;
     uint32 autoLod_ = 0;

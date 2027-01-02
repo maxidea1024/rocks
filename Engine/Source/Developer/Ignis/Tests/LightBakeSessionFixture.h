@@ -5,6 +5,7 @@
 
 #include <Core/FileRead.h>
 #include <Ignis/LightBakeSession.h>
+#include <LevelAssetsEditor/SavedInstanceSourceRegistry.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <Platform/Thread.h>
@@ -36,7 +37,7 @@ struct SessionScene {
                                         RegisterTerrainTypes(env.modules).IsOk() &&
                                         RegisterMaterialTypes(env.modules).IsOk()),
           service(env.allocator, project.layout, project.Config(env)), target(env, 1, subsystems),
-          profile(env.allocator) {
+          profile(env.allocator), savedInstances(env.allocator) {
         ready = project.ready && registered && service.Initialize().IsOk() && target.Ready() &&
                 profile.id.TryAssign(HostProfileId).IsOk() &&
                 BuildTestShaderProfile(env.allocator, profile, facts) &&
@@ -151,6 +152,7 @@ struct SessionScene {
         request.intermediateDirectory = project.layout.IntermediateDirectory();
         request.profile = &profile;
         request.formats = Span<const shader::ShaderFormatFacts>(&facts, 1);
+        request.savedInstances = &savedInstances;
         request.overrides.disableDenoise = true;
         request.overrides.cpuMemoryBudgetMiB = SessionMemoryMiB;
         request.threads = SessionThreads;
@@ -222,6 +224,7 @@ struct SessionScene {
     TestWorld target;
     TargetProfile profile;
     shader::ShaderFormatFacts facts;
+    SavedInstanceSourceRegistry savedInstances;
     AssetId mesh;
     ObjectHandle mainLevel{};
     ObjectHandle subLevel{};

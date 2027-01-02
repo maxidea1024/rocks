@@ -16,8 +16,11 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/Primitives/TriggerBox.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -912,6 +915,64 @@ TEST(ActorDuplicate_ReattachesUnderSkippedParent) {
     REQUIRE(fixture.Duplicate(alone, copy, Vec3d(1.0, 2.0, 3.0)));
     CHECK(fixture.ParentOf(fixture.RootOf(copy[0])) == skipped.Value());
     CHECK(fixture.IsAt(fixture.RootOf(copy[0]), Vec3d(1.0, 2.0, 53.0)));
+}
+
+// ChildActorComponent의 자식은 복제하지 않고 사본이 새로 만든다. 자식에 붙은 Actor는 자식을 만든
+// 컴포넌트의 사본에 World 자리를 지켜 붙고, 자식을 가리키던 참조는 빈다.
+TEST(ActorDuplicate_ChildActorsStayOut) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle holder = fixture.Spawn("Holder", Vec3d(100.0, 0.0, 0.0));
+    const ObjectHandle guest = fixture.Spawn("Guest", Vec3d(0.0, 0.0, 50.0));
+    auto mount = world.AddComponent<ChildActorComponent>(holder);
+    auto probe = world.AddComponent<ReferenceProbeComponent>(guest);
+    REQUIRE(mount && probe);
+    REQUIRE(fixture.Attach(mount.Value(), fixture.RootOf(holder)));
+    REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<TriggerBox>()));
+    }));
+    const ObjectHandle child = world.ChildActorOf(mount.Value());
+    REQUIRE(!child.IsNull());
+    REQUIRE(fixture.Attach(fixture.RootOf(guest), fixture.RootOf(child), "Hand"));
+    REQUIRE(fixture.Point(probe.Value(), child, fixture.RootOf(child)));
+
+    const ObjectHandle both[] = {guest, holder};
+    ObjectHandle copies[2];
+    REQUIRE(fixture.Duplicate(both, copies, Vec3d(0.0, 0.0, 7.0)));
+    const ObjectHandle copyRoot = fixture.RootOf(copies[0]);
+    const ObjectHandle copyMount = fixture.PartOf<ChildActorComponent>(copies[1]);
+    const ObjectHandle copyProbe = fixture.PartOf<ReferenceProbeComponent>(copies[0]);
+    const auto placed = [&]() noexcept {
+        const ObjectHandle made = world.ChildActorOf(copyMount);
+        return !made.IsNull() && !(made == child) && fixture.ParentOf(copyRoot) == copyMount &&
+               fixture.SocketIs(copyRoot, "") && fixture.IsAt(copyRoot, Vec3d(0.0, 0.0, 57.0)) &&
+               fixture.StrongOf(copyProbe).IsNull() && fixture.WeakOf(copyProbe).IsNull();
+    };
+    CHECK(placed());
+    // 소스는 그대로다.
+    CHECK(world.ChildActorOf(mount.Value()) == child);
+    CHECK(fixture.ParentOf(fixture.RootOf(guest)) == fixture.RootOf(child));
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = fixture.History().Undo();
+        REQUIRE(undone && undone.Value().structuralFailed == 0);
+        CHECK(!fixture.IsAlive(copyMount));
+        auto redone = fixture.History().Redo();
+        REQUIRE(redone && redone.Value().structuralFailed == 0);
+        CHECK(placed());
+    }
+
+    // 자식을 만든 컴포넌트를 복제하지 않으면 그 컴포넌트에 붙고 참조는 그대로다.
+    const ObjectHandle alone[] = {guest};
+    ObjectHandle copy[1];
+    REQUIRE(fixture.Duplicate(alone, copy, Vec3d(1.0, 2.0, 3.0)));
+    CHECK(fixture.ParentOf(fixture.RootOf(copy[0])) == mount.Value());
+    CHECK(fixture.IsAt(fixture.RootOf(copy[0]), Vec3d(1.0, 2.0, 53.0)));
+    CHECK(fixture.StrongOf(fixture.PartOf<ReferenceProbeComponent>(copy[0])) == child);
+
+    // 자식만 따로 복제하지는 못한다.
+    const ObjectHandle inner[] = {child};
+    CHECK(ErrorOf(fixture.Duplicate(inner, copy)) == ErrorCode::Unsupported);
 }
 
 // 두 Actor가 서로의 다른 component에 붙어 있어도 복제하고 되살린다.

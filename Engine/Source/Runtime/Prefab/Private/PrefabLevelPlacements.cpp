@@ -642,6 +642,65 @@ Result<void> PrefabLevelPlacements::OnSync(World& world, ObjectHandle level,
     return Result<void>::Success();
 }
 
+namespace prefab_level_placements {
+
+namespace {
+
+// 해석을 마친 원형으로 배치를 추적 spawn한다. lease가 유효하면 그것으로 펼친다.
+Result<PrefabInstanceId> SpawnResolved(PrefabLevelPlacements& placements, ObjectHandle level,
+                                       const PrefabPlacement& placement,
+                                       const SharedPtr<const PrefabArchetype>& archetype,
+                                       const AssetLease* lease, Array<PrefabOverrideIssue>* issues,
+                                       AssetDiagnostic* failure) noexcept {
+    using Out = Result<PrefabInstanceId>;
+    // 배치 기록은 레벨 좌표다 — 옮긴 Level이면 레벨 Transform을 곱해 World 좌표에
+    // 펼친다(Docs/Design/ Prefab 16.42절 T4 — 펼친 root는 부모가 없어 모든 성분). 인스턴스 기록은
+    // 이 World 값이다.
+    auto levelTransform = placements.Prefabs().GetWorld().GetLevelTransform(level);
+    if (!levelTransform) {
+        return Out::Failure(levelTransform.Error());
+    }
+
+    SpawnPrefabParams params;
+    params.level = level;
+    params.transform = IsIdentityLevelTransform(levelTransform.Value())
+                           ? placement.transform
+                           : ApplyLevelTransformTo(levelTransform.Value(), placement.transform,
+                                                   LevelTransformParts::All());
+    params.instanceGuid = placement.instanceGuid;
+    params.entityFrame = placement.entityFrame.View();
+    params.levelInstanceGuid = placement.levelInstanceGuid;
+#if ROCKS_WITH_EDITOR_DATA
+    params.label = placement.label.View();
+    params.folderId = placement.folderId;
+#endif
+    params.tracked = true;
+    params.fromLevel = true;
+    params.overrides =
+        prefab_level_placements::IsEmptySet(placement.overrides) ? nullptr : &placement.overrides;
+    params.issues = issues;
+    params.acceptStaleOverrides = placements.Archetypes().acceptStaleOverrides;
+    PrefabWorld& prefabs = placements.Prefabs();
+
+    // lease가 있으면(게임 형태) 장부가 사본을 쥐어 상주가 펼친 Actor 수명을 따른다.
+    auto spawned = lease != nullptr && lease->IsValid()
+                       ? SpawnPrefab(prefabs, *lease, params, failure)
+                       : SpawnPrefabArchetype(prefabs, archetype, params, {}, nullptr, failure);
+    if (!spawned) {
+        return Out::Failure(spawned.Error());
+    }
+
+    if (!spawned.Value().instance.IsValid()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Out::Success(spawned.Value().instance);
+}
+
+} // namespace
+
+} // namespace prefab_level_placements
+
 Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
                                               const PrefabPlacement& given,
                                               Array<PrefabOverrideIssue>* issues,
@@ -685,7 +744,6 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     }
 
     const SharedPtr<const PrefabArchetype>& archetype = resolved.Value().source.archetype;
-    const AssetLease& lease = resolved.Value().source.lease;
     const SharedPtr<const PrefabArchetype>& layered = resolved.Value().layered;
 
     // Editor 구성은 저장 뒤 바뀐 원형을 Warning 뒤 지금 원형으로 펼친다(14.7절). Cooked 구성은
@@ -699,47 +757,11 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
                      placement.prefab.asset.value, placement.instanceGuid);
     }
 
-    // 배치 기록은 레벨 좌표다 — 옮긴 Level이면 레벨 Transform을 곱해 World 좌표에
-    // 펼친다(Docs/Design/ Prefab 16.42절 T4 — 펼친 root는 부모가 없어 모든 성분). 인스턴스 기록은
-    // 이 World 값이다.
-    auto levelTransform = placements.Prefabs().GetWorld().GetLevelTransform(level);
-    if (!levelTransform) {
-        return fail(levelTransform.Error());
-    }
-
-    SpawnPrefabParams params;
-    params.level = level;
-    params.transform = IsIdentityLevelTransform(levelTransform.Value())
-                           ? placement.transform
-                           : ApplyLevelTransformTo(levelTransform.Value(), placement.transform,
-                                                   LevelTransformParts::All());
-    params.instanceGuid = placement.instanceGuid;
-    params.entityFrame = placement.entityFrame.View();
-    params.levelInstanceGuid = placement.levelInstanceGuid;
-#if ROCKS_WITH_EDITOR_DATA
-    params.label = placement.label.View();
-    params.folderId = placement.folderId;
-#endif
-    params.tracked = true;
-    params.fromLevel = true;
-    params.overrides =
-        prefab_level_placements::IsEmptySet(placement.overrides) ? nullptr : &placement.overrides;
-    params.issues = issues;
-    params.acceptStaleOverrides = archetypes.acceptStaleOverrides;
-    PrefabWorld& prefabs = placements.Prefabs();
-
-    // 층 원형이 있으면 그것으로 spawn한다(ResolvePrefabPlacement — 15.29.15절). lease가
-    // 있으면(게임 형태) 장부가 사본을 쥐어 상주가 펼친 Actor 수명을 따른다.
-    auto spawned = layered ? SpawnPrefabArchetype(prefabs, layered, params, {}, nullptr, failure)
-                   : lease.IsValid()
-                       ? SpawnPrefab(prefabs, lease, params, failure)
-                       : SpawnPrefabArchetype(prefabs, archetype, params, {}, nullptr, failure);
+    auto spawned = prefab_level_placements::SpawnResolved(
+        placements, level, placement, layered ? layered : archetype,
+        layered ? nullptr : &resolved.Value().source.lease, issues, failure);
     if (!spawned) {
         return fail(spawned.Error());
-    }
-
-    if (!spawned.Value().instance.IsValid()) {
-        return fail(ErrorCode::InvalidArgument);
     }
 
     ++stats.spawned;
@@ -747,7 +769,50 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
         ++stats.revisionChanged;
     }
 
-    return Out::Success(spawned.Value().instance);
+    return spawned;
+}
+
+Result<PrefabInstanceId> SpawnPrefabPlacementAs(PrefabLevelPlacements& placements,
+                                                ObjectHandle level,
+                                                const PrefabPlacement& placement,
+                                                const SharedPtr<const PrefabArchetype>& archetype,
+                                                Array<PrefabOverrideIssue>* issues,
+                                                AssetDiagnostic* failure) noexcept {
+    using Out = Result<PrefabInstanceId>;
+    PrefabPlacementStats& stats = PrefabLevelPlacementsAccess::Stats(placements);
+    prefab_level_placements::DepthScope spawning(PrefabLevelPlacementsAccess::Spawning(placements));
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    auto fail = [&](ErrorCode error) noexcept {
+        ++stats.failed;
+        if (failure != nullptr && failure->error == ErrorCode::None) {
+            failure->error = error;
+            failure->asset = placement.prefab.asset;
+        }
+
+        return Out::Failure(error);
+    };
+
+    if (placement.instanceGuid == Guid{} || archetype.Get() == nullptr ||
+        !(archetype->Asset() == placement.prefab.asset)) {
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    // 게임 형태의 원형은 lease가 상주를 지킨다. 원형만으로 펼치면 놓인 동안 내려갈 수 있다.
+    if (archetype->Configuration() != ClassDefaultsConfiguration::Editor) {
+        return fail(ErrorCode::Unsupported);
+    }
+
+    auto spawned = prefab_level_placements::SpawnResolved(placements, level, placement, archetype,
+                                                          nullptr, issues, failure);
+    if (!spawned) {
+        return fail(spawned.Error());
+    }
+
+    ++stats.spawned;
+    return spawned;
 }
 
 Result<PrefabPlacementResolved> ResolvePrefabPlacement(PrefabLevelPlacements& placements,

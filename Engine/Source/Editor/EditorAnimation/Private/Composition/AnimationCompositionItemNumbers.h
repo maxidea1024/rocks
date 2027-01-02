@@ -35,8 +35,11 @@ public:
     //
     // events는 초안의 이벤트마다 모든 값의 해시다(HashClipEvent). 비었거나 모자라면 모르는 것이다.
     // 하나라도 모르면 되돌린 상태를 알아보지 않고 값을 견준다.
+    //
+    // keepsPlaces면 세그먼트의 수가 같은 줄에서 값으로 잇지 못한 것을 자리로 잇는다. 클립만 바뀌는
+    // 파생 컴포지션에 쓴다.
     Result<void> Read(const AnimationCompositionDraft& draft,
-                      Span<const Optional<ContentHash>> events) noexcept;
+                      Span<const Optional<ContentHash>> events, bool keepsPlaces = false) noexcept;
     // 마지막에 읽은 초안을 고쳐 마무리한 것의 번호를 기억한다. 다음 Read가 같은 구성을 읽으면 이
     // 번호를 쓴다. 할당하지 못했거나 모르는 이벤트가 있으면 기억하지 않는다. 그때는 값을 견주어
     // 잇는다. events는 Read의 것과 같다.
@@ -156,8 +159,9 @@ private:
     bool Recall(const ContentHash& hash, Content& out) noexcept;
     void AddState(const ContentHash& hash, Content& content) noexcept;
     // content_와 견주어 next의 번호를 정하고 남은 것에 새 번호를 준다.
-    void Link(Content& next) noexcept;
-    void LinkSegments(const Track& before, const Track& after, Content& next) noexcept;
+    void Link(Content& next, bool keepsPlaces) noexcept;
+    void LinkSegments(const Track& before, const Track& after, Content& next,
+                      bool keepsPlaces) noexcept;
     void LinkSections(Content& next) noexcept;
     // 이벤트 트랙이 먼저 이어져 있어야 한다.
     void LinkEvents(Content& next) noexcept;

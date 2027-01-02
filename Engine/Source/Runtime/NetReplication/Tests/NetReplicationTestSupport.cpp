@@ -57,6 +57,7 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(GeneratedType<ReplicatedPose>::Register(types));
     REQUIRE(GeneratedType<ReplicatedStep>::Register(types));
     REQUIRE(GeneratedType<ReplicatedMover>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedRunner>::Register(types));
     auto child = GeneratedType<ReplicatedWriterChild>::Register(types);
     REQUIRE(child);
     childToken = child.Value();
@@ -85,6 +86,7 @@ ReplicationTypes::ReplicationTypes() noexcept
     const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),
                           TypeIdOf<ReplicatedWriter>(),
                           TypeIdOf<ReplicatedMover>(),
+                          TypeIdOf<ReplicatedRunner>(),
                           TypeIdOf<ReplicatedWriterChild>(),
                           TypeIdOf<ReplicatedInventory>(),
                           TypeIdOf<ReplicatedBulk>(),
@@ -654,6 +656,19 @@ void WritePacket(ServerSide& server, uint32 connection, TestPacket& packet, usiz
     FillPacket(server, packet, capacity, ledgerItems, [&](NetPacketWriter& writer) noexcept {
         return server.replication.WriteState(connection, writer, server.context);
     });
+}
+
+bool WriteControlled(ServerSide& server, uint32 connection, TestPacket& packet, usize capacity,
+                     usize reservedBytes) noexcept {
+    CHECK(server.replication.TryReserveWriters(1));
+    bool isComplete = false;
+    FillPacket(server, packet, capacity, TestLedgerItems, [&](NetPacketWriter& writer) noexcept {
+        isComplete = server.replication.WriteControlledAs(0, connection, writer, server.context,
+                                                          reservedBytes);
+        return false;
+    });
+    server.replication.FinishWrites(&server.stats);
+    return isComplete;
 }
 
 void WritePacketAs(ServerSide& server, uint32 worker, uint32 connection, TestPacket& packet,

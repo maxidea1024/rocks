@@ -128,6 +128,15 @@ void GameplayWorldSubsystem::Deinitialize(World& world) noexcept {
     world_ = nullptr;
 }
 
+Result<void> GameplayWorldSubsystem::SetScreenHitTarget(ScreenHitTarget* target) noexcept {
+    if (target != nullptr && screenHitTarget_ != nullptr && screenHitTarget_ != target) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    screenHitTarget_ = target;
+    return Result<void>::Success();
+}
+
 void GameplayWorldSubsystem::PostInitialize(World& world) noexcept {
     // Actor Tick이 자리를 다 옮긴 뒤다. 일시정지 중에는 돌지 않는다.
     TickFunctionSettings settings;

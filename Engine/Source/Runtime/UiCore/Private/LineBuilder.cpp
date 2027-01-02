@@ -66,7 +66,7 @@ public:
         : transform_(transform), vertices_(vertices), indices_(indices) {
     }
 
-    Result<void> Emit(Vec2 local, Vec2 uv, LinearColor color) noexcept {
+    Result<void> Emit(Vec2 local, Vec2 uv, LinearColor color, Vec4 material = {}) noexcept {
         if (vertices_.Size() >= NumericLimits<uint32>::Max()) {
             return Result<void>::Failure(ErrorCode::Overflow);
         }
@@ -76,7 +76,7 @@ public:
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        return vertices_.TryPushBack({position, uv, color});
+        return vertices_.TryPushBack({position, uv, color, material});
     }
 
     // 마지막 정점 넷으로 사각형 하나다(UE: 1–3 / 0–2 위상, 삼각형 (n−3, n−1, n−2), (n−2, n−4,
@@ -531,9 +531,26 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
 Result<void> AppendMeshGeometry(const PaintBox& box, Span<const PaintPoint> points,
                                 Array<DrawVertex>& vertices, Array<uint32>& indices) noexcept {
     GeometrySink sink(box.geometry.render, vertices, indices);
+    // 머티리얼이 읽는 요소의 픽셀 크기다. 삼각형에는 상자가 없으므로 모든 점을 감싼 상자로 한다.
+    Vec2 pixelSize{};
+    if (!box.material.IsNull() && !points.IsEmpty()) {
+        Vec2 low = points[0].position;
+        Vec2 high = low;
+        for (const PaintPoint& point : points) {
+            low = {math::Min(low.x, point.position.x), math::Min(low.y, point.position.y)};
+            high = {math::Max(high.x, point.position.x), math::Max(high.y, point.position.y)};
+        }
+
+        const AffineTransform2D& render = box.geometry.render;
+        pixelSize = {
+            (high.x - low.x) * math::Sqrt(render.m00 * render.m00 + render.m10 * render.m10),
+            (high.y - low.y) * math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11)};
+    }
+
     for (const PaintPoint& point : points) {
         const uint32 index = sink.VertexCount();
-        auto built = sink.Emit(point.position, {}, point.color * box.color);
+        auto built = sink.Emit(point.position, point.uv, point.color * box.color,
+                               {point.uv.x, point.uv.y, pixelSize.x, pixelSize.y});
         if (built) {
             built = sink.Index(index);
         }

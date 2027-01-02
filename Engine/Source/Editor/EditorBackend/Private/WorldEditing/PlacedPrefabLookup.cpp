@@ -62,7 +62,7 @@ Result<void> AppendInstanceNodes(World& world, const PrefabWorld& prefabs,
     return Result<void>::Success();
 }
 
-Result<void> SplitPlacedActors(World& world, Span<const ObjectHandle> actors,
+Result<void> SplitPlacedActors(World& world, Span<const ObjectHandle> actors, StringView action,
                                Array<ObjectHandle>& plain,
                                Array<PlacedPrefabTarget>& instances) noexcept {
     const PlacedPrefabServices services = FindPlacedPrefabServices(world);
@@ -80,7 +80,7 @@ Result<void> SplitPlacedActors(World& world, Span<const ObjectHandle> actors,
             services.IsValid() ? services.prefabs->FindInstance(services.prefabs->InstanceOf(actor))
                                : nullptr;
         if (record == nullptr) {
-            return RefusePlacedPrefab(world, Span<const ObjectHandle>(&actor, 1), "deleted");
+            return RefusePlacedPrefab(world, Span<const ObjectHandle>(&actor, 1), action);
         }
 
         if (seen.Contains(record->key)) {

@@ -994,6 +994,7 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
     }
 
     MoveEncoded(encoded, Move(nodeInfo), out);
+    out.nodes = Move(nodes);
     return Result<void>::Success();
 }
 
@@ -1292,6 +1293,7 @@ void ClearEncodeResult(PrefabBodyEncodeResult& out) noexcept {
     out.softUses.Clear();
     out.classUses.Clear();
     out.crossReferences.Clear();
+    out.nodes.Clear();
 }
 
 // 진단 없는 실패에도 failure.error를 채운다(호출자가 진단을 다시 써도 앞 실패가 남지 않는다).

@@ -3,6 +3,7 @@
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetBitWriter.h>
 #include <NetReplication/NetObjectReference.h>
+#include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetSchema.h>
 
 // State frame의 문법이다(Docs/Design/GameNetworking 7.9절). 쓰는 쪽과 읽는 쪽이 함께 쓴다.
@@ -49,8 +50,6 @@ inline constexpr uint32 NetRecordSumBits = 32;
 // 송신 기록의 회차다(NetPacketItem::id의 위 4 bit). 같은 순번 안에서 처음부터 다시 보내기도 하므로
 // 받는 쪽은 회차까지 같아야 앞의 것을 다 받았다고 본다.
 inline constexpr uint32 NetRecordEpochBits = 4;
-// State와 Rpc frame의 머리에 적는 월드 번호의 폭이다.
-inline constexpr uint32 NetWorldEpochBits = 4;
 // 객체의 RPC 흐름의 회차다(8.14절).
 inline constexpr uint32 NetRpcStreamBits = 8;
 
@@ -73,16 +72,6 @@ ROCKS_NETREPLICATION_API void WriteFieldMask(NetBitWriter& writer, const NetFiel
 ROCKS_NETREPLICATION_API NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept;
 // count개의 mask가 가장 많이 쓸 때의 bit 수다.
 ROCKS_NETREPLICATION_API uint32 MostFieldMaskBits(uint32 count) noexcept;
-
-// 배치 참조는 쓰지 않는다. 그것은 자리 번호 0 뒤에 토큰으로 온다(6.58절).
-ROCKS_NETREPLICATION_API void WriteObjectReference(NetBitWriter& writer,
-                                                   const NetObjectReference& reference,
-                                                   uint32 indexBits) noexcept;
-// 틀린 값이거나 번호가 maxObjects 이상이면 reader가 실패한다. 배치 참조의 표지를 읽었으면 placed에
-// 참을 적고 null을 돌려준다. 토큰은 부르는 쪽이 이어 읽는다. placed를 주지 않으면 틀린 값이다.
-ROCKS_NETREPLICATION_API NetObjectReference ReadObjectReference(NetBitReader& reader,
-                                                                uint32 indexBits, uint32 maxObjects,
-                                                                bool* placed = nullptr) noexcept;
 
 // fields에 든 필드를 이 상대에게 보낼 bit로 써서 합을 낸다(net.debug.checksum). 같은 상태면
 // 양쪽이 같다. scratch는 처음 부를 때 NetSumScratchBytes로 잡고 다시 쓴다. 미리 그만큼 잡아 두면,

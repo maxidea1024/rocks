@@ -466,7 +466,7 @@ reorder_syllable_use (hb_buffer_t *buffer, unsigned int start, unsigned int end)
 }
 
 static bool
-reorder_use (const hb_ot_shape_plan_t *plan,
+reorder_use (const hb_ot_shape_plan_t *plan HB_UNUSED,
 	     hb_font_t *font,
 	     hb_buffer_t *buffer)
 {

@@ -6,7 +6,13 @@
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Material/ParameterCollection.generated.h>
+#include <Material/ParameterCollection.h>
+#include <Material/ParameterCollectionFlatten.h>
 #include <Meta/GeneratedType.h>
+#include <AssetRuntime/OutermostPackage.h>
+#include <Plume/PlumeCollectionLayout.h>
+#include <Plume/PlumeLinkMaterialCollection.h>
 #include <Plume/PlumeParameterCollection.generated.h>
 #include <Plume/PlumeParameterCollection.h>
 #include <Plume/PlumeParameterCollectionInstance.generated.h>
@@ -196,6 +202,12 @@ Result<void> PlumeCookCollectionResolver::OpenOne(StringView space) noexcept {
         return read;
     }
 
+    if (entry.error == ErrorCode::None) {
+        if (auto checked = CheckMaterialLink(entry); !checked) {
+            return checked;
+        }
+    }
+
     return entry.error == ErrorCode::None ? ReadPorts(entry) : Result<void>::Success();
 }
 
@@ -287,6 +299,143 @@ Result<void> PlumeCookCollectionResolver::ReadCollection(Opened& entry) noexcept
             !pushed) {
             return pushed;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PlumeCookCollectionResolver::CheckMaterialLink(Opened& entry) noexcept {
+    NamePool& names = *registry_->Names();
+    // 연결만 읽고 빌림을 닫는다(Open은 다른 객체를 빌리지 않은 자리에서 — Open 계약).
+    ObjectHandle material;
+    {
+        auto borrowed = registry_->Resolve<PlumeParameterCollection>(access_, entry.collection);
+        auto value = borrowed ? borrowed.Value().Get()
+                              : Result<PlumeParameterCollection*>::Failure(borrowed.Error());
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        material = value.Value()->sourceMaterialCollection.Handle();
+    }
+
+    if (material.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    // 1) 머티리얼 컬렉션과 base 사슬을 쿠킹 의존으로 연다(머티리얼만 바꿔도 다시 검사한다).
+    AssetId materialAsset;
+    ObjectHandle current = material;
+    for (usize depth = 0; depth < MaxParameterCollectionChain && !current.IsNull(); ++depth) {
+        auto found = OutermostPackageId(*registry_, access_, current);
+        const AssetId id = found ? found.Value() : AssetId{};
+        if (id.IsNull()) {
+            Log::Error(LogPlumeCook,
+                       "Plume system {System}: the material collection of parameter collection "
+                       "{Collection} is not in a package",
+                       owner_, entry.asset);
+            entry.error = ErrorCode::CorruptData;
+            return Result<void>::Success();
+        }
+
+        if (depth == 0) {
+            materialAsset = id;
+        }
+
+        AssetDiagnostic failure;
+        if (auto opened = opener_->Open(id, &failure);
+            !opened && opened.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        auto link = registry_->Resolve<ParameterCollection>(access_, current);
+        auto linkValue =
+            link ? link.Value().Get() : Result<ParameterCollection*>::Failure(link.Error());
+        current = linkValue ? linkValue.Value()->base.Handle() : ObjectHandle{};
+    }
+
+    // 사슬을 연 뒤 컬렉션을 다시 빌린다(연 패키지가 늘며 옮겨졌을 수 있다).
+    auto borrowed = registry_->Resolve<PlumeParameterCollection>(access_, entry.collection);
+    auto value = borrowed ? borrowed.Value().Get()
+                          : Result<PlumeParameterCollection*>::Failure(borrowed.Error());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    const PlumeParameterCollection& collection = *value.Value();
+
+    // 2) 펼치고 레이아웃과 잇는다(런타임과 같은 함수 — 12.13.4절).
+    FlattenedParameterCollection flat(*allocator_);
+    if (auto flattened = FlattenParameterCollection(*registry_, access_, material, flat);
+        !flattened) {
+        if (flattened.Error() == ErrorCode::OutOfMemory) {
+            return flattened;
+        }
+
+        Log::Error(LogPlumeCook,
+                   "Plume system {System}: material collection {Material} of parameter collection "
+                   "{Collection} could not be flattened ({Error})",
+                   owner_, materialAsset, entry.asset, ErrorCodeName(flattened.Error()));
+        entry.error = ErrorCode::CorruptData;
+        return Result<void>::Success();
+    }
+
+    auto layout = PlumeCollectionLayout::Make(*allocator_, collection, entry.asset, names);
+    if (!layout) {
+        if (layout.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(layout.Error());
+        }
+
+        entry.error = ErrorCode::CorruptData;
+        return Result<void>::Success();
+    }
+
+    Array<PlumeCollectionMaterialLink> links(*allocator_);
+    Array<PlumeMaterialLinkIssue> issues(*allocator_);
+    if (auto linked = PlumeLinkMaterialCollection(*layout.Value(), flat, names, links, &issues);
+        !linked) {
+        return linked;
+    }
+
+    // 3) 어긋남을 알린다.
+    for (const PlumeMaterialLinkIssue& issue : issues) {
+        auto text = names.Acquire(issue.material);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        const StringView kind = issue.vector ? StringView("Vector") : StringView("Scalar");
+        switch (issue.kind) {
+        case PlumeMaterialLinkIssueKind::TypeMismatch: {
+            const PlumeCollectionLayoutEntry& parameter =
+                layout.Value()->Entries()[static_cast<usize>(issue.entry)];
+            Log::Error(LogPlumeCook,
+                       "Plume collection {Collection} parameter {Name} is {Type} but material "
+                       "collection {Material} gives it as {Kind}; refresh the collection from its "
+                       "material collection",
+                       entry.asset, parameter.name.View(), PlumeTypeRegistry::Name(parameter.type),
+                       materialAsset, kind);
+            entry.error = ErrorCode::CorruptData;
+            break;
+        }
+        case PlumeMaterialLinkIssueKind::Missing:
+            Log::Warning(LogPlumeCook,
+                         "Plume collection {Collection} does not carry material parameter {Name} "
+                         "of {Material}; scripts cannot read it until the collection is refreshed",
+                         entry.asset, text.Value().View(), materialAsset);
+            break;
+        case PlumeMaterialLinkIssueKind::BothKinds:
+            Log::Warning(
+                LogPlumeCook,
+                "Plume collection {Collection}: material parameter {Name} of {Material} is "
+                "both a scalar and a vector; only the {Kind} one drives the collection",
+                entry.asset, text.Value().View(), materialAsset, kind);
+            break;
+        }
+    }
+
+    if (entry.error != ErrorCode::None) {
+        entry.parameters.Clear();
     }
 
     return Result<void>::Success();

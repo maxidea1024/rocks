@@ -15,6 +15,7 @@
 #include <EditorMesh/ClothEditSettings.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
+#include <EditorMesh/MeshEditorModuleApi.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
 #include <Inspector/InspectorModuleApi.h>
@@ -32,7 +33,7 @@ namespace {
 // 메시 편집기 모듈 객체다(Docs/Design/MeshEditor 6.2절 MX1): Startup이 셸에 StaticMesh·SkeletalMesh
 // 종류와 편집기 둘·명령 셋 둘을 올리고 Shutdown이 놓는다. 셸 뒤에 싣는 에디터 기능 모듈이다
 // (EditorMaterial 뒤 — StrataFeatureModules).
-class EditorMeshModule final : public ModuleImplementation {
+class EditorMeshModule final : public MeshEditorModuleApi {
 public:
     EditorMeshModule() noexcept : registration_(allocator_) {
     }
@@ -109,6 +110,11 @@ public:
              .notifications = &shell->Notifications(),
              .relatedAssets = skeletons != nullptr ? &skeletons->RelatedAssets() : nullptr},
             context.Lease());
+    }
+
+    Result<MeshEditorExtensionToken>
+    RegisterSkeletalExtension(MeshEditorExtensionDesc&& desc) noexcept override {
+        return registration_.MeshExtensions().Register(Move(desc));
     }
 
     void Shutdown() noexcept override {

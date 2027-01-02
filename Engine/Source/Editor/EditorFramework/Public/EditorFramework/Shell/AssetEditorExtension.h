@@ -163,6 +163,15 @@ using AssetEditorCloseReply = Delegate<void(bool)>;
 // confirmSave는 이 창의 Save 전에 묻는다(없어도 된다). 답과 실패의 규칙은 confirmClose와 같고,
 // 물을 것이 없으면 바로 참을 부른다. 참이면 host가 저장한다. 모두 저장은 묻지 않는다.
 //
+// saveEnded는 confirmSave가 참으로 답한 저장이 끝났다는 알림이다(없어도 된다 — confirmSave 없이
+// 주면 창 열기가 InvalidArgument). 참으로 답한 저장마다 한 번 부른다. saved는 이 에셋이
+// 저장됐는지다. 실패했거나, 끊긴 참조를 묻는 창에서 사용자가 그만뒀으면 거짓이다. 그 창이 열려
+// 있는 동안에는 부르지 않는다. release 뒤에는 부르지 않는다. 저장하는 동안만 바꿔 둔 것을 되돌리는
+// 데 쓴다:
+//
+//   content.saveEnded = Delegate<void(bool)>::CreateLambda(
+//       [self](bool) noexcept { self->ShowEditedMesh(); });
+//
 // companions는 이 에셋과 함께 저장할 다른 에셋(딸린 패키지)을 out 끝에 붙인다(없어도 된다 —
 // Docs/Design/Font 17.4절). 따로 저장하면 디스크에서 서로 어긋나는 것만 준다: 글꼴의 페이지
 // 텍스처. host는 그 가운데 열려 있고 저장하지 않은 것만 본다. 하나라도 있으면 창 제목에 "*"가
@@ -198,6 +207,7 @@ struct AssetEditorContent {
     Delegate<bool()> hasUnapplied{};
     Delegate<Result<void>(AssetEditorCloseReply&&)> confirmClose{};
     Delegate<Result<void>(AssetEditorCloseReply&&)> confirmSave{};
+    Delegate<void(bool saved)> saveEnded{};
     Delegate<Result<void>(Array<AssetId>&)> companions{};
     ModuleLease lease{};
 };

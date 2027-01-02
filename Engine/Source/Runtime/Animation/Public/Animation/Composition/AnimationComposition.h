@@ -4,9 +4,11 @@
 #include <Animation/Composition/AnimationCompositionBlend.h>
 #include <Animation/Composition/AnimationCompositionSection.h>
 #include <Animation/Composition/AnimationCompositionSlotTrack.h>
+#include <Animation/Composition/AnimationCompositionSubstitution.h>
 #include <Base/Compiler.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
+#include <Object/StructRefArray.h>
 
 namespace rocks {
 
@@ -40,13 +42,20 @@ public:
     explicit AnimationComposition(Allocator& allocator) noexcept
         :
 #if ROCKS_WITH_EDITOR_DATA
-          previewMesh(allocator), eventTracks(allocator),
+          substitutions(allocator), previewMesh(allocator), eventTracks(allocator),
 #endif
           clips(allocator), slotTracks(allocator), sections(allocator), events(allocator),
           curves(allocator) {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 구성을 가져오는 컴포지션이다(UE ParentAsset — 14장). 비어 있으면 독립된 컴포지션이다. 비어
+    // 있지 않으면 이 컴포지션의 내용은 부모의 것이고, 이 객체에서는 skeleton, previewMesh,
+    // substitutions만 뜻이 있다. 나머지 필드는 비어 있으므로 바로 읽지 않고
+    // ReadMergedAnimationComposition(AnimationTools)으로 합친 것을 읽는다.
+    ROCKS_PROPERTY(EditorOnly) ObjectRef<AnimationComposition> parent;
+    // 부모의 클립 대신 쓸 클립이다. parent가 비어 있으면 쓰지 않는다.
+    ROCKS_PROPERTY(EditorOnly) StructRefArray<AnimationCompositionSubstitution> substitutions;
     // 편집기가 미리 볼 때 쓰는 SkeletalMesh다. 비어 있으면 같은 스켈레톤의 메시에서 고른다.
     // Animation은 Mesh 모듈을 모르므로 타입을 좁히지 않는다.
     ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> previewMesh;

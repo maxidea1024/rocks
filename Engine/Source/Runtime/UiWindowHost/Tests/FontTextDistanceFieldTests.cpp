@@ -46,6 +46,15 @@ float TexelFraction(float value, float size) noexcept {
     return texels - math::Floor(texels);
 }
 
+// glyph를 그리는 상자다. 텍스처와 UV만 채운다.
+PaintBox BoxOf(const PaintGlyph& glyph) noexcept {
+    PaintBox box;
+    box.resource = glyph.resource;
+    box.uvStart = glyph.uv.min;
+    box.uvEnd = glyph.uv.max;
+    return box;
+}
+
 struct Fixture {
     SystemAllocator allocator;
     NullUiRenderer renderer{allocator};
@@ -228,6 +237,32 @@ TEST(UiWindowHost_FontTextCarriesTheSkew) {
         ErrorCode::InvalidArgument);
 }
 
+// 그리는 글리프의 것만 기다린다. 같은 페이지의 다른 글리프가 거리장을 기다려도 거짓이다.
+TEST(UiWindowHost_FontTextWaitsOnlyForDrawnGlyphs) {
+    Fixture fixture;
+    REQUIRE(fixture.Initialize(true));
+    fixture.font.SetRasterPolicy(Policy(text::FontRasterMode::Msdf));
+    auto shaped = fixture.ShapeH({.size = LabelSize});
+    REQUIRE(shaped);
+    const PaintBox drawn[] = {BoxOf(shaped.Value())};
+    CHECK(fixture.font.HasPendingGlyphs(drawn));
+    REQUIRE(fixture.font.FinishPendingDistanceFields());
+    REQUIRE(fixture.font.Upload());
+    CHECK(!fixture.font.HasPendingGlyphs(drawn));
+
+    TextLabel other(fixture.allocator);
+    REQUIRE(fixture.font.SetText(other, "W", {.size = LabelSize}));
+    REQUIRE(other.ShapedGlyphs().Size() == 1);
+    REQUIRE(fixture.font.Upload());
+    CHECK(fixture.font.PendingDistanceFieldCount() > 0);
+    const PaintBox waiting[] = {BoxOf(other.ShapedGlyphs()[0].glyph)};
+    CHECK(fixture.font.HasPendingGlyphs(waiting));
+    CHECK(!fixture.font.HasPendingGlyphs(drawn));
+    // 글꼴의 텍스처를 쓰지 않는 상자는 기다리지 않는다.
+    const PaintBox plain[] = {PaintBox{}};
+    CHECK(!fixture.font.HasPendingGlyphs(plain));
+}
+
 // 셰이핑한 거리장 글리프는 자리표시이고 생성 작업이 남는다(49.2절 UO1b4). Pump가 Task를 띄우고,
 // Task가 끝난 뒤 Pump가 반영해 참을 낸다. Finish gate는 남은 작업을 모두 끝낸다. Initialize 전과
 // 비트맵 정책에는 작업이 없다.
@@ -236,7 +271,7 @@ TEST(UiWindowHost_FontTextGeneratesDistanceFieldsInATask) {
     auto before = idle.font.PumpDistanceFields();
     REQUIRE(before);
     CHECK(!before.Value());
-    CHECK(idle.font.PendingDistanceFieldCount() == 0);
+    CHECK(idle.font.PendingDistanceFieldCount() == 0 && !idle.font.HasPendingGlyphs({}));
     REQUIRE(idle.font.FinishPendingDistanceFields());
 
     Fixture fixture;
@@ -254,6 +289,11 @@ TEST(UiWindowHost_FontTextGeneratesDistanceFieldsInATask) {
     REQUIRE(replaced);
     CHECK(replaced.Value());
     CHECK(fixture.font.PendingDistanceFieldCount() == 0);
+    // 거리장을 만들었어도 올리기 전에는 화면에 쓸 수 없다.
+    const PaintBox drawn[] = {BoxOf(shaped.Value())};
+    CHECK(fixture.font.HasPendingGlyphs(drawn));
+    REQUIRE(fixture.font.Upload());
+    CHECK(!fixture.font.HasPendingGlyphs(drawn));
     auto quiet = fixture.font.PumpDistanceFields();
     REQUIRE(quiet);
     CHECK(!quiet.Value());

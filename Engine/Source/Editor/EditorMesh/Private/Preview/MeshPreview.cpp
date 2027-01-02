@@ -28,6 +28,8 @@
 #include <Platform/Clock.h>
 #include <RenderData/EditorPicking.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
@@ -240,7 +242,7 @@ void MeshPreview::OnStateChanged() noexcept {
     viewport_->View().RequestRedraw();
 }
 
-void MeshPreview::UpdateFrame(double) noexcept {
+void MeshPreview::UpdateFrame(double seconds) noexcept {
     if (!scene_ || state_ == nullptr) {
         return;
     }
@@ -282,6 +284,10 @@ void MeshPreview::UpdateFrame(double) noexcept {
     }
 
     updateFailureReported_ = !updated;
+    if (kind_ == MeshEditorKind::Skeletal) {
+        skeletalFrame_.ExecuteIfBound(seconds);
+    }
+
     if (framedEmpty_) {
         const EditorPreviewMeshState mesh = mesh_.Read();
         if (mesh.isLoaded && mesh.bounds.sphereRadius > 0.0) {
@@ -289,6 +295,24 @@ void MeshPreview::UpdateFrame(double) noexcept {
             viewport_->RequestFrame();
         }
     }
+}
+
+void MeshPreview::SetSkeletalFrame(SkeletalFrame&& frame) noexcept {
+    skeletalFrame_ = Move(frame);
+}
+
+Result<void> MeshPreview::SetMeshShown(bool shown) noexcept {
+    if (!scene_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto done = scene_->GetWorld().With<MeshComponent>(
+        mesh_.Component(), [shown](MeshComponent& value) noexcept { value.SetVisibility(shown); });
+    if (done) {
+        viewport_->View().RequestRedraw();
+    }
+
+    return done;
 }
 
 void MeshPreview::SetHiddenSections(HiddenSections&& hidden) noexcept {

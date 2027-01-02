@@ -27,5 +27,6 @@ public sealed class LevelAssetsEditor : EngineModuleRules
     // WorldStreamingEditor: the level cook splits streamed levels into cells (Docs/Design/WorldStreaming section 3).
     // StaticLightingCook: the level cook reads the baked lighting data of a streamed level and splits it by cell (Docs/Design/Ignis section
     // 14.17.4).
-    protected override string[] PrivateDependencies => ["ContentHashing", "Config", "StaticLightingCook", "WorldStreamingEditor"];
+    // ModuleLoader: the host service of the saved instance sources (Docs/Design/Ignis section 14.8.11).
+    protected override string[] PrivateDependencies => ["ContentHashing", "Config", "ModuleLoader", "StaticLightingCook", "WorldStreamingEditor"];
 }

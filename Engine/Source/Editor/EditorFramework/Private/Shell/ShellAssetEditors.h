@@ -286,10 +286,12 @@ public:
     void OnWindowRemoved(ui::UiWindow& window) noexcept override;
 
 private:
-    // 저장 한 번의 결과다. Asked는 저장하지 못했지만 끊긴 참조를 묻고 있어 오류를 보이지 않는다.
+    // 저장 한 번의 결과다. Asked는 저장하지 못했지만 끊긴 참조를 물었으므로 오류를 보이지 않고,
+    // 답이 오면 이어서 한다. Joined는 앞서 연 물음이 같은 에셋을 묻고 있어 이 저장은 여기서 끝난다.
     enum class SaveResult : uint8 {
         Saved,
         Asked,
+        Joined,
         Failed
     };
 
@@ -297,7 +299,7 @@ private:
     struct Entry final : AssetEditorWindow {
         Entry(Allocator& allocator, ShellAssetEditors& editors) noexcept
             : owner(editors), editorName(allocator), mainMenu(allocator), toolBar(allocator),
-              tabs(allocator), title(allocator) {
+              oldSaves(editors.saveTicket_), tabs(allocator), title(allocator) {
         }
 
         Entry(const Entry&) = delete;
@@ -338,6 +340,8 @@ private:
         String mainMenu;
         String toolBar;
         ui::UiWindow* window = nullptr;
+        // 이 번호까지의 저장은 앞의 내용이 시작했다. 지금 내용에 끝을 알리지 않는다.
+        uint64 oldSaves = 0;
         // 열린 문서다(내용을 놓고 문서를 닫았으면 null).
         AssetDocument* document = nullptr;
         // 등록 편집기 창의 재임포트다(내용이 가리킨다 — 내용보다 먼저 선언돼 나중에 부서진다).
@@ -529,24 +533,28 @@ private:
     // id 창의 Save다. 내용이 저장을 물으면 참을 답한 뒤 저장한다.
     void Save(AssetId id) noexcept;
     void AnswerSave(uint64 ticket, bool save) noexcept;
+    // 묻고 시작한 저장이 끝났다고 id 창의 내용에 알린다(AssetEditorContent::saveEnded). ticket이
+    // 0이거나 그 저장을 시작한 내용이 이미 없으면 아무 일도 없다.
+    void EndSave(AssetId id, uint64 ticket, bool saved) noexcept;
     // 묻지 않고 저장한다. 끊긴 참조 때문에 거부되면 그것을 묻고, 답이 버려도 된다고 한
     // approvedDrops로 다시 저장한다. 물음과 오류는 from이 붙은 창 위에 보인다. 빈 값이면 물음은 id
-    // 창(없으면 주 창), 오류는 주 창 위다.
-    void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {},
-                 const SharedPtr<ui::Element>& from = {}) noexcept;
+    // 창(없으면 주 창), 오류는 주 창 위다. ticket은 묻고 시작한 저장의 번호다(EndSave).
+    SaveResult SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {},
+                       const SharedPtr<ui::Element>& from = {}, uint64 ticket = 0) noexcept;
     // 저장하고 함께 저장된 것을 알린다. id의 창이 열려 있으면 딸린
     // 패키지(AssetEditorContent::companions)를 먼저 저장한다. 끊긴 참조 때문에 거부되면 from이 붙은
     // 창 위에서 묻고 Asked다. Failed면 로그를 남기고 보일 글을 problem에 쓴다.
     SaveResult TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
-                       const SharedPtr<ui::Element>& from, Text& problem) noexcept;
+                       const SharedPtr<ui::Element>& from, Text& problem,
+                       uint64 ticket = 0) noexcept;
     // entry의 딸린 패키지 가운데 저장할 것(열려 있고 dirty이며 쓸 수 있는 것)을 out에 둔다. 겹친
     // 것과 entry의 에셋은 뺀다. 오류: companions의 오류, 할당 실패.
     Result<void> PendingCompanions(const Entry& entry, Array<AssetId>& out) const noexcept;
     // from이 붙은 창 위에서 저장이 거부된 id의 끊긴 참조를 묻는다. 답이 오면 id를 다시 저장하고,
     // 비우지 못한 것이 없으면 이어서 next를 저장한다(id가 next의 딸린 패키지일 때 — 같으면 id만).
-    // 묻지 못했으면 거짓이다.
-    bool AskMissing(const SharedPtr<ui::Element>& from, AssetId id, AssetId next,
-                    const AssetDiagnostic& failure) noexcept;
+    // ticket이 있으면 next의 저장이 끝날 때 EndSave를 부른다. 묻지 못했으면 Failed다.
+    SaveResult AskMissing(const SharedPtr<ui::Element>& from, AssetId id, AssetId next,
+                          const AssetDiagnostic& failure, uint64 ticket) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;
     bool CanFindInAssetBrowser(AssetId id) const noexcept;

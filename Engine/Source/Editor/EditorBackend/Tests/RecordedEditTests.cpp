@@ -261,6 +261,46 @@ TEST(RecordedEdit_AllocationFailures) {
     CHECK(failures > 0u && at.Holds(6) && history.UndoCount() == 1);
 }
 
+// 열린 Transaction 안의 편집은 그 기록 하나에 함께 든다. 실패하면 객체만 되돌아가고 앞의 편집과
+// Transaction은 남는다.
+TEST(RecordedEdit_InsideTransaction) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Fixture at(env, "recorded-inside", "recorded-inside-engine", env.allocator);
+    REQUIRE(at.ready);
+    editor::TransactionHistory& history = at.editing->History();
+    const auto edit = [&](usize index, int32 value, ErrorCode failure, bool& reverted) noexcept {
+        return editor::EditInsideTransaction(
+            history, at.Set(), EditTitle, Span<const ObjectHandle>(&at.objects[index], 1),
+            RecordedWrite::CreateLambda([&at, index, value, failure]() noexcept {
+                at.Asset(index)->value = value;
+                return failure == ErrorCode::None ? Result<void>::Success()
+                                                  : Result<void>::Failure(failure);
+            }),
+            &reverted);
+    };
+
+    bool reverted = false;
+    CHECK(ErrorOf(edit(0, 9, ErrorCode::None, reverted)) == ErrorCode::NotFound);
+    CHECK(reverted && at.Holds(3));
+
+    const uint64 revision = at.document->Revision();
+    auto begun = history.Begin("Outer");
+    REQUIRE(begun);
+    REQUIRE(edit(0, 9, ErrorCode::None, reverted));
+    CHECK(ErrorOf(edit(1, 9, ErrorCode::OutOfMemory, reverted)) == ErrorCode::OutOfMemory);
+    CHECK(reverted && at.Asset(0)->value == 9 && at.Asset(1)->value == 3);
+    CHECK(history.OpenId() == begun.Value() && at.Dirty(0) && !at.Dirty(1));
+    REQUIRE(history.End(begun.Value()));
+    CHECK(history.UndoCount() == 1u && history.NextUndoTitle() == "Outer" &&
+          at.document->Revision() > revision);
+
+    REQUIRE(history.Undo());
+    CHECK(at.Holds(3) && !at.Dirty(0));
+    REQUIRE(history.Redo());
+    CHECK(at.Asset(0)->value == 9 && at.Asset(1)->value == 3);
+}
+
 } // namespace recorded_edit_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

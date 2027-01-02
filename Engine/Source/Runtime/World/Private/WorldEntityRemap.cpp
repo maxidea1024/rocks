@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ConstructionContext.h>
+#include <Object/DetachedPath.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
 #include <Object/PathKey.h>
@@ -100,11 +101,21 @@ public:
         return access_;
     }
 
+    // box에 떼어 둔 필드 값이다. 경로의 첫 단계가 그 필드다.
+    RemapSite(ObjectRegistry& registry, const ObjectAccessContext& access,
+              DetachedValue& box) noexcept
+        : registry_(registry), access_(access), box_(&box) {
+    }
+
     bool Staged() const noexcept {
         return transaction_ != nullptr;
     }
 
     PathTarget Target(ObjectHandle object) const noexcept {
+        if (box_ != nullptr) {
+            return PathTarget::Value(*box_);
+        }
+
         return transaction_ != nullptr ? PathTarget::Staged(*transaction_, object)
                                        : PathTarget(object);
     }
@@ -113,7 +124,7 @@ public:
     // (14.9절 — staged 경로 쓰기는 ReadOnly를 막지 않고 통지가 없다).
     Result<void> WriteValue(ObjectHandle object, PropertyPath path,
                             const FieldValue& value) const noexcept {
-        if (transaction_ != nullptr) {
+        if (transaction_ != nullptr || box_ != nullptr) {
             return PathWrite(registry_, access_, Target(object), path, value);
         }
 
@@ -193,6 +204,7 @@ private:
     ObjectRegistry& registry_;
     const ObjectAccessContext& access_;
     ConstructionContext* transaction_ = nullptr;
+    DetachedValue* box_ = nullptr;
 };
 
 // 객체 하나의 SoftEntityId 값을 리플렉션 경로로 찾아 대응표로 고친다(struct 멤버·배열·StaticArray·
@@ -216,6 +228,16 @@ public:
         return Visit(lease, 0);
     }
 
+    // lease의 최상위 필드 index만 본다. countOnly면 바꿀 수만 센다.
+    Result<void> RewriteField(ObjectHandle object, const TypeLease& lease, usize index,
+                              bool countOnly) noexcept {
+        object_ = object;
+        countOnly_ = countOnly;
+        keyWires_.Clear();
+        keys_.Clear();
+        return VisitField(lease.Schema().fields[index], lease.FieldStruct(index), 0);
+    }
+
     uint32 Rewritten() const noexcept {
         return rewritten_;
     }
@@ -230,75 +252,83 @@ private:
 
         const TypeSchema& schema = source.Schema();
         for (usize index = 0; index < schema.fields.Size(); ++index) {
-            const FieldSchema& field = schema.fields[index];
-            const ValueKind kind = field.value.kind;
-            const bool structValue = kind == ValueKind::Struct;
-            // 컨테이너 원소가 struct·내용 값(InstancedStruct·PropertyBag)인지다(배치 기록
-            // Array<InstancedStruct<>> 등 — Prefab 14.9절, 묶음 — 리플렉션 B9n4).
-            const bool instancedElement = ValueKindHoldsContent(field.element.kind);
-            const bool structElement = field.element.kind == ValueKind::Struct || instancedElement;
-            if (!structValue && !ValueKindHoldsContent(kind) &&
-                !((kind == ValueKind::Array || kind == ValueKind::StaticArray ||
-                   kind == ValueKind::Map || kind == ValueKind::Optional) &&
-                  structElement)) {
-                continue;
+            if (auto visited = VisitField(schema.fields[index], source.FieldStruct(index), depth);
+                !visited) {
+                return visited;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // depth 단계의 필드 하나를 본다. inner는 그 필드의 struct 값이나 원소의 view다.
+    Result<void> VisitField(const FieldSchema& field, const StructView& inner,
+                            uint32 depth) noexcept {
+        const ValueKind kind = field.value.kind;
+        const bool structValue = kind == ValueKind::Struct;
+        // 컨테이너 원소가 struct·내용 값(InstancedStruct·PropertyBag)인지다(배치 기록
+        // Array<InstancedStruct<>> 등 — Prefab 14.9절, 묶음 — 리플렉션 B9n4).
+        const bool instancedElement = ValueKindHoldsContent(field.element.kind);
+        const bool structElement = field.element.kind == ValueKind::Struct || instancedElement;
+        if (!structValue && !ValueKindHoldsContent(kind) &&
+            !((kind == ValueKind::Array || kind == ValueKind::StaticArray ||
+               kind == ValueKind::Map || kind == ValueKind::Optional) &&
+              structElement)) {
+            return Result<void>::Success();
+        }
+
+        const TypeId innerType = structValue ? field.value.type : field.element.type;
+        steps_[depth] = PathStep{field.id, 0, PathSelector::None};
+        if (structValue) {
+            if (auto visited = Enter(inner, innerType, depth, false); !visited) {
+                return visited;
             }
 
-            const StructView inner = source.FieldStruct(index);
-            const TypeId innerType = structValue ? field.value.type : field.element.type;
-            steps_[depth] = PathStep{field.id, 0, PathSelector::None};
-            if (structValue) {
-                if (auto visited = Enter(inner, innerType, depth, false); !visited) {
-                    return visited;
-                }
+            return Result<void>::Success();
+        }
 
-                continue;
+        if (kind == ValueKind::Optional) {
+            auto set =
+                PathIsOptionalSet(registry_, access_, site_.Target(object_), Path(depth + 1));
+            if (!set) {
+                return Result<void>::Failure(set.Error());
             }
 
-            if (kind == ValueKind::Optional) {
-                auto set =
-                    PathIsOptionalSet(registry_, access_, site_.Target(object_), Path(depth + 1));
-                if (!set) {
-                    return Result<void>::Failure(set.Error());
-                }
-
-                if (set.Value()) {
-                    if (auto visited = Enter(inner, innerType, depth, instancedElement); !visited) {
-                        return visited;
-                    }
-                }
-
-                continue;
-            }
-
-            if (ValueKindHoldsContent(kind)) {
-                if (auto visited = EnterInstanced(depth); !visited) {
-                    return visited;
-                }
-
-                continue;
-            }
-
-            if (kind == ValueKind::Map) {
-                if (auto visited = VisitMap(field, inner, innerType, depth); !visited) {
-                    return visited;
-                }
-
-                continue;
-            }
-
-            // 배열(Array·StaticArray)이다.
-            auto count = PathCount(registry_, access_, site_.Target(object_), Path(depth + 1));
-            if (!count) {
-                return Result<void>::Failure(count.Error());
-            }
-
-            for (usize element = 0; element < count.Value(); ++element) {
-                steps_[depth] =
-                    PathStep{field.id, static_cast<uint32>(element), PathSelector::Index};
+            if (set.Value()) {
                 if (auto visited = Enter(inner, innerType, depth, instancedElement); !visited) {
                     return visited;
                 }
+            }
+
+            return Result<void>::Success();
+        }
+
+        if (ValueKindHoldsContent(kind)) {
+            if (auto visited = EnterInstanced(depth); !visited) {
+                return visited;
+            }
+
+            return Result<void>::Success();
+        }
+
+        if (kind == ValueKind::Map) {
+            if (auto visited = VisitMap(field, inner, innerType, depth); !visited) {
+                return visited;
+            }
+
+            return Result<void>::Success();
+        }
+
+        // 배열(Array·StaticArray)이다.
+        auto count = PathCount(registry_, access_, site_.Target(object_), Path(depth + 1));
+        if (!count) {
+            return Result<void>::Failure(count.Error());
+        }
+
+        for (usize element = 0; element < count.Value(); ++element) {
+            steps_[depth] = PathStep{field.id, static_cast<uint32>(element), PathSelector::Index};
+            if (auto visited = Enter(inner, innerType, depth, instancedElement); !visited) {
+                return visited;
             }
         }
 
@@ -422,6 +452,11 @@ private:
             return Result<void>::Success();
         }
 
+        if (countOnly_) {
+            ++rewritten_;
+            return Result<void>::Success();
+        }
+
         value.guid = remap != nullptr ? remap->to : Guid{};
         if (auto written = site_.WriteValue(object_, Path(depth + 2), value); !written) {
             return written;
@@ -454,6 +489,7 @@ private:
     Array<Array<uint8>> keyWires_;
     Array<PathKey> keys_;
     uint32 rewritten_ = 0;
+    bool countOnly_ = false;
 };
 
 // source(TypeLease·StructView) 값 안에 SoftEntityId가 있을 수 있는지다(SoftEntityRewriter와 같은
@@ -495,6 +531,29 @@ bool MayHold(const Source& source, TypeId softEntityType, uint32 depth) noexcept
     }
 
     return false;
+}
+
+// SoftEntityId 형의 entity 필드 ID다(없으면 빈 값).
+Guid EntityFieldOf(const TypeSchema& softEntity) noexcept {
+    for (const FieldSchema& field : softEntity.fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "entity") {
+            return field.id;
+        }
+    }
+
+    return Guid{};
+}
+
+// CountEntityIds와 RemapEntityIds의 본체다.
+Result<usize> RewriteOneField(const RemapSite& site, ObjectHandle object, const TypeLease& type,
+                              usize field, Span<const EntityRemap> table, bool countOnly) noexcept {
+    const EntityRemapCallbacks callbacks;
+    SoftEntityRewriter rewriter(site.Registry().ObjectAllocator(), site, table,
+                                GeneratedType<SoftEntityId>::Id(),
+                                EntityFieldOf(GeneratedType<SoftEntityId>::Schema()), callbacks);
+    auto done = rewriter.RewriteField(object, type, field, countOnly);
+    return done ? Result<usize>::Success(rewriter.Rewritten())
+                : Result<usize>::Failure(done.Error());
 }
 
 // 굽는 레벨 인스턴스에서 안쪽 레벨 지역 값 local의 World 안 값이다(World::AdoptLevel과 같은 식).
@@ -778,14 +837,7 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
         return Result<void>::Failure(softEntity.Error());
     }
 
-    const StructView softView = softEntity.Value().Struct();
-    Guid entityField{};
-    for (const FieldSchema& field : softView.Schema().fields) {
-        if (StringView(field.name.Data(), field.name.Size()) == "entity") {
-            entityField = field.id;
-        }
-    }
-
+    const Guid entityField = EntityFieldOf(softEntity.Value().Struct().Schema());
     if (entityField == Guid{}) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -815,6 +867,29 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
 
 bool MayHoldSoftEntityIds(const TypeLease& type) noexcept {
     return MayHold(type, GeneratedType<SoftEntityId>::Id(), 0);
+}
+
+Result<usize> CountEntityIds(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ObjectHandle object, const TypeLease& type, usize field,
+                             Span<const EntityRemap> table) noexcept {
+    if (field >= type.Schema().fields.Size()) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return RewriteOneField(RemapSite(registry, access), object, type, field, table, true);
+}
+
+Result<usize> RemapEntityIds(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             const TypeLease& type, usize field, DetachedValue& box,
+                             Span<const EntityRemap> table) noexcept {
+    if (field >= type.Schema().fields.Size() || box.IsEmpty() ||
+        !(box.FieldId() == type.Schema().fields[field].id)) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    box.AcceptReadOnlyWrites();
+    return RewriteOneField(RemapSite(registry, access, box), ObjectHandle{}, type, field, table,
+                           false);
 }
 
 Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,

@@ -313,9 +313,13 @@ private:
 
 } // namespace
 
+} // namespace rocks::detail
+
+namespace rocks {
+
 Result<void> CollectWeakEdits(ObjectRegistry& registry, const ObjectAccessContext& access,
                               Span<const ObjectReplacement> table, ReferenceFieldFilter filter,
-                              void* user, Array<WeakFieldEdit>& out, bool& unsupported) noexcept {
+                              void* user, Array<FieldValueEdit>& out, bool& unsupported) noexcept {
     Allocator& allocator = registry.ObjectAllocator();
     Array<ObjectHandle> objects(allocator);
     if (auto listed = registry.CollectObjects(access, objects); !listed) {
@@ -331,10 +335,11 @@ Result<void> CollectWeakEdits(ObjectRegistry& registry, const ObjectAccessContex
         return Result<void>::Failure(error);
     };
 
-    WeakReferenceWalker walker(registry, access, &ReplaceFromSortedTable, &table, allocator);
+    detail::WeakReferenceWalker walker(registry, access, &detail::ReplaceFromSortedTable, &table,
+                                       allocator);
     for (const ObjectHandle object : objects) {
         // 곧 사라질 from 객체 안의 weak는 둔다.
-        if (FindReplacement(table, object) != table.Size()) {
+        if (detail::FindReplacement(table, object) != table.Size()) {
             continue;
         }
 
@@ -348,7 +353,7 @@ Result<void> CollectWeakEdits(ObjectRegistry& registry, const ObjectAccessContex
         for (usize index = 0; index < fields.Size(); ++index) {
             const FieldSchema& field = fields[index];
             const StructView fieldStruct = type.FieldStruct(index);
-            if (!MayHoldWeakReference(field, fieldStruct) || type.IsExternalField(index) ||
+            if (!detail::MayHoldWeakReference(field, fieldStruct) || type.IsExternalField(index) ||
                 (filter != nullptr && !filter(user, object, field.id))) {
                 continue;
             }
@@ -371,7 +376,7 @@ Result<void> CollectWeakEdits(ObjectRegistry& registry, const ObjectAccessContex
                 }
 
                 if (seen.Value() != 0) {
-                    Log::Warning(LogWeakReplace,
+                    Log::Warning(detail::LogWeakReplace,
                                  "Object #{Slot} holds {Count} weak reference(s) to a replaced "
                                  "object inside a field that also holds strong references; the "
                                  "references are not replaced",
@@ -393,7 +398,7 @@ Result<void> CollectWeakEdits(ObjectRegistry& registry, const ObjectAccessContex
             }
 
             if (auto pushed = out.TryPushBack(
-                    WeakFieldEdit{object, field.id, Move(box.Value()), replaced.Value()});
+                    FieldValueEdit{object, field.id, Move(box.Value()), replaced.Value()});
                 !pushed) {
                 return fail(pushed.Error());
             }
@@ -402,10 +407,6 @@ Result<void> CollectWeakEdits(ObjectRegistry& registry, const ObjectAccessContex
 
     return Result<void>::Success();
 }
-
-} // namespace rocks::detail
-
-namespace rocks {
 
 Result<usize> ReplaceUndoValueHandles(
     ObjectRegistry& registry, const ObjectAccessContext& access, DetachedValue& box,

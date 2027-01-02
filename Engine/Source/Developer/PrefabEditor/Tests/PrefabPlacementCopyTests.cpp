@@ -2,6 +2,7 @@
 
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <Prefab/PrefabInstance.h>
+#include <PrefabEditor/PrefabPlacementCopy.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 
 // 편집기 인스턴스 복사·Tryout 복제 전 sync·편집 World 게임 hook 시험이다(Docs/Design/Prefab/
@@ -146,6 +147,121 @@ TEST(PrefabPlacement_EditorCopyReissuesInstance) {
 
     REQUIRE(side.Save());
     CHECK(PlacementCount(*side.world, side.level) == 2);
+}
+
+// 놓은 뒤 prefab이 바뀌어도 사본은 원본과 같은 모양이다(Docs/Design/Prefab/
+// 41-Pf10dDuplicate.ko.md 16.45.20절). 새로 놓은 것만 새 모양이다.
+TEST(PrefabPlacement_CopyKeepsTheSourceArchetype) {
+    PlacementScene scene("prefab-placement-copy-archetype");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(33));
+    REQUIRE(side.Open());
+    auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed);
+    const int32 before = PartSetting(*side.world, side.ActorOf(placed.Value()));
+    REQUIRE(before != ChangedSetting);
+    REQUIRE(SetPartSetting(*scene.author, scene.authored, ChangedSetting));
+    REQUIRE(scene.SaveAuthored());
+
+    auto fresh = side.Place(SecondInstance, At(0.0, 0.0, 0.0));
+    REQUIRE(fresh);
+    CHECK(PartSetting(*side.world, side.ActorOf(fresh.Value())) == ChangedSetting);
+    auto copy =
+        DuplicatePrefabPlacement(*side.sync, placed.Value(), ThirdInstance, At(0.0, SecondY, 0.0));
+    REQUIRE(copy);
+    CHECK(PartSetting(*side.world, side.ActorOf(copy.Value())) == before);
+    const PrefabInstanceRecord* source = side.prefabs->FindInstance(placed.Value());
+    const PrefabInstanceRecord* record = side.prefabs->FindInstance(copy.Value());
+    REQUIRE(source != nullptr && record != nullptr);
+    CHECK(record->archetype.Get() == source->archetype.Get());
+    CHECK(record->resolvedRevision == source->resolvedRevision);
+    // 값이 같으므로 override가 생기지 않는다.
+    CHECK(record->overrides.values.IsEmpty());
+}
+
+// 뜨기와 놓기를 나누면 뜨는 동안 World가 그대로이고, 원본과 사본의 객체가 주소로 짝지어진다.
+TEST(PrefabPlacement_CopyPairsEveryObject) {
+    PlacementScene scene("prefab-placement-copy-pairs");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(35));
+    REQUIRE(side.Open());
+    auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed);
+    const ObjectHandle actor = side.ActorOf(placed.Value());
+    auto extra = side.world->AddComponent<SaveComponent>(actor);
+    REQUIRE(extra);
+
+    PrefabPlacementCopy copy(scene.env.allocator);
+    REQUIRE(CapturePrefabPlacementCopy(*side.sync, placed.Value(), ThirdInstance, copy));
+    CHECK(side.prefabs->InstanceCount() == 1);
+    CHECK(copy.level == side.level);
+    CHECK(copy.transform.translation == Vec3d(FirstX, 0.0, 0.0));
+    CHECK(copy.placement.instanceGuid == ThirdInstance);
+    CHECK(copy.placement.entityFrame.IsEmpty());
+
+    auto made = SpawnPrefabPlacementCopy(*side.placements, copy, At(0.0, SecondY, 0.0));
+    REQUIRE(made);
+    Array<ObjectReplacement> pairs(scene.env.allocator);
+    REQUIRE(AppendPrefabCopyPairs(*side.prefabs, made.Value(), copy, pairs));
+    CHECK(pairs.Size() == copy.numbers.Count());
+    bool root = false;
+    bool added = false;
+    for (const ObjectReplacement& pair : pairs) {
+        CHECK(pair.from != pair.to);
+        root = root || (pair.from == actor && pair.to == side.ActorOf(made.Value()));
+        added = added || (pair.from == extra.Value() &&
+                          side.world->GetOwningActor(pair.to) == side.ActorOf(made.Value()));
+    }
+
+    CHECK(root);
+    CHECK(added);
+    // 놓기 전에 알려 준 Entity 값이 놓은 사본의 값이다.
+    CHECK(!copy.entities.IsEmpty());
+    for (const PrefabCopyEntity& entity : copy.entities) {
+        CHECK(entity.ids.from == side.world->GetEntityId(entity.actor));
+        bool matched = false;
+        for (const ObjectReplacement& pair : pairs) {
+            matched = matched || (pair.from == entity.actor &&
+                                  side.world->GetEntityId(pair.to) == entity.ids.to);
+        }
+
+        CHECK(matched);
+    }
+
+    auto stale = AppendPrefabCopyPairs(*side.prefabs, PrefabInstanceId{}, copy, pairs);
+    CHECK(!stale && stale.Error() == ErrorCode::StaleHandle);
+}
+
+// 원형을 줄 때의 거부다. 실패는 World를 바꾸지 않는다.
+TEST(PrefabPlacement_SpawnAsRejectsAnotherArchetype) {
+    PlacementScene scene("prefab-placement-spawn-as");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(34));
+    REQUIRE(side.Open());
+    auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed);
+    const PrefabInstanceRecord* source = side.prefabs->FindInstance(placed.Value());
+    REQUIRE(source != nullptr);
+    const SharedPtr<const PrefabArchetype> archetype = source->archetype;
+    PrefabPlacement placement(scene.env.allocator);
+    REQUIRE(side.Placement(SecondInstance, PrefabId, At(0.0, 0.0, 0.0), placement));
+
+    auto missing = SpawnPrefabPlacementAs(*side.placements, side.level, placement, {});
+    CHECK(!missing && missing.Error() == ErrorCode::InvalidArgument);
+    placement.instanceGuid = Guid{};
+    auto unnamed = SpawnPrefabPlacementAs(*side.placements, side.level, placement, archetype);
+    CHECK(!unnamed && unnamed.Error() == ErrorCode::InvalidArgument);
+    placement.instanceGuid = SecondInstance;
+    REQUIRE(placement.prefab.TryAssign(FixedId(LevelId), StringView()));
+    AssetDiagnostic failure;
+    auto other = SpawnPrefabPlacementAs(*side.placements, side.level, placement, archetype, nullptr,
+                                        &failure);
+    CHECK(!other && other.Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.error == ErrorCode::InvalidArgument);
+    CHECK(side.prefabs->InstanceCount() == 1);
 }
 
 // Tryout 복제 전 sync: 편집 World에서 옮긴 인스턴스를 SyncLevelsForTryout하면 배치 기록이 옮긴

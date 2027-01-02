@@ -44,6 +44,8 @@ void FillLayers(DynamicMesh& mesh) noexcept {
     REQUIRE(attributes.EnableTangents() && attributes.EnableColors());
     REQUIRE(attributes.EnableMaterialIds() && attributes.SetGroupLayerCount(2));
     REQUIRE(attributes.SetWeightLayerCount(2));
+    REQUIRE(attributes.AddSkinLayer("") && attributes.AddSkinLayer("Low"));
+    REQUIRE(attributes.AddMorphLayer("Smile"));
     const auto fill = [](auto& layer, const auto& make) noexcept {
         REQUIRE(layer.CreatePerVertex());
         for (const uint32 element : layer.Elements()) {
@@ -64,6 +66,10 @@ void FillLayers(DynamicMesh& mesh) noexcept {
 
     for (const uint32 vertex : mesh.Vertices()) {
         (void)attributes.WeightLayer(1)->Set(vertex, static_cast<float>(vertex) * 0.5f);
+        const MeshBoneWeight items[] = {{static_cast<uint16>(vertex % 20), 3},
+                                        {static_cast<uint16>(20 + vertex % 7), 2}};
+        (void)attributes.SkinLayer(0)->Set(vertex, MeshBoneWeights::From(items));
+        (void)attributes.MorphLayer(0)->Set(vertex, Vec3(static_cast<float>(vertex), 0, 1));
     }
 }
 

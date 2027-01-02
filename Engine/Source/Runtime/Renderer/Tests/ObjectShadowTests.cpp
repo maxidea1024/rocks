@@ -618,6 +618,46 @@ TEST(ObjectShadow_StationarySunShadowsUnbakedObjects) {
     }
 }
 
+// 구운 가림 표지만 바꾸면(Ignis 14.8.12절) 그 프레임에 바로 물체가 구운 쪽과 굽지 않은 쪽을 옮겨
+// 간다. 한쪽만 바뀌면 그림자가 두 번 곱해지거나 사라진다.
+TEST(ObjectShadow_FlagUpdateMovesCasterBetweenSets) {
+    ShadowBench bench;
+    REQUIRE(bench.surface.ready);
+    bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+    MakeStationary(bench.sun);
+    MakeStationary(bench.spot);
+    bench.sun.dynamicShadowDistance = 6000.0;
+    bench.sun.insetShadowsForMovableObjects = true;
+    // 라이트맵이 없는 행 2가 구운 쪽 spot 그림자를 받는다.
+    REQUIRE(bench.Start({0, BakedStatic, 0}));
+    const auto isDrawnBy = [&bench](ShadowViewKind kind, render::ShadowCasterSet casters,
+                                    uint32 row) noexcept {
+        const render::ShadowFrame& shadows = bench.renderer.Shadows();
+        bool isDrawn = false;
+        for (usize index = 0; index < shadows.views.Size(); ++index) {
+            const ShadowViewSetup& setup = shadows.views[index];
+            isDrawn = isDrawn || (setup.kind == kind && setup.casters == casters &&
+                                  bench.DrawsRow(index, row));
+        }
+
+        return isDrawn;
+    };
+    using Casters = render::ShadowCasterSet;
+    constexpr uint32 Changed = 0;
+    for (const bool isBaked : {false, true, false}) {
+        render::RenderInstanceFlagsUpdate update;
+        update.id = Instance(Changed);
+        update.flags = render::RenderInstanceDesc{}.flags | render::RenderInstanceCastShadow |
+                       (isBaked ? BakedStatic : 0u);
+        render::SceneChangeList changes;
+        changes.flagUpdates = Span<const render::RenderInstanceFlagsUpdate>(&update, 1);
+        REQUIRE(bench.Frame(changes));
+        CHECK(isDrawnBy(ShadowViewKind::Spot, Casters::Baked, Changed) == isBaked);
+        CHECK(isDrawnBy(ShadowViewKind::Spot, Casters::Unbaked, Changed) == !isBaked);
+        CHECK(bench.ViewCount(ShadowViewKind::Object) == (isBaked ? 1u : 2u));
+    }
+}
+
 // 물체가 CSM 밖에 있으면 구운 물체들이 그 물체에 드리우는 그림자를 따로 그린다.
 TEST(ObjectShadow_PreshadowBeyondCascades) {
     constexpr double SunDistance = 500.0;

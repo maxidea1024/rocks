@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
+#include <StaticLightingWorld/LightBakeInstanceQuery.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -517,6 +518,24 @@ RenderSceneStaticLighting::FindInstance(World& world, ObjectHandle component, ui
 
     lighting.desc.shadowChannelMask = entry.shadowChannelMask;
     lighting.desc.invUniformPenumbraSize = entry.invUniformPenumbraSize;
+    return lighting;
+}
+
+RenderSceneInstanceLighting
+RenderSceneStaticLighting::FindInstances(World& world,
+                                         const LightBakeInstanceQuery& query) const noexcept {
+    RenderSceneInstanceLighting lighting;
+    auto* registry = world.GetSubsystem<LevelLightingRegistry>();
+    if (registry == nullptr || data_.IsEmpty()) {
+        return lighting;
+    }
+
+    const LightmapInstanceFound found = registry->FindValidInstances(query);
+    if (found.IsFound() && FindUsed(found.serial) != nullptr) {
+        lighting.serial = found.serial;
+        lighting.isBaked = true;
+    }
+
     return lighting;
 }
 

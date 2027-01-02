@@ -144,6 +144,46 @@ TEST(BakeRayRule_ChannelsComeFromTheirOwnSpace) {
     }
 }
 
+// 표면을 빌리는 인스턴스는 빌려 준 쪽과 같은 값을 읽는다(14.8.11절).
+TEST(BakeRayRule_BorrowedSurfaceReadsTheLender) {
+    SystemAllocator allocator;
+    BakeTraceTestScene scene(allocator);
+    const uint32 material = scene.AddMaterial(BakeTestMaterial{});
+    const uint32 lender = AddLevel(scene, -10.0f, material);
+    const uint32 borrower = AddLevel(scene, -20.0f, material);
+    REQUIRE(scene.IsReady());
+    BakeScene& data = scene.Scene();
+    data.instances[borrower].mesh = data.instances[lender].mesh;
+    data.instances[borrower].surfaceInstance = lender;
+    data.materialCombos[0].instanceChannels.albedo = true;
+    auto added = data.instanceSurfaces.TryEmplaceBack(allocator);
+    REQUIRE(added.IsOk());
+    BakeInstanceSurface& surface = *added.Value();
+    surface.instance = lender;
+    surface.sampling = BakeSurfaceSampling::Vertex;
+    BakeSurfaceImage& albedo = surface.channels.albedo;
+    albedo.size = 4;
+    albedo.components = 3;
+    REQUIRE(albedo.values.TryResize(12).IsOk());
+    for (uint16& value : albedo.values) {
+        value = Float16::FromFloat(0.25f).bits;
+    }
+
+    auto trace = BakeTraceScene::TryMake(data, allocator);
+    REQUIRE(trace);
+    BakeRayHit hit;
+    hit.distance = 1.0f;
+    hit.triangle = 0;
+    hit.weightB = 0.25f;
+    hit.weightC = 0.25f;
+    for (uint32 instance = 0; instance < 2; ++instance) {
+        hit.instance = instance;
+        REQUIRE(hit.IsHit());
+        CHECK(
+            Near(trace.Value().EvaluateHit(hit, -Vec3::UnitZ()).albedo, Vec3(0.25f, 0.25f, 0.25f)));
+    }
+}
+
 TEST(BakeRayRule_LodFilterSeparatesComponents) {
     SystemAllocator allocator;
     BakeTraceTestScene scene(allocator);

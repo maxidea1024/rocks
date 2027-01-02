@@ -19,7 +19,8 @@ public sealed class EngineAudio : EngineModuleRules
     // and DSP.
     // SoundGraph: graph playback parameters (Docs/Design/AudioSystem section 3.57.6 AU10f4b) - the game side looks input names up in the
     // immutable program a playback holds.
-    protected override string[] PublicDependencies => ["Engine", "World", "AudioAssets", "Audio", "SoundGraph", "WorldAudioTypes"];
+    // VoiceChat: VoiceChatSubsystem joins the microphone, voice packets and playback (section 3.69.6).
+    protected override string[] PublicDependencies => ["Engine", "World", "AudioAssets", "Audio", "SoundGraph", "WorldAudioTypes", "VoiceChat"];
 
     // Attenuation: the shape attenuation shared with the haptic effects (Docs/Design/InputActions section 10.2).
     // Task: the DedicatedLane that runs the control pipe. ModuleLoader: HostServices lookup of the backend registry and host options.

@@ -253,7 +253,7 @@ struct CursivePosFormat1_2
   bool intersects (const hb_set_t *glyphs) const
   { return (this+coverage).intersects (glyphs); }
 
-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
+  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
 
   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
   {

@@ -1,0 +1,414 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "SkeletalMeshEditing.h"
+
+#include "MeshModelingEditorLog.h"
+#include "MeshModelingWorkers.h"
+#include "SkeletalMeshSourceHash.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <DynamicMeshFramework/MeshSourceCarry.h>
+#include <DynamicMeshFramework/MeshSourceConversion.h>
+#include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/Transactions/TransactionToken.h>
+#include <EditorMesh/MeshEditorHost.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportView.h>
+
+namespace rocks::editor {
+
+namespace {
+
+constexpr StringView ApplyTitle = "Apply Mesh";
+constexpr StringView DiscardTitle = "Discard Mesh Changes";
+
+} // namespace
+
+SkeletalMeshEditing::SkeletalMeshEditing(Allocator& allocator, MeshEditorHost& host,
+                                         MeshToolRegistry& registry,
+                                         MeshModelingWorkers& workers) noexcept
+    : allocator_(allocator), host_(host), workers_(workers),
+      edited_(allocator, host.Document().History()), original_(allocator),
+      session_(allocator, registry, *this) {
+    edited_.SetOnChanged(Delegate<void()>::CreateLambda([this]() noexcept { OnEditedChanged(); }));
+}
+
+SkeletalMeshEditing::~SkeletalMeshEditing() noexcept {
+    // 부서지는 동안의 알림은 받을 쪽이 없다.
+    changed_.Unbind();
+    settle_.Unbind();
+    if (UnappliedCount() != 0) {
+        Log::Warning(LogMeshModelingEditor,
+                     "{Count} mesh changes of LOD {Lod} were dropped without being applied",
+                     UnappliedCount(), lod_);
+    }
+}
+
+Result<void> SkeletalMeshEditing::Open() noexcept {
+    if (auto opened = session_.Open(); !opened) {
+        return opened;
+    }
+
+    // 실패는 Warning으로 남고, 에셋이 바뀌면 다시 읽는다.
+    (void)Sync();
+    return Result<void>::Success();
+}
+
+const DynamicMesh& SkeletalMeshEditing::ShownMesh() const noexcept {
+    return preview_ != nullptr ? *preview_ : edited_.Mesh();
+}
+
+Result<void> SkeletalMeshEditing::SetEnabled(bool enabled) noexcept {
+    if (enabled == enabled_) {
+        return Result<void>::Success();
+    }
+
+    if (!enabled) {
+        if (session_.IsActive() || UnappliedCount() != 0) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        if (auto unloaded = Unload(); !unloaded) {
+            return unloaded;
+        }
+    }
+
+    enabled_ = enabled;
+    checked_ = false;
+    failed_ = false;
+    NoteChanged();
+    return enabled ? Sync() : Result<void>::Success();
+}
+
+void SkeletalMeshEditing::Tick(double seconds) noexcept {
+    (void)Sync();
+    if (session_.NeedsTick()) {
+        session_.Tick(seconds);
+    }
+}
+
+Result<void> SkeletalMeshEditing::Sync() noexcept {
+    if (!enabled_) {
+        return Result<void>::Success();
+    }
+
+    // 도구가 켜진 동안 창은 LOD를 바꾸지 않는다. 그래도 바뀌었으면 도구가 끝난 뒤에 따라간다.
+    const uint32 lod = session_.IsActive() ? lod_ : host_.Lod();
+    if (checked_ && host_.Document().Revision() == documentRevision_ && lod == checkedLod_) {
+        return Result<void>::Success();
+    }
+
+    if (auto idle = History().CheckIdle(); !idle) {
+        return idle;
+    }
+
+    // 같은 실패를 프레임마다 되풀이하지 않는다.
+    auto synced = SyncLod(lod);
+    if (synced || synced.Error() != ErrorCode::Busy) {
+        documentRevision_ = host_.Document().Revision();
+        checkedLod_ = lod;
+        checked_ = true;
+    }
+
+    return synced;
+}
+
+Result<void> SkeletalMeshEditing::SyncLod(uint32 lod) noexcept {
+    if (lod != lod_) {
+        // 앞 LOD의 변경은 적용하고 떠난다. 적용하지 못하면 사본을 그대로 두고 다음에 다시 한다.
+        if (UnappliedCount() != 0) {
+            if (auto applied = Apply(); !applied) {
+                return applied;
+            }
+        }
+
+        failed_ = false;
+        return Load(lod);
+    }
+
+    if (!host_.CanEditLod(lod)) {
+        return loaded_ ? Load(lod) : Result<void>::Success();
+    }
+
+    auto hash = HashSkeletalMeshSource(host_, lod);
+    if (!hash) {
+        return Result<void>::Failure(hash.Error());
+    }
+
+    if (hash.Value() == edited_.SourceHash() && (loaded_ || failed_)) {
+        return Result<void>::Success();
+    }
+
+    return Load(lod);
+}
+
+Result<void> SkeletalMeshEditing::Load(uint32 lod) noexcept {
+    // 켜진 도구는 옛 사본의 번호를 쥐고 있다.
+    if (session_.IsActive()) {
+        if (auto ended =
+                session_.End(session_.HasAccept() ? MeshToolEnd::Cancel : MeshToolEnd::Complete);
+            !ended) {
+            return ended;
+        }
+
+        if (session_.IsActive()) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    if (const uint32 dropped = UnappliedCount(); dropped != 0) {
+        Log::Warning(LogMeshModelingEditor,
+                     "LOD {Lod} was changed outside the mesh tools; {Count} mesh changes that were "
+                     "not applied are dropped",
+                     lod_, dropped);
+    }
+
+    if (auto unloaded = Unload(); !unloaded) {
+        return unloaded;
+    }
+
+    lod_ = lod;
+    if (!host_.CanEditLod(lod)) {
+        NoteChanged();
+        return Result<void>::Success();
+    }
+
+    auto hash = HashSkeletalMeshSource(host_, lod);
+    MeshSource source(allocator_);
+    DynamicMesh mesh(allocator_);
+    MeshReadReport report;
+    Result<void> read =
+        hash ? host_.ReadLodSource(lod, source) : Result<void>::Failure(hash.Error());
+    if (read) {
+        read = ReadMeshSource(source, {}, mesh, report);
+    }
+
+    if (read) {
+        read = edited_.Load(Move(mesh), hash.Value());
+    }
+
+    if (!read) {
+        Log::Warning(LogMeshModelingEditor,
+                     "LOD {Lod} could not be opened for the mesh tools ({Error})", lod,
+                     ErrorCodeName(read.Error()));
+        // 원본이 바뀔 때까지 다시 읽지 않는다.
+        if (hash) {
+            DynamicMesh none(allocator_);
+            if (auto marked = edited_.Load(Move(none), hash.Value()); marked) {
+                failed_ = true;
+                NoteChanged();
+                return Result<void>::Success();
+            }
+        }
+
+        NoteChanged();
+        return read;
+    }
+
+    if (report.removedTriangles != 0 || report.splitTriangles != 0 || report.fixedValues != 0) {
+        Log::Warning(LogMeshModelingEditor,
+                     "LOD {Lod} was repaired for the mesh tools: {Removed} triangles removed, "
+                     "{Split} split from shared edges, {Fixed} values fixed",
+                     lod, report.removedTriangles, report.splitTriangles, report.fixedValues);
+    }
+
+    original_ = Move(source);
+    loaded_ = true;
+    NoteChanged();
+    return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshEditing::Unload() noexcept {
+    DynamicMesh none(allocator_);
+    if (auto emptied = edited_.Load(Move(none)); !emptied) {
+        return emptied;
+    }
+
+    original_ = MeshSource(allocator_);
+    preview_ = nullptr;
+    loaded_ = false;
+    failed_ = false;
+    NoteChanged();
+    return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshEditing::FinishAndApply() noexcept {
+    if (session_.IsActive()) {
+        if (auto ended = session_.EndIfAble(true); !ended) {
+            return ended;
+        }
+
+        if (session_.IsActive()) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    return Apply();
+}
+
+Result<void> SkeletalMeshEditing::Apply() noexcept {
+    if (UnappliedCount() == 0) {
+        return Result<void>::Success();
+    }
+
+    auto token = History().BeginToken(ApplyTitle);
+    if (!token) {
+        return Result<void>::Failure(token.Error());
+    }
+
+    if (auto applied = ApplyToAsset(); !applied) {
+        (void)token.Value().Cancel();
+        return applied;
+    }
+
+    return token.Value().End();
+}
+
+Result<void> SkeletalMeshEditing::Discard() noexcept {
+    if (session_.IsActive() && session_.HasAccept()) {
+        if (auto ended = session_.End(MeshToolEnd::Cancel); !ended) {
+            return ended;
+        }
+
+        if (session_.IsActive()) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    return loaded_ ? edited_.Discard(DiscardTitle) : Result<void>::Success();
+}
+
+TransactionHistory& SkeletalMeshEditing::History() noexcept {
+    return host_.Document().History();
+}
+
+Result<void> SkeletalMeshEditing::Commit(DynamicMesh&& mesh) noexcept {
+    return loaded_ ? edited_.Commit(Move(mesh)) : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> SkeletalMeshEditing::ApplyToAsset() noexcept {
+    if (UnappliedCount() == 0) {
+        return Result<void>::Success();
+    }
+
+    auto written = WriteAsset();
+    if (!written) {
+        Log::Error(LogMeshModelingEditor,
+                   "The mesh changes of LOD {Lod} could not be applied ({Error})", lod_,
+                   ErrorCodeName(written.Error()));
+    }
+
+    return written;
+}
+
+Result<void> SkeletalMeshEditing::WriteAsset() noexcept {
+    // 밖에서 바뀐 원본을 덮어쓰지 않는다. 다음 Sync가 사본을 새로 읽는다.
+    auto current = HashSkeletalMeshSource(host_, lod_);
+    if (!current) {
+        return Result<void>::Failure(current.Error());
+    }
+
+    if (current.Value() != edited_.SourceHash()) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    Array<StringView> slots(allocator_);
+    Array<uint32> lost(allocator_);
+    MeshSource written(allocator_);
+    auto done = ReadMaterialSlotNames(original_, slots);
+    if (done) {
+        done = WriteMeshSource(edited_.Mesh(), {.materialSlotNames = slots.View()}, written);
+    }
+
+    if (done) {
+        done = CarryMeshSourceAttributes(original_, edited_.Mesh(), written, lost);
+    }
+
+    if (done) {
+        done = host_.WriteLodSource(lod_, written);
+    }
+
+    if (!done) {
+        return done;
+    }
+
+    // 여기서 실패하면 에셋은 이미 새 원본이다. 다음 Sync가 해시로 알아채고 사본을 새로 읽는다.
+    auto hash = HashSkeletalMeshSource(host_, lod_);
+    if (!hash) {
+        return Result<void>::Failure(hash.Error());
+    }
+
+    if (auto noted = edited_.NoteApplied(hash.Value()); !noted) {
+        return noted;
+    }
+
+    if (!lost.IsEmpty()) {
+        Log::Warning(LogMeshModelingEditor,
+                     "{Count} attributes of LOD {Lod} could not be kept: no triangle that had them "
+                     "is left",
+                     lost.Size(), lod_);
+    }
+
+    return Result<void>::Success();
+}
+
+void SkeletalMeshEditing::SettleEdits(bool keeps) noexcept {
+    (void)settle_.ExecuteIfBound(keeps);
+}
+
+ObjectHandle SkeletalMeshEditing::SettingsOuter() const noexcept {
+    const AssetDocument* const asset = host_.Document().AsAssetDocument();
+    return asset != nullptr ? asset->Package() : ObjectHandle{};
+}
+
+EditorPreviewViewport* SkeletalMeshEditing::Viewport() noexcept {
+    return &host_.Viewport();
+}
+
+Result<WorkerScheduler*> SkeletalMeshEditing::Workers() noexcept {
+    return workers_.Get();
+}
+
+void SkeletalMeshEditing::ShowNotice(const Text& notice) noexcept {
+    notice_ = notice.Clone();
+    NoteChanged();
+}
+
+void SkeletalMeshEditing::ShowPreview(const DynamicMesh* mesh) noexcept {
+    preview_ = mesh;
+    NoteShown();
+}
+
+void SkeletalMeshEditing::RequestUpdate() noexcept {
+    host_.Viewport().View().RequestRedraw();
+    NoteChanged();
+}
+
+void SkeletalMeshEditing::OnEditedChanged() noexcept {
+    if (edited_.SourceHash() != source_) {
+        source_ = edited_.SourceHash();
+        ++sourceRevision_;
+    }
+
+    NoteShown();
+}
+
+void SkeletalMeshEditing::NoteChanged() noexcept {
+    (void)changed_.ExecuteIfBound();
+}
+
+void SkeletalMeshEditing::NoteShown() noexcept {
+    ++shownRevision_;
+    host_.Viewport().View().RequestRedraw();
+    NoteChanged();
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

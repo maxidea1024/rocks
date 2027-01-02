@@ -49,6 +49,11 @@ constexpr TextLiteral PlacedRootRefusalText =
     Loc("EditorFramework.EditRefused.PlacedPrefabRoot",
         "This actor of the prefab instance has no root component. Add one in the prefab.");
 
+constexpr TextLiteral ChildActorRefusalText =
+    Loc("EditorFramework.EditRefused.ChildActor",
+        "This actor is created by a child actor component and is not saved with the level. "
+        "The value was not changed.");
+
 // 사용자에게 알릴 까닭의 글이다. 알리지 않는 까닭이면 빈 Text다.
 Text RefusalTextOf(CommandIssue issue) noexcept {
     switch (issue) {
@@ -66,6 +71,8 @@ Text RefusalTextOf(CommandIssue issue) noexcept {
         return Text(PlacedAttachmentRefusalText);
     case CommandIssue::PlacedPrefabRoot:
         return Text(PlacedRootRefusalText);
+    case CommandIssue::ChildActor:
+        return Text(ChildActorRefusalText);
     default:
         return Text{};
     }

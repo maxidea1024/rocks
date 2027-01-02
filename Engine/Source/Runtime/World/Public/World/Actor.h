@@ -552,6 +552,14 @@ public:
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    // OnDuplicated가, 다른 Actor가 이 Actor와 함께 저장해 두는 안쪽 Guid(지형의 edit layer 등)를
+    // 새로 짓는지다. 그런 값은 따라 고칠 사본만 알 수 있다. 놓은 prefab 인스턴스의 사본은
+    // OnDuplicated를 받지 않으므로, 참이면 이 Actor를 가리키는 인스턴스와는 함께 복제하지
+    // 못한다(Docs/Design/Prefab/41-Pf10dDuplicate.ko.md 16.45.20절).
+    virtual bool RenewsDuplicateIds() const noexcept {
+        return false;
+    }
+
     // 이 Actor를 복제할 때 반드시 함께 복제할, 이 Actor의 일부인 Actor를 out 끝에 더한다(지형의
     // region — Docs/Design/Terrain 19.3절). 부착한 자식은 일부가 아니다. World를 바꾸지 않는다.
     // 둘이 같은 Actor를 일부라고 하거나 같은 것을 두 번 더하면 복제가 실패한다. 오류를 돌려주면
@@ -577,12 +585,11 @@ public:
 #endif
 
     // viewport에서 이 Actor의 그림을 눌렀을 때 고를 Actor다(Docs/Design/RocksStrata 42.9절 4).
-    // 기본은 자신이다. 다른 Actor가 만들어 보이는 Actor(지형 spline의 메시)가 만든 Actor를
+    // 기본은 자신이고, ChildActorComponent가 만든 자식이면 가장 바깥 부모다(UE
+    // GetRootSelectionParent). 다른 Actor가 만들어 보이는 Actor(지형 spline의 메시)가 만든 Actor를
     // 돌려준다. 자신이 아니면 눌린 component는 전하지 않는다. 없어진 Actor를 돌려주면 아무것도
     // 고르지 않는다.
-    virtual ObjectHandle PickTarget() const noexcept {
-        return Handle();
-    }
+    virtual ObjectHandle PickTarget() const noexcept;
 #endif
 
     // 이 클래스가 공간 로드(가까울 때만 읽기)를 받는지다(UE CanChangeIsSpatiallyLoadedFlag —
@@ -592,6 +599,27 @@ public:
     virtual bool CanBeSpatiallyLoaded() const noexcept {
         return true;
     }
+
+    // --- 자식 Actor(Docs/Design/EngineRuntime 47.6절) ---
+
+    // ChildActorComponent가 만든 Actor인지다(UE AActor::IsChildActor). World 밖이거나 부모
+    // 컴포넌트가 이미 정리됐으면 거짓이다.
+    //
+    // 사용 예(부품이 맞으면 몸체가 피해를 받는다):
+    //   const ObjectHandle target = part.IsChildActor() ? part.ParentActor() : part.Handle();
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool IsChildActor() const noexcept;
+
+    // 이 Actor를 자식으로 만든 ChildActorComponent다(UE GetParentComponent). 없으면 null
+    // handle이다. 루트가 붙은 부모가 아니다: 붙이기만 한 Actor는 자식 Actor가 아니다.
+    ObjectHandle ParentComponent() const noexcept;
+
+    // ParentComponent를 가진 Actor다(UE GetParentActor). 없으면 null handle이다.
+    ObjectHandle ParentActor() const noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ParentComponent")
+    WeakObjectRef<SceneComponent> ScriptParentComponent() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ParentActor")
+    WeakObjectRef<Actor> ScriptParentActor() const noexcept;
 
     // 충돌 원기둥이다(UE AActor::GetSimpleCollisionCylinder — Actor.cpp:2176, Docs/Design/
     // EngineRuntime 39.2절): 뿌리가 등록됐고 충돌이 켜져 있으면 뿌리의 경계 원기둥, 아니면 등록됐고

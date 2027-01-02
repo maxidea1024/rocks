@@ -667,9 +667,16 @@ render::RenderHandle LaneUiRenderer::HandleOf(UiTextureId texture) const noexcep
     return entry ? entry->handle : render::RenderHandle{};
 }
 
-Result<void> LaneUiRenderer::CheckExternalTexture(render::RenderHandle handle, uint32 width,
+Result<void> LaneUiRenderer::CheckExternalTexture(render::RenderHandle handle,
+                                                  UiTextureSampling sampling, uint32 width,
                                                   uint32 height) const noexcept {
     if (handle.IsNull() || width == 0 || height == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 나머지 방식은 UI가 그린 표면에만 있다.
+    if (sampling != UiTextureSampling::Image && sampling != UiTextureSampling::Mask &&
+        sampling != UiTextureSampling::Grayscale) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -702,8 +709,9 @@ Result<void> LaneUiRenderer::CheckExternalTexture(render::RenderHandle handle, u
 }
 
 Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle handle,
-                                                            uint32 width, uint32 height) noexcept {
-    if (auto checked = CheckExternalTexture(handle, width, height); !checked) {
+                                                            uint32 width, uint32 height,
+                                                            UiTextureSampling sampling) noexcept {
+    if (auto checked = CheckExternalTexture(handle, sampling, width, height); !checked) {
         return Result<UiTextureId>::Failure(checked.Error());
     }
 
@@ -712,12 +720,13 @@ Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle
     desc.height = height;
     desc.format = UiTextureFormat::External;
     desc.usage = UiTextureUsage::Static;
-    desc.sampling = UiTextureSampling::Image;
+    desc.sampling = sampling;
     return textures_.TryAdd({handle, desc, {}});
 }
 
 Result<void> LaneUiRenderer::UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle,
-                                                   uint32 width, uint32 height) noexcept {
+                                                   uint32 width, uint32 height,
+                                                   UiTextureSampling sampling) noexcept {
     TextureEntry* entry = textures_.Find(texture);
     if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -727,13 +736,14 @@ Result<void> LaneUiRenderer::UpdateExternalTexture(UiTextureId texture, render::
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto checked = CheckExternalTexture(handle, width, height); !checked) {
+    if (auto checked = CheckExternalTexture(handle, sampling, width, height); !checked) {
         return checked;
     }
 
     entry->handle = handle;
     entry->desc.width = width;
     entry->desc.height = height;
+    entry->desc.sampling = sampling;
     // 머티리얼 칸 갱신을 주인이 옛 handle을 Retire하기 전에 낸다(ResizeRenderTarget과 같은 순서).
     // 창은 머티리얼이 읽는 텍스처를 모르므로 보류 갱신처럼 다시 그리기를 요청한다.
     materialTexturesReplaced_ = PostMaterialTextureUpdates(texture) || materialTexturesReplaced_;
@@ -775,6 +785,47 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
     copy.clipZones = zones.Value();
     copy.textures = Span<const UiFrameTexture>(textures.Value().Data(), textures.Value().Size());
     return Result<UiFrameBatch>::Success(copy);
+}
+
+namespace {
+
+// RecordTargetPasses가 arena에 두는 요청이다. 소멸자는 불리지 않는다.
+class TargetBatchPasses final : public render::RenderTargetPasses {
+public:
+    TargetBatchPasses(UiLaneRenderer& renderer, const UiFrameBatch& batch) noexcept
+        : renderer_(renderer), batch_(batch) {
+    }
+
+    Result<void> AddPasses(const render::RenderTargetPassContext& context) const noexcept override {
+        return renderer_.AddTargetBatch(context, batch_);
+    }
+
+private:
+    UiLaneRenderer& renderer_;
+    UiFrameBatch batch_;
+};
+
+} // namespace
+
+Result<const render::RenderTargetPasses*>
+LaneUiRenderer::RecordTargetPasses(FrameArena& arena, const DrawBatch& batch) noexcept {
+    using Recorded = Result<const render::RenderTargetPasses*>;
+    for (const DrawCommand& command : batch.Commands()) {
+        if (command.operation != PaintOperation::Draw) {
+            return Recorded::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 그리는 머티리얼과 텍스처의 보류한 작업이 이 프레임보다 먼저 렌더 lane에 가야 한다.
+    FlushMaterialUpdates();
+    PostUploadSubmit();
+    auto copied = CopyBatch(arena, batch);
+    if (!copied) {
+        return Recorded::Failure(copied.Error());
+    }
+
+    auto passes = arena.TryNew<TargetBatchPasses>(laneRenderer_, copied.Value());
+    return passes ? Recorded::Success(passes.Value()) : Recorded::Failure(passes.Error());
 }
 
 Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,

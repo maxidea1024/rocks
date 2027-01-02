@@ -4,11 +4,14 @@
 #include "InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/WorldEditing/ActorTypes.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldSettings.generated.h>
@@ -228,6 +231,63 @@ Result<void> LayoutComponent(InspectorLayoutBuilder& layout) noexcept {
     return layout.HideField(Component::LabelFieldName);
 }
 
+constexpr StringView ChildActorClassField = "childActorClass";
+
+// 고치는 컴포넌트들을 가진 Actor의 타입이다. 이 클래스를 자식으로 고르면 자식이 또 자신을 만든다.
+Result<void> OwnerTypesOf(const InspectorLayoutBuilder& layout, Array<TypeId>& out) noexcept {
+    for (const ObjectHandle target : layout.Targets()) {
+        auto owner = layout.Registry().GetOuter(layout.Access(), target);
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        if (owner.Value().IsNull()) {
+            continue;
+        }
+
+        auto lease = layout.Registry().AcquireType(layout.Access(), owner.Value());
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        if (auto added = out.TryPushBack(lease.Value().Schema().id); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 자식 클래스의 후보다(Docs/Design/EngineRuntime 47.8절 — UE OnlyPlaceable과 IsDataValid). 놓을 수
+// 없는 클래스와 이 컴포넌트를 가진 클래스 자신을 뺀다.
+Result<void> LayoutChildActorComponent(InspectorLayoutBuilder& layout) noexcept {
+    if (FindFieldByToolName(layout.BaseType().Schema(), ChildActorClassField) ==
+        TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto owners = SharedPtr<Array<TypeId>>::TryMake(layout.GetAllocator(), layout.GetAllocator());
+    if (!owners) {
+        return Result<void>::Failure(owners.Error());
+    }
+
+    if (auto found = OwnerTypesOf(layout, *owners.Value()); !found) {
+        return found;
+    }
+
+    return layout.FilterFieldClasses(
+        ChildActorClassField, Delegate<bool(const TypeLease&)>::CreateLambda(
+                                  [types = Move(owners.Value())](const TypeLease& type) noexcept {
+                                      for (const TypeId owner : *types) {
+                                          if (owner == type.Schema().id) {
+                                              return false;
+                                          }
+                                      }
+
+                                      return IsPlaceableActorType(type);
+                                  }));
+}
+
 } // namespace
 
 Result<void> RegisterDefaultClassLayouts(InspectorClassLayouts& layouts) noexcept {
@@ -247,6 +307,12 @@ Result<void> RegisterDefaultClassLayouts(InspectorClassLayouts& layouts) noexcep
                                       InspectorDefaultLayoutsOwner, &LayoutSceneComponent);
         !scene) {
         return scene;
+    }
+
+    if (auto child = layouts.Register(GeneratedType<ChildActorComponent>::Id(),
+                                      InspectorDefaultLayoutsOwner, &LayoutChildActorComponent);
+        !child) {
+        return child;
     }
 
     return layouts.Register(GeneratedType<WorldSettings>::Id(), InspectorDefaultLayoutsOwner,

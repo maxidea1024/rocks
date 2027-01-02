@@ -6,7 +6,7 @@
 // 덤프(settings)의 최상위 키마다 행 하나다. 경고 detail은 이 표의 행 번호다.
 namespace rocks {
 
-// 표의 행 수다(명세로 옮김 11, 코드가 봄 2, 버림 14, Rocks 필드 없음 5).
+// 표의 행 수다(명세로 옮김 11, 코드가 봄 4, 버림 14, Rocks 필드 없음 3).
 inline constexpr usize ExchangeAnimMontageSettingRowCount = 32;
 
 // 코드가 번호로 가리키는 행이다. CompositeSections는 덤프에 없고(정본은 data.sections) 섹션 경고의
@@ -26,7 +26,9 @@ enum class ExchangeAnimMontageSettingRow : uint32 {
     CompositeSections = 11,
     TimeStretchCurve = 12,
     SyncSlotIndex = 15,
-    SyncGroup = 26
+    SyncGroup = 26,
+    ParentAsset = 30,
+    AssetMappingTable = 31
 };
 
 ROCKS_UNREALEXCHANGE_API Span<const ExchangeSettingRow> ExchangeAnimMontageSettingRows() noexcept;

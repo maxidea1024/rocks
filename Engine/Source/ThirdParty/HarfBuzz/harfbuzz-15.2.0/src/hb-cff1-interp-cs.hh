@@ -39,7 +39,7 @@ struct cff1_cs_interp_env_t : cs_interp_env_t<number_t, CFF1Subrs>
 {
   template <typename ACC>
   cff1_cs_interp_env_t (const hb_ubytes_t &str, ACC &acc, unsigned int fd,
-			const int *coords_=nullptr, unsigned int num_coords_=0)
+			const int *coords_ HB_UNUSED=nullptr, unsigned int num_coords_ HB_UNUSED=0)
     : SUPER (str, acc.globalSubrs, acc.privateDicts[fd].localSubrs)
   {
     processed_width = false;
@@ -108,7 +108,7 @@ struct cff1_cs_opset_t : cs_opset_t<number_t, OPSET, cff1_cs_interp_env_t, PARAM
     }
   }
 
-  static void check_width (op_code_t op, cff1_cs_interp_env_t &env, PARAM& param)
+  static void check_width (op_code_t op, cff1_cs_interp_env_t &env, PARAM& param HB_UNUSED)
   {
     if (!env.processed_width)
     {
@@ -138,7 +138,7 @@ struct cff1_cs_opset_t : cs_opset_t<number_t, OPSET, cff1_cs_interp_env_t, PARAM
     }
   }
 
-  static void process_seac (cff1_cs_interp_env_t &env, PARAM& param)
+  static void process_seac (cff1_cs_interp_env_t &env HB_UNUSED, PARAM& param HB_UNUSED)
   {
   }
 

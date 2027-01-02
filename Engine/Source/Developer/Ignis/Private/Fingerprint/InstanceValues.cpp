@@ -4,6 +4,8 @@
 
 #include <ContentHashing/ContentHasher.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 #include <WorldIntegration/Components/SplineMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -34,6 +36,17 @@ Result<void> ReadInstanceValues(World& world, ObjectHandle component,
                                                    value.CurveFor(none, none).HashDeform(hasher);
                                                    values.bend = hasher.Finish();
                                                });
+        if (!read) {
+            return read;
+        }
+    }
+
+    if (IsA<InstancedStaticMeshComponent>(world, component)) {
+        values.isInstanced = true;
+        read = world.With<InstancedStaticMeshComponent>(
+            component, [&values](InstancedStaticMeshComponent& value) noexcept {
+                values.placedHash = value.InstancesHash();
+            });
         if (!read) {
             return read;
         }

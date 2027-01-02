@@ -72,7 +72,7 @@ internal static class MetadataActions
             string full = Path.GetFullPath(path);
             tokens.Add(stage is null ? full : ReplacePrefix(full, stage, "<STAGE>"));
             string source = kept is not null && kept.TryGetValue(full, out string? published) ? published : full;
-            tokens.Add(!File.Exists(source) ? "missing"
+            tokens.Add(!PathProbe.IsFile(source) ? "missing"
                 : stage is not null && DirectoryPath.IsAtOrUnder(source, stage) ? Hashing.Sha256File(source) : session.Memo.Content(source));
         }
 
@@ -202,7 +202,7 @@ internal static class MetadataActions
                 return new([], [], [], "dependency inside the stage that maps to no published output: " + path, runs, depfiles);
             }
 
-            if (!File.Exists(path))
+            if (!PathProbe.IsFile(path))
             {
                 return new([], [], [], "dependency vanished before it was recorded: " + path, runs, depfiles);
             }
@@ -253,7 +253,7 @@ internal static class MetadataActions
     public static Dictionary<string, StepOutput> MeasureOutputs(IEnumerable<string> files, IEnumerable<string> directories)
     {
         var outputs = new Dictionary<string, StepOutput>(PathComparer);
-        foreach (string directory in directories.Where(Directory.Exists))
+        foreach (string directory in directories.Where(PathProbe.IsDirectory))
         {
             foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
             {
@@ -261,7 +261,7 @@ internal static class MetadataActions
             }
         }
 
-        foreach (string file in files.Where(File.Exists))
+        foreach (string file in files.Where(PathProbe.IsFile))
         {
             outputs[Path.GetFullPath(file)] = StepOutput.Measure(file);
         }
@@ -304,7 +304,7 @@ internal static class MetadataActions
     {
         try
         {
-            return File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) : null;
+            return PathProbe.IsFile(path) ? JsonNode.Parse(File.ReadAllText(path)) : null;
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
         {

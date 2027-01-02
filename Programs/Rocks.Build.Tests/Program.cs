@@ -131,6 +131,9 @@ try
             case "host-tools":
                 HostToolsTests.Run(root, Pass);
                 break;
+            case "metadata-front-end":
+                await MetadataFrontEndTests.RunAsync(root, Pass);
+                break;
             case "step-records":
                 StepRecordTests.Run(root, Pass);
                 break;
@@ -250,6 +253,8 @@ try
     Pass("platform routing rejects unknown and mismatched targets");
 
     HostToolsTests.Run(root, Pass);
+
+    await MetadataFrontEndTests.RunAsync(root, Pass);
 
     DescriptorTests.Run(root, repository);
     Pass("project and plugin descriptors parse strictly and resolve plugins");

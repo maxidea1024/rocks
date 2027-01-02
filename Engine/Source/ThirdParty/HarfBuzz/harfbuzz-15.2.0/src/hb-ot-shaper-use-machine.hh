@@ -865,7 +865,7 @@ struct machine_index_t :
   void __prev__ () { --it; }
   void __rewind__ (unsigned n) { it -= n; }
 
-  void operator = (unsigned n)
+  void operator = (unsigned n HB_UNUSED)
   {
     assert (n == 0);
     is_null = true;

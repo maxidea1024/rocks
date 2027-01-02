@@ -5,21 +5,35 @@
 #include <EditorBackend/WorldEditing/ActorDuplicate.h>
 #include <EditorBackend/WorldEditing/PlacedPrefab.h>
 
-#include "ActorDuplicator.h"
-#include "DuplicateEntries.h"
 #include "DuplicateGraph.h"
-#include "ReservedRecord.h"
+#include "DuplicateRecorded.h"
+#include "PlacedPrefabLookup.h"
 #include "StructuralEntry.h"
 
-#include <Core/Containers/Array.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Prefab/PrefabInstance.h>
+#include <Prefab/PrefabLevelPlacements.h>
+#include <Prefab/PrefabPlacement.generated.h>
+#include <Prefab/PrefabPlacement.h>
+#include <PrefabEditor/PrefabPlacementSync.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/World.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// actor가 레벨이 추적하고 저장하는 인스턴스의 것인지다.
+bool CanStoreInstance(const World& world, ObjectHandle actor) noexcept {
+    const detail::PlacedPrefabServices services = detail::FindPlacedPrefabServices(world);
+    return services.IsValid() && PrefabPlacementSync::Find(*services.placements) != nullptr &&
+           services.prefabs->FindInstance(services.prefabs->InstanceOf(actor)) != nullptr;
+}
+
+} // namespace
 
 Result<ActorDuplicateRefusal> CheckActorDuplicate(World& world, ObjectHandle actor) noexcept {
     using Out = Result<ActorDuplicateRefusal>;
@@ -33,7 +47,8 @@ Result<ActorDuplicateRefusal> CheckActorDuplicate(World& world, ObjectHandle act
     }
 
     // 까닭이 둘이면 사용자가 고칠 수 있는 쪽을 먼저 알린다.
-    if (IsPlacedPrefabObject(world, actor)) {
+    const bool placed = IsPlacedPrefabObject(world, actor);
+    if (placed && !CanStoreInstance(world, actor)) {
         return Out::Success(ActorDuplicateRefusal::PrefabInstance);
     }
 
@@ -44,6 +59,11 @@ Result<ActorDuplicateRefusal> CheckActorDuplicate(World& world, ObjectHandle act
 
     if (unsaved.Value()) {
         return Out::Success(ActorDuplicateRefusal::Transient);
+    }
+
+    // 인스턴스의 사본은 한 번 더 놓은 것과 같으므로 그 안의 클래스를 보지 않는다.
+    if (placed) {
+        return Out::Success(ActorDuplicateRefusal::None);
     }
 
     auto allowed =
@@ -73,63 +93,8 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
         return Result<void>::Failure(entered.Error());
     }
 
-    Allocator& allocator = history.GetAllocator();
-    // 쓰기 전에 받은 목록과 그 일부를 모두 본다.
-    Array<detail::DuplicateEntry> entries(allocator);
-    if (auto collected = detail::CollectDuplicateEntries(allocator, world, sources, entries);
-        !collected) {
-        return collected;
-    }
-
-    detail::ReservedRecord reservation(history);
-    if (entered.Value()) {
-        if (auto reserved = reservation.Reserve(); !reserved) {
-            return reserved;
-        }
-    }
-
-    detail::ActorDuplicator duplicator(allocator, world);
-    Result<void> done = duplicator.Plan(entries.View(), options.offset);
-    if (done) {
-        done = duplicator.Create();
-    }
-
-    if (done) {
-        done = duplicator.Place();
-    }
-
-    if (done) {
-        done = duplicator.Finish();
-    }
-
-    Array<ObjectHandle> attached(allocator);
-    if (done) {
-        done = duplicator.CollectAttached(attached);
-    }
-
-    if (done) {
-        done = duplicator.NoteCopies(history);
-    }
-
-    if (done) {
-        // 기록하지 못하면 이 함수가 사본을 모두 지운다.
-        done = detail::RecordSpawnedActors(history, world, reservation, entered.Value(),
-                                           duplicator.Copies(), detail::SubtreeRecord::Roots::Actor,
-                                           attached.View());
-    } else {
-        for (const ObjectHandle copy : duplicator.Copies()) {
-            if (!copy.IsNull()) {
-                detail::DeleteUnrecordedActor(history, world, copy);
-            }
-        }
-    }
-
-    if (done) {
-        // 일부는 뒤에 있다. 부른 쪽이 고른 것만 돌려준다.
-        for (usize index = 0; index < copies.Size(); ++index) {
-            copies[index] = duplicator.Copies()[index];
-        }
-    }
+    auto done = detail::RecordedDuplicate(history, world, entered.Value())
+                    .Run(sources, options.offset, copies);
 
     // 등록 hook이 부탁한 비우기를 기록을 마친 뒤 한다(SpawnActorsRecorded와 같다).
     history.ResetIfRequested();

@@ -26,6 +26,7 @@ namespace rocks {
 class ObjectBatchPublish;
 class EditObservers;
 class EditorWriteObserver;
+class NotifyFilter;
 class NotifySuppression;
 struct NetApplyContext;
 class PreparedReferenceArray;
@@ -956,6 +957,15 @@ public:
     // 사라진다). 그 밖의 오류는 Notify와 같다.
     Result<void> NotifyReplicated(const ObjectAccessContext& access, ObjectHandle object, Guid id,
                                   const NetApplyContext& context) noexcept;
+
+    // filter가 막는 통지를 내지 않는다. NotifyReplicated는 막지 않는다. null로 푼다. filter는 풀
+    // 때까지 살아야 한다. 이미 다른 것이 걸려 있거나 소유 스레드 밖이면 Fatal이다.
+    //
+    // 사용 예:
+    //   registry.SetNotifyFilter(access, &filter);
+    //   RunAgain();
+    //   registry.SetNotifyFilter(access, nullptr);
+    void SetNotifyFilter(const ObjectAccessContext& access, const NotifyFilter* filter) noexcept;
 
     // 이 필드의 통지를 받는 구독이 있는지다(모든 대상을 받는 구독도 센다). 접근이 맞지 않거나 살아
     // 있지 않은 객체면 거짓이다.
@@ -2033,6 +2043,7 @@ private:
     uint32 notifyGroupDepth_ = 0;
     // 살아 있는 SuppressNotifications다(소유 스레드만).
     NotifySuppression* suppression_ = nullptr;
+    const NotifyFilter* notifyFilter_ = nullptr;
     // 편집 관찰자 목록, 진행 중인 Interactive 편집 수, undo 적용 중 표시다(CN-D18·CN-D27·CN-D28 —
     // 소유 스레드만).
     EditObservers* editObservers_ = nullptr;

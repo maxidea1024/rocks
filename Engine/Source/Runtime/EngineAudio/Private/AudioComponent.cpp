@@ -90,21 +90,14 @@ Result<void> AudioComponent::StartPlay(ComponentPlayStart start,
 
     awaitingSound_ = false;
     StopPlayback(audio::DefaultStopFadeFrames);
-    PlayOptions options;
+    PlayOptions options = MakePlayOptions();
     playedVolumeRandom_ = audio->RandomBetween(volumeRandomMin, volumeRandomMax);
     playedPitchRandom_ = audio->RandomBetween(pitchRandomMin, pitchRandomMax);
     options.volume = PlaybackVolume();
     options.pitch = PlaybackPitch();
     options.startFrame = start.frame;
+    options.startPaused = paused_;
     options.fadeIn = fade;
-    if (overridePriority) {
-        options.priority = priority;
-    }
-
-    options.remainActiveIfDropped = remainActiveIfDropped;
-    options.attenuation = attenuation_;
-    options.category = category_;
-    options.modulation = modulation_ ? modulation_ : savedModulation_;
     // 재생 전에 건 send는 이번 Play에 쓰고 비운다(UE PendingSubmixSends).
     options.busSendCount = busSendCount_;
     for (uint32 index = 0; index < busSendCount_; ++index) {
@@ -121,24 +114,6 @@ Result<void> AudioComponent::StartPlay(ComponentPlayStart start,
 
     signalBusSendCount_ = 0;
 
-    options.alwaysPlay = alwaysPlay;
-    options.isUiSound = isUiSound;
-    options.startPaused = paused_;
-    options.reverb = reverb;
-    if (enableLowPassFilter) {
-        options.lowPassFrequency = lowPassFilterFrequency;
-    }
-
-    if (enableHighPassFilter) {
-        options.highPassFrequency = highPassFilterFrequency;
-    }
-
-    options.occlusionCheckInterval = occlusionCheckInterval;
-    options.suppressSubtitles = suppressSubtitles;
-    if (overrideSubtitlePriority) {
-        options.subtitlePriority = subtitlePriority;
-    }
-
     // 재생 결과로 상태를 알리고 autoDestroy가 파괴한다. 콜백은 scene이 끝나면 오지 않으므로 World와
     // handle을 잡아도 된다(3.35.4절).
     World* world = &GetWorld();
@@ -153,6 +128,48 @@ Result<void> AudioComponent::StartPlay(ComponentPlayStart start,
     }
 
     options.onEvent = Move(callback.Value());
+
+    auto played = PlayHere(sound_, Move(options));
+    if (!played) {
+        return Result<void>::Failure(played.Error());
+    }
+
+    playback_ = played.Value();
+    lastPlayback_ = playback_;
+    playbackStarted_ = false;
+    endsQuietly_ = false;
+    ResetFadeState(fade);
+    // voice를 받기 전에 보낸 값은 그래프의 첫 블록 전에 적용된다(3.57.6절).
+    SendParameters();
+    return Result<void>::Success();
+}
+
+PlayOptions AudioComponent::MakePlayOptions() const noexcept {
+    PlayOptions options;
+    if (overridePriority) {
+        options.priority = priority;
+    }
+
+    options.remainActiveIfDropped = remainActiveIfDropped;
+    options.attenuation = attenuation_;
+    options.category = category_;
+    options.modulation = modulation_ ? modulation_ : savedModulation_;
+    options.alwaysPlay = alwaysPlay;
+    options.isUiSound = isUiSound;
+    options.reverb = reverb;
+    if (enableLowPassFilter) {
+        options.lowPassFrequency = lowPassFilterFrequency;
+    }
+
+    if (enableHighPassFilter) {
+        options.highPassFrequency = highPassFilterFrequency;
+    }
+
+    options.occlusionCheckInterval = occlusionCheckInterval;
+    options.suppressSubtitles = suppressSubtitles;
+    if (overrideSubtitlePriority) {
+        options.subtitlePriority = subtitlePriority;
+    }
 
     // 동시 발음 소유자는 소유 Actor다(UE owner — limitToOwner 그룹, 3.41.2절).
     if (!GetOwner().IsNull()) {
@@ -176,23 +193,24 @@ Result<void> AudioComponent::StartPlay(ComponentPlayStart start,
         }
     }
 
-    // emitter를 잡지 못했으면(scene이 끝남·테이블 가득) 2D가 아니라 위치 재생으로 낸다.
-    auto played = !allowSpatialization ? audio->Play2D(sound_, Move(options))
-                  : emitter_.IsValid()
-                      ? audio->PlayAttached(emitter_, sound_, Move(options))
-                      : audio->PlayAt(sound_, WorldLocation(), WorldQuaternion(), Move(options));
-    if (!played) {
-        return Result<void>::Failure(played.Error());
+    return options;
+}
+
+Result<PlaybackHandle> AudioComponent::PlayHere(const SoundSourceRef& sound,
+                                                PlayOptions options) noexcept {
+    AudioWorldSubsystem* audio = Subsystem();
+    if (audio == nullptr || !HasSystemState(SystemStateKind::Audio)) {
+        return Result<PlaybackHandle>::Failure(ErrorCode::NotReady);
     }
 
-    playback_ = played.Value();
-    lastPlayback_ = playback_;
-    playbackStarted_ = false;
-    endsQuietly_ = false;
-    ResetFadeState(fade);
-    // voice를 받기 전에 보낸 값은 그래프의 첫 블록 전에 적용된다(3.57.6절).
-    SendParameters();
-    return Result<void>::Success();
+    if (!allowSpatialization) {
+        return audio->Play2D(sound, Move(options));
+    }
+
+    // emitter를 잡지 못했으면(scene이 끝남·테이블 가득) 2D가 아니라 위치 재생으로 낸다.
+    return emitter_.IsValid()
+               ? audio->PlayAttached(emitter_, sound, Move(options))
+               : audio->PlayAt(sound, WorldLocation(), WorldQuaternion(), Move(options));
 }
 
 Result<void> AudioComponent::SetSignalBusSend(audio::AudioSignalStage stage,

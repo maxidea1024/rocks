@@ -121,9 +121,9 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
     }
 
     // weak는 살아 있는 객체를 돌며 값 상자에서 바꿔 둔다(객체에는 아직 쓰지 않는다 — c2c-D3).
-    Array<detail::WeakFieldEdit> weak(allocator);
+    Array<FieldValueEdit> weak(allocator);
     if (auto collected =
-            detail::CollectWeakEdits(registry, access, sorted, filter, user, weak, unsupported);
+            CollectWeakEdits(registry, access, sorted, filter, user, weak, unsupported);
         !collected) {
         return collected;
     }

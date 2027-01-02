@@ -107,6 +107,38 @@ TEST(EditorAnimation_SlotSaveQuestionFindsNewSlots) {
     CHECK(bench.Finds({}));
 }
 
+// 파생 컴포지션은 부모의 슬롯을 쓴다. 부모를 쓸 수 없으면 묻지 않고, 저장을 막지 않는다.
+TEST(EditorAnimation_SlotSaveQuestionReadsTheParentOfAChild) {
+    QuestionBench bench;
+    constexpr uint64 ChildId = 0x9c1;
+    REQUIRE(bench.ready && bench.MakeComposition("/Game/Attack_Child", ChildId, SkeletonId, {}));
+    ObjectRegistry& registry = bench.Packages().Registry();
+    const ObjectAccessContext access = bench.Packages().Access();
+    const ObjectHandle child = bench.Asset(ChildId);
+    REQUIRE(bench.Change<AnimationComposition>(child, [&](AnimationComposition& value) noexcept {
+        return registry.SetReference(access, child, value.parent, bench.Asset(CompositionId))
+            .IsOk();
+    }));
+    const auto find = [&]() noexcept {
+        return FindUnsavedSlotSkeleton(bench.env.allocator, bench.Packages(), child,
+                                       ObjectTypeIdOf<AnimationComposition>());
+    };
+    auto found = find();
+    REQUIRE(found);
+    CHECK(found.Value().IsNull());
+    REQUIRE(bench.UseNewSlot("Legs"));
+    found = find();
+    REQUIRE(found);
+    CHECK(found.Value() == FixedId(SkeletonId));
+
+    REQUIRE(bench.Change<AnimationComposition>(child, [&](AnimationComposition& value) noexcept {
+        return registry.SetReference(access, child, value.parent, child).IsOk();
+    }));
+    found = find();
+    REQUIRE(found);
+    CHECK(found.Value().IsNull());
+}
+
 TEST(EditorAnimation_SlotSaveQuestionAnswers) {
     QuestionBench bench;
     REQUIRE(bench.ready);

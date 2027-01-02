@@ -8,8 +8,10 @@
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/FoliageType.generated.h>
 #include <Foliage/FoliageType.h>
+#include <FoliageTools/Cells/FoliageInstanceSource.h>
 #include <FoliageTools/Cook/FoliageCellDataCooker.h>
 #include <FoliageTools/Cook/FoliageTypeCook.h>
+#include <LevelAssetsEditor/SavedInstanceSourceRegistry.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <ProductCookProcessors/PluginCookProcessors.h>
@@ -54,10 +56,11 @@ Result<UniquePtr<PluginCookProcessorSet>> MakeFoliageCookProcessors(void*,
 class FoliageToolsModule final : public ModuleImplementation {
 public:
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        // AssetDatabase와 ProductCookProcessors 모듈이 먼저 시작해 목록을 올렸다.
+        // AssetDatabase, LevelAssetsEditor, ProductCookProcessors 모듈이 먼저 시작해 목록을 올렸다.
         hooks_ = context.Services().Find<AssetTypeHookSetRegistry>();
         processors_ = context.Services().Find<PluginCookProcessorRegistry>();
-        if (hooks_ == nullptr || processors_ == nullptr) {
+        instances_ = context.Services().Find<SavedInstanceSourceRegistry>();
+        if (hooks_ == nullptr || processors_ == nullptr || instances_ == nullptr) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
@@ -66,8 +69,15 @@ public:
             return added;
         }
 
-        auto added = processors_->Add(FoliageToolsSetName, &MakeFoliageCookProcessors, nullptr);
+        if (auto added = processors_->Add(FoliageToolsSetName, &MakeFoliageCookProcessors, nullptr);
+            !added) {
+            (void)hooks_->Remove(FoliageToolsSetName);
+            return added;
+        }
+
+        auto added = instances_->Add(GeneratedType<FoliageCellComponent>::Id(), instanceSource_);
         if (!added) {
+            (void)processors_->Remove(FoliageToolsSetName);
             (void)hooks_->Remove(FoliageToolsSetName);
         }
 
@@ -75,6 +85,8 @@ public:
     }
 
     void Shutdown() noexcept override {
+        (void)instances_->Remove(GeneratedType<FoliageCellComponent>::Id());
+        instances_ = nullptr;
         (void)processors_->Remove(FoliageToolsSetName);
         processors_ = nullptr;
         (void)hooks_->Remove(FoliageToolsSetName);
@@ -84,6 +96,8 @@ public:
 private:
     AssetTypeHookSetRegistry* hooks_ = nullptr;
     PluginCookProcessorRegistry* processors_ = nullptr;
+    SavedInstanceSourceRegistry* instances_ = nullptr;
+    FoliageInstanceSource instanceSource_;
 };
 
 } // namespace

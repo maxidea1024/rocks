@@ -492,7 +492,7 @@ DockWindowController::OpenAreaWindow(Entry& source, StringView id,
         }
     }
 
-    const Vec4 inset = frameStyle.borderPadding + frameStyle.contentPadding;
+    const Vec4 inset = frameStyle.borderPadding;
     const float barHeight = WindowTitleBar::DesiredHeight(frameStyle, titleHeight);
     platform::WindowDesc desc;
     // OS 제목도 처음부터 표시 이름이다(첫 Step 전 작업 표시줄에 id가 보이지 않게 — 원래 창의

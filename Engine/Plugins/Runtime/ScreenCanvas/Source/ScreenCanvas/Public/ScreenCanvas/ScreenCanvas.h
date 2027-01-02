@@ -11,16 +11,26 @@
 #include <Object/AssetId.h>
 #include <ScreenCanvas/ScreenCanvasScope.h>
 #include <ScreenCanvas/ScreenImageOptions.h>
-#include <ScreenCanvas/ScreenPoint.h>
-#include <ScreenCanvas/ScreenRay.h>
 #include <ScreenCanvas/ScreenSelectOptions.h>
 #include <ScreenCanvas/ScreenTextOptions.h>
+#include <ScreenCanvas/ScreenVertex.h>
+#include <ScreenCanvasBase/ScreenHitOptions.h>
+#include <ScreenCanvasBase/ScreenPoint.h>
+#include <ScreenCanvasBase/ScreenRay.h>
 #include <UiCore/Brush.h>
+#include <UiCore/GlyphResolver.h>
+#include <UiCore/PaintMesh.h>
 #include <UiCore/UiAssetKey.h>
 #include <World/Textures/RenderTargetRef.h>
 
 namespace rocks {
 
+namespace ui {
+struct UiAssetState;
+} // namespace ui
+
+class ScreenCanvasDrawing;
+struct ScreenCanvasFont;
 struct ScreenCanvasTarget;
 
 // 플레이어 하나의 화면에 바로 그린다(Docs/Design/ScreenCanvas, UE UCanvas). 위젯을 만들지 않고
@@ -69,7 +79,7 @@ public:
     // 월드 자리가 화면의 어디인지다(UE Project). Transform을 곱하지 않은 화면의 픽셀이다.
     ScreenPoint Project(const Vec3d& location) const noexcept;
     // 화면의 pixel에서 월드로 나가는 반직선이다(UE Deproject). 오류: 유한하지 않은 pixel이거나
-    // 시점을 되돌릴 수 없으면 InvalidArgument.
+    // 시점을 되돌릴 수 없으면 InvalidArgument, render target에 그리는 중이면 WrongContext.
     Result<ScreenRay> Deproject(Vec2 pixel) const noexcept;
 
     // from과 to가 만드는 화면의 사각형에 걸친 Actor를 actors에 담는다(UE
@@ -111,6 +121,9 @@ public:
     void FillPolygon(Vec2 center, Vec2 radius, uint32 sides, LinearColor color) noexcept;
     // 점 셋마다 삼각형 하나를 채운다.
     void FillTriangles(Span<const Vec2> vertices, LinearColor color) noexcept;
+    // 점마다 색이 다른 삼각형을 채운다. uv는 쓰지 않는다.
+    void FillTriangles(Span<const ScreenVertex> vertices,
+                       ui::PaintBlend blend = ui::PaintBlend::Translucent) noexcept;
 
     // --- 그림 ---
     //
@@ -128,11 +141,43 @@ public:
     // 머티리얼을 rect에 그린다. 영역이 UserInterface인 머티리얼만 그린다.
     void DrawMaterial(AssetId material, const Box2<float>& rect,
                       const ScreenImageOptions& options = {}) noexcept;
+    // 점 셋마다 텍스처를 입힌 삼각형 하나를 그린다(UE K2_DrawTriangle).
+    void DrawTriangles(AssetId texture, Span<const ScreenVertex> vertices,
+                       ui::PaintBlend blend = ui::PaintBlend::Translucent) noexcept;
+    void DrawTriangles(RuntimeRenderTargetId texture, Span<const ScreenVertex> vertices,
+                       ui::PaintBlend blend = ui::PaintBlend::Translucent) noexcept;
+    // 점 셋마다 머티리얼을 입힌 삼각형 하나를 그린다(UE K2_DrawMaterialTriangle). 영역이
+    // UserInterface인 머티리얼만 그린다.
+    void DrawMaterialTriangles(AssetId material, Span<const ScreenVertex> vertices) noexcept;
     // UI brush(둥근 상자, 아홉 조각 테두리 등)를 rect에 그린다.
     void DrawBrush(const ui::Brush& brush, const Box2<float>& rect,
                    LinearColor color = LinearColor{1, 1, 1, 1}) noexcept;
     // 에셋을 읽기 시작하고, 그릴 수 있으면 참이다. 프레임마다 불러야 놓지 않는다.
     bool Preload(AssetId asset) noexcept;
+
+    // --- 눌림 영역 ---
+
+    // 마우스나 손가락으로 누를 수 있는 rect를 둔다(UE AddHitBox). 보이지 않으므로 단추 그림은 따로
+    // 그린다. 결과는 ScreenCanvasSource::OnHitArea로 온다. 영역은 프레임마다 다시 넣는다. 넣지 않게
+    // 되면 누르던 것은 cancelled인 놓음을 받는다. name은 한 소스 안에서 유일해야 한다. 지금의
+    // Transform과 Clip을 따르고, 잘린 자리는 눌리지 않는다. 마우스는 PlayerController의 clickKeys로
+    // 누르며 enableClickEvents는 보지 않는다. 커서가 숨어 있으면 마우스로 누르지 못한다.
+    //
+    // 오류: 빈 이름과 잘못된 rect, 이미 있는 이름, 한 화면에 1024개를 넘은 영역은 빠지고 소스마다
+    // Warning을 한 번 남긴다.
+    //
+    // 사용 예:
+    //   void DrawScreen(ScreenCanvas& canvas) noexcept override {
+    //       canvas.FillRect(button_, hovered_ ? Bright : Dark);
+    //       canvas.AddHitArea("Fire", button_);
+    //   }
+    //   void OnHitArea(const ScreenHitEvent& event) noexcept override {
+    //       if (event.kind == ScreenHitEventKind::Released && event.inside && !event.cancelled) {
+    //           Fire();
+    //       }
+    //   }
+    void AddHitArea(StringView name, const Box2<float>& rect,
+                    const ScreenHitOptions& options = {}) noexcept;
 
     // --- 범위 ---
 
@@ -149,19 +194,54 @@ public:
     ErrorCode FirstError() const noexcept;
 
 private:
+    friend class ScreenCanvasComponentPainter;
+    friend class ScreenCanvasDrawing;
     friend class ScreenCanvasScope;
+
+    // Clip과 Transform의 범위를 시작하고, Restore로 되돌릴 상태를 준다. 나중에 시작한 것부터
+    // 되돌린다.
+    ScreenCanvasState BeginClip(const Box2<float>& rect) noexcept;
+    ScreenCanvasState BeginTransform(const ui::AffineTransform2D& transform) noexcept;
+    void Restore(const ScreenCanvasState& state) noexcept;
 
     // 더 그릴 수 있는지다(잘라내지 못한 범위나 상한을 넘은 뒤에는 거짓).
     bool CanDraw() noexcept;
     void Note(ErrorCode error) noexcept;
     void Note(const Result<void>& result) noexcept;
+    // render target에 그릴 때 부른 그리기를 적는 곳이다. 적지 않으면 null이다.
+    ScreenCanvasDrawing* Recording() const noexcept;
+    // 에셋을 읽는 중이라 빠진 것이 있다. 화면은 다음 프레임에 다시 그린다.
+    void Wait() noexcept;
+    // 글꼴 서비스나 에셋을 읽는 곳이 아직 없어 빠진 것이 있다.
+    void WaitForService() noexcept;
+    // 에셋을 읽지 못해 빠진 것이 있다. 화면은 그대로 두고 render target은 오류로 끝낸다.
+    void Miss() noexcept;
     // 지금 변환에서 rect를 차지하는 자리다.
     ui::Geometry PlaceOf(const Box2<float>& rect) const noexcept;
     ui::Geometry Ground() const noexcept;
     // 글의 레이블 번호다. 만들 수 없으면 ShapedLabelPool::None이다.
     usize LabelOf(StringView text, const ScreenTextOptions& options) noexcept;
+    // 그릴 수 있는 에셋의 상태다. 읽는 중이거나, 실패했거나, 종류가 다르면 거짓이다.
+    bool FindImage(ui::UiAssetKey key, bool material, ui::UiAssetState& state) noexcept;
+    void DrawMesh(Span<const ScreenVertex> vertices, const ui::PaintMesh& mesh) noexcept;
+    void DrawImageTriangles(ui::UiAssetKey key, bool material, Span<const ScreenVertex> vertices,
+                            ui::PaintBlend blend) noexcept;
+    // options의 글꼴을 이 canvas가 읽는다. null이면 UI 글꼴 서비스가 그리는 글꼴이다.
+    ScreenCanvasFont* FontOf(const ScreenTextOptions& options) noexcept;
+    // 글을 font.layout에 놓는다. 그릴 수 있으면 참이다.
+    bool LayText(ScreenCanvasFont& font, StringView text,
+                 const ScreenTextOptions& options) noexcept;
+    // 놓은 글이 쓰는 페이지를 찾는다. 모두 준비되었으면 참이다.
+    bool FindPages(ScreenCanvasFont& font) noexcept;
+    // margin은 거리장 글자의 칸을 사방으로 넓히는 픽셀 수다.
+    void DrawQuads(const ScreenCanvasFont& font, Vec2 position, LinearColor color,
+                   const ui::PaintDistanceField& field, float margin) noexcept;
+    void DrawPrebakedText(ScreenCanvasFont& font, StringView text, Vec2 position,
+                          const ScreenTextOptions& options) noexcept;
     void DrawImage(ui::UiAssetKey key, bool material, const Box2<float>& rect,
                    const ScreenImageOptions& options) noexcept;
+    void PaintImage(ui::UiAssetKey key, bool material, const Box2<float>& rect,
+                    const ScreenImageOptions& options) noexcept;
     void DrawStroke(Span<const Vec2> points, LinearColor color, float thickness,
                     float dashLength) noexcept;
 
@@ -169,6 +249,8 @@ private:
     ui::AffineTransform2D transform_{};
     ErrorCode error_ = ErrorCode::None;
     uint32 hidden_ = 0;
+    // 눌림 영역을 자르는 자리의 번호다(ScreenHitList).
+    uint32 clip_ = 0;
 };
 
 } // namespace rocks

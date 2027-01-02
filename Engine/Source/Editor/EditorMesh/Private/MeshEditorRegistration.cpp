@@ -97,7 +97,16 @@ MeshEditorKindRow MeshEditorRowOf(MeshEditorKind kind) noexcept {
 } // namespace
 
 MeshEditorRegistration::MeshEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), collisionWorker_(allocator), windows_(allocator) {
+    : allocator_(allocator), collisionWorker_(allocator), windows_(allocator),
+      meshExtensions_(allocator) {
+    meshExtensions_.SetOnRemoved(
+        Delegate<void(uint64)>::CreateLambda([this](uint64 handle) noexcept {
+            for (const WeakPtr<MeshEditorWindow>& weak : windows_) {
+                if (const SharedPtr<MeshEditorWindow> window = weak.Lock()) {
+                    window->RemoveExtension(handle);
+                }
+            }
+        }));
 }
 
 MeshEditorRegistration::~MeshEditorRegistration() noexcept {
@@ -333,7 +342,8 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
              .settingsServices = settingsServices_,
              .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_,
              .collisionWorker = &collisionWorker_,
-             .relatedAssets = relatedAssets_});
+             .relatedAssets = relatedAssets_,
+             .meshExtensions = &meshExtensions_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
@@ -395,6 +405,25 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
             return live ? live->AskBeforeClose(Move(reply))
                         : Result<void>::Failure(ErrorCode::NotReady);
         });
+
+    if (!window.Value()->Extensions().IsEmpty()) {
+        content.confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+            [weak](AssetEditorCloseReply&& reply) noexcept {
+                const SharedPtr<MeshEditorWindow> live = weak.Lock();
+                auto ready =
+                    live ? live->PrepareSave() : Result<void>::Failure(ErrorCode::NotReady);
+                if (ready) {
+                    reply.ExecuteIfBound(true);
+                }
+
+                return ready;
+            });
+        content.saveEnded = Delegate<void(bool)>::CreateLambda([weak](bool) noexcept {
+            if (const SharedPtr<MeshEditorWindow> live = weak.Lock()) {
+                live->FinishSave();
+            }
+        });
+    }
 
     return Result<AssetEditorContent>::Success(Move(content));
 }

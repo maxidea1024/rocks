@@ -744,7 +744,7 @@ hb_ft_get_glyph_h_kerning (hb_font_t *font,
 #endif
 
 static bool
-hb_ft_is_colr_glyph (hb_font_t *font,
+hb_ft_is_colr_glyph (hb_font_t *font HB_UNUSED,
 		     void *font_data,
 		     hb_codepoint_t gid)
 {
@@ -755,7 +755,7 @@ hb_ft_is_colr_glyph (hb_font_t *font,
 
 
   /* COLRv1 */
-  FT_OpaquePaint paint = {0};
+  FT_OpaquePaint paint = {};
   if (FT_Get_Color_Glyph_Paint (ft_face, gid,
 			        FT_COLOR_NO_ROOT_TRANSFORM,
 			        &paint))
@@ -1624,13 +1624,13 @@ hb_ft_font_create_referenced (FT_Face ft_face)
 }
 
 
-static void * _hb_ft_alloc (FT_Memory memory, long size)
+static void * _hb_ft_alloc (FT_Memory memory HB_UNUSED, long size)
 { return hb_malloc (size); }
 
-static void _hb_ft_free (FT_Memory memory, void *block)
+static void _hb_ft_free (FT_Memory memory HB_UNUSED, void *block)
 { hb_free (block); }
 
-static void * _hb_ft_realloc (FT_Memory memory, long cur_size, long new_size, void *block)
+static void * _hb_ft_realloc (FT_Memory memory HB_UNUSED, long cur_size HB_UNUSED, long new_size, void *block)
 { return hb_realloc (block, new_size); }
 
 static FT_MemoryRec_ m =

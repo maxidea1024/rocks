@@ -216,7 +216,7 @@ void EnableKeyBindingsFile(Allocator& allocator, EditorCommands& commands) noexc
 }
 
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
-int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
+int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::FontText& font,
                  ShellSceneRendering& scenes, ShellTexturePreview& textures,
                  ShellExtensions& extensions, AssetKindRegistry& kinds, MenuRegistry& menus,
                  EditorCommands& commands, const ShellCommandSets& shellCommands,
@@ -426,7 +426,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        args.previewTextService);
     tryout.SetScreen(&scenes, &tryoutViewports);
     // 게임 글자의 셰이퍼는 장면 연결이 준다(53.5a절). 연결이 서지 못하면 셸의 셰이퍼로 그린다.
-    tryout.SetGameUi({.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper},
+    tryout.SetGameUi({.renderer = &renderer,
+                      .laneRenderer = &renderer,
+                      .vectorImages = &icons,
+                      .shaper = labelShaper},
                      &sceneConnection);
     if (auto named =
             tryout.SetWindowNames(args.projectName, graphics::BackendName(args.graphicsBackend));

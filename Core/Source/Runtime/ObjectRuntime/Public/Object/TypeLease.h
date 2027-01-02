@@ -39,7 +39,8 @@ public:
         return record_ == nullptr;
     }
 
-    // struct 스키마다(base 없음, id·version·name·fields·flags — flags는 TypeFlags::Atomic만).
+    // struct 스키마다(base 없음, id·version·name·fields·flags — flags는 TypeFlags::Atomic과
+    // NetInput만).
     const TypeSchema& Schema() const noexcept;
     const RuntimeStructOps& StructOps() const noexcept;
 

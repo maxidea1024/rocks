@@ -420,8 +420,9 @@ void Controller::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
 
 PlayerController::PlayerController(Allocator& allocator) noexcept
     : Controller(allocator), streamingSourceShapes(allocator), clickKeys(allocator),
-      inputInterceptors_(allocator), actionInput_(allocator), actionBindings_(allocator),
-      haptics_(allocator), inputAssets_(allocator), inputStack_(allocator), inputLayers_(allocator),
+      inputInterceptors_(allocator), screenKeys_(allocator), takenKeys_(allocator),
+      actionInput_(allocator), actionBindings_(allocator), haptics_(allocator),
+      inputAssets_(allocator), inputStack_(allocator), inputLayers_(allocator),
       stackConsumed_(allocator), actorComponents_(allocator), controllerComponents_(allocator),
       tickedComponents_(allocator) {
     wantsPlayerState = true;
