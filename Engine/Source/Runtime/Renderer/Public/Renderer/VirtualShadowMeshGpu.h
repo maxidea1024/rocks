@@ -36,7 +36,7 @@ ROCKS_RENDERER_API uint32 VirtualShadowMeshItemLimit(const graphics::DeviceLimit
 
 // 화면 하나의 입력이다. 모두 이 그래프의 것이다.
 struct VirtualShadowMeshViewInputs {
-    // VirtualShadowMeshDraws::View의 결과다. 후보가 비어 있지 않아야 한다.
+    // VirtualShadowMeshDraws::View의 결과다. HasWork가 참이어야 한다.
     VirtualShadowMeshDrawView draws;
     // 그리기마다 하나다.
     Span<const VirtualShadowMeshTemplate> templates;

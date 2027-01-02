@@ -1,4 +1,5 @@
 #include "VirtualShadowLocalMaskScene.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
@@ -73,7 +74,7 @@ void VirtualShadowLocalMaskScene::BuildMapLights() noexcept {
 }
 
 bool VirtualShadowLocalMaskScene::BuildMaps() noexcept {
-    maps_.Begin(render::VirtualShadowSettings{});
+    maps_.Begin(PlainVirtualShadowSettings());
     for (uint32 index = 0; index < MapLights; ++index) {
         // 표에 없는 또렷한 mip을 바라는 화소도 생기게 첫 mip을 여러 가지로 둔다.
         auto added = maps_.AddLocalLight(index, mapLights_[index], world_.Next(0.0f, 5.5f),

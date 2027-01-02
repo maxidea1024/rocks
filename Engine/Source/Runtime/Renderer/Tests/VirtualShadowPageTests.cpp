@@ -1,3 +1,5 @@
+#include "VirtualShadowTestSettings.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -50,7 +52,7 @@ RenderLightDesc Lamp(const Vec3d& position) noexcept {
 
 // 단계가 적은 설정이다. 표가 작아 임의 시험을 빨리 돌린다.
 VirtualShadowSettings SmallSettings() noexcept {
-    VirtualShadowSettings settings;
+    VirtualShadowSettings settings = PlainVirtualShadowSettings();
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
     return settings;

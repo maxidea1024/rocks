@@ -93,16 +93,7 @@ private:
         rocks::uint32 blocked = 0;
     };
 
-    enum class Reach : rocks::uint8 {
-        No,
-        Yes,
-        Uncertain
-    };
-
     void ComputePixel(const Settings& settings, const rocks::IntVec2& pixel) noexcept;
-    // 광원이 화소를 비추는가다.
-    Reach Receives(rocks::uint32 light,
-                   const VirtualShadowMaskReceiver::Surface& surface) const noexcept;
     void ComputeSlot(const Settings& settings, const rocks::IntVec2& pixel, rocks::uint32 slot,
                      rocks::uint32 light, VirtualShadowMaskReceiver::Surface surface) noexcept;
     Traced Trace(const Settings& settings, const rocks::IntVec2& pixel, rocks::uint32 slot,

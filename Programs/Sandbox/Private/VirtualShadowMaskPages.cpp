@@ -17,10 +17,27 @@ constexpr uint32 PoolTexels = VirtualShadowMaskPages::PoolRowPages * VirtualShad
 constexpr uint32 PoolPages =
     VirtualShadowMaskPages::PoolRowPages * VirtualShadowMaskPages::PoolRowPages;
 
+// 풀의 페이지가 번갈아 갖는 상태다: 그리지 않음, 움직이는 물체를 그림, 두 층을 그림, 정적 층을
+// 복사만 함.
+constexpr uint32 DrawKinds = 4;
+constexpr uint32 DrawBits[DrawKinds] = {
+    0, VirtualShadowTableDrawDynamic, VirtualShadowTableDrawDynamic | VirtualShadowTableDrawStatic,
+    VirtualShadowTableDrawDynamic};
+
+bool UsesStaticLayer(usize map) noexcept {
+    return map % 3 != 0;
+}
+
+uint32 SlotOf(uint32 cell) noexcept {
+    return ((cell >> VirtualShadowTablePageYShift) & VirtualShadowTablePageMask) *
+               VirtualShadowMaskPages::PoolRowPages +
+           ((cell >> VirtualShadowTablePageXShift) & VirtualShadowTablePageMask);
+}
+
 } // namespace virtual_shadow_mask_pages
 
 VirtualShadowMaskPages::VirtualShadowMaskPages(Allocator& allocator) noexcept
-    : words_(allocator), depths_(allocator) {
+    : words_(allocator), depths_(allocator), records_(allocator) {
 }
 
 bool VirtualShadowMaskPages::Begin(const render::VirtualShadowMapList& maps,
@@ -162,6 +179,62 @@ void VirtualShadowMaskPages::LinkMips(uint32 map) noexcept {
             }
         }
     }
+}
+
+bool VirtualShadowMaskPages::CopyWithDraws(VirtualShadowMaskPages& out) const noexcept {
+    using namespace virtual_shadow_mask_pages;
+    out.maps_ = maps_;
+    out.world_ = world_;
+    out.pageCount_ = pageCount_;
+    out.words_.Clear();
+    out.depths_.Clear();
+    out.records_.Clear();
+    if (!out.words_.TryAppend(words_.View()) || !out.depths_.TryAppend(depths_.View()) ||
+        !out.records_.TryResize(usize{PoolPages} * VirtualShadowRecordWords)) {
+        return false;
+    }
+
+    const usize tableWords = maps_->Blocks().Size() * VirtualShadowBlockCells;
+    for (usize index = 0; index < tableWords; ++index) {
+        uint32& cell = out.words_[index];
+        if ((cell & VirtualShadowTableHere) != 0) {
+            cell |= DrawBits[SlotOf(cell) % DrawKinds];
+        }
+    }
+
+    // 정적 층을 쓰는 맵을 시험이 정한다. 판마다 광원을 바꿔, 이어서 몇 번 바뀐 광원의 맵에는 정적
+    // 층이 없다.
+    for (usize map = 0; map < maps_->Maps().Size(); ++map) {
+        uint32& flags =
+            out.words_[tableWords + map * VirtualShadowMapWords + VirtualShadowMapFlags];
+        flags = UsesStaticLayer(map) ? flags | VirtualShadowMapStaticLayer
+                                     : flags & ~VirtualShadowMapStaticLayer;
+    }
+
+    // 기록의 다른 bit를 잘못 읽으면 드러나게 나머지를 채운다.
+    for (uint32 slot = 0; slot < PoolPages; ++slot) {
+        out.records_[usize{slot} * VirtualShadowRecordWords + VirtualShadowRecordState] =
+            slot % DrawKinds == DrawKinds - 1 ? VirtualShadowDynamicClean
+                                              : ~VirtualShadowDynamicClean;
+    }
+
+    return true;
+}
+
+VirtualShadowMaskPages::Draw VirtualShadowMaskPages::DrawOf(uint32 map, uint32 mip,
+                                                            const IntVec2& page) const noexcept {
+    using namespace virtual_shadow_mask_pages;
+    const uint32 kind = SlotOf(words_[CellOf(map, mip, page)]) % DrawKinds;
+    if (kind == 0) {
+        return Draw::Kept;
+    }
+
+    // 정적 층이 없으면 움직이는 물체의 층이 전부다.
+    if (kind == 2 || !UsesStaticLayer(map)) {
+        return Draw::Redrawn;
+    }
+
+    return kind == 1 ? Draw::Moving : Draw::Kept;
 }
 
 render::virtual_shadow_rays::Page VirtualShadowMaskPages::Find(uint32 map, uint32 mip,

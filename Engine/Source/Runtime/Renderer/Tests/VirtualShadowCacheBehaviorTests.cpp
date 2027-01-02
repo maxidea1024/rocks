@@ -355,21 +355,80 @@ TEST(VirtualShadowCacheBehavior_GroupSlots) {
     CHECK(bench.state.Changes()[1].extent.x < 5100.0f);
 }
 
-// 거리로 자리를 자르는 묶음은 카메라가 움직이면 그림자가 달라진다. 정점의 움직임이 아니므로 Rigid와
-// Static에서도 동적 층에 둔다.
-TEST(VirtualShadowCacheBehavior_GroupsCutByDistanceStayDynamic) {
+// 거리로 자리를 자르는 묶음도 정적 층에 둔다. 카메라가 경계를 지나는 것은 알리지 않고(UE와 같다),
+// 거리나 그 배율을 바꾸면 묶음을 다시 그린다.
+TEST(VirtualShadowCacheBehavior_GroupsCutByDistanceAreCached) {
     StateBench bench;
+    constexpr Behavior Kinds[] = {Behavior::Auto, Behavior::Rigid, Behavior::Static};
+    constexpr uint32 KindCount = 3;
+    RenderInstanceGroupValues values = renderer_test::GroupValues(4);
+    values.fadeEndDistance = 1200.0f;
+    REQUIRE(bench.scene.ready && bench.AddScreen(0.0) && bench.readers.TryPushBack(0u));
+    for (uint32 row = 0; row < KindCount; ++row) {
+        REQUIRE(bench.AddGroupWith(row, Kinds[row], values));
+    }
+
+    // 자르지 않는 묶음과 늘 다시 그리는 묶음이다.
+    REQUIRE(bench.AddGroupWith(KindCount, Behavior::Auto, renderer_test::GroupValues(4)));
+    REQUIRE(bench.AddGroupWith(KindCount + 1, Behavior::Always, values) && bench.Update());
+    const auto isCached = [&bench]() noexcept {
+        bool cached = !bench.state.IsStatic(KindCount + 1) && bench.state.Deforms(KindCount + 1);
+        for (uint32 row = 0; row <= KindCount; ++row) {
+            cached = cached && bench.state.IsStatic(row) && !bench.state.Deforms(row);
+        }
+
+        return cached;
+    };
+    const auto coversGroup = [](const VirtualShadowChange& change, uint32 row) noexcept {
+        return change.touchesStatic && change.localLights &&
+               Covers(change, Vec3d(-50.0, 1000.0 * row - 50.0, -50.0),
+                      Vec3d(1550.0, 1000.0 * row + 50.0, 50.0));
+    };
+    CHECK(isCached());
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+
+    // 처음에는 x가 0–1000인 자리가, 옮긴 뒤에는 500–1500인 자리가 거리 안이다.
+    bench.screens[0].view.cameraLocation = Vec3d(1500.0, 0.0, 0.0);
+    REQUIRE(bench.Rest(1));
+    CHECK(bench.state.Changes().IsEmpty() && isCached());
+
+    values.fadeEndDistance = 1300.0f;
+    for (uint32 row = 0; row < KindCount; ++row) {
+        renderer_test::GroupUpdate update(bench.scene.allocator, renderer_test::InstanceId(row),
+                                          values);
+        REQUIRE(bench.scene.Apply(renderer_test::GroupChanges(update.View())) && bench.Update());
+        REQUIRE(bench.state.Changes().Size() == 1);
+        CHECK(coversGroup(bench.state.Changes()[0], row) && isCached());
+        REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+    }
+
+    // 자르지 않는 묶음은 배율을 보지 않는다.
+    bench.scene.scene.SetViewDistanceScale(0.5);
+    REQUIRE(bench.Rest(1) && bench.state.Changes().Size() == KindCount);
+    for (uint32 row = 0; row < KindCount; ++row) {
+        CHECK(coversGroup(bench.state.Changes()[row], row));
+    }
+
+    CHECK(isCached());
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+}
+
+// 거리로 자르는 묶음의 층도 다른 물체처럼 WPO가 정한다. 거리로 꺼지면 단계마다 나뉘고, 꺼지지
+// 않으면 늘 동적이다.
+TEST(VirtualShadowCacheBehavior_CutGroupsFollowTheirWorldOffsets) {
+    StateBench bench;
+    const RenderMaterialId waving = PolyteSceneBench::WorldOffsetId;
     RenderInstanceGroupValues values = renderer_test::GroupValues(4);
     values.fadeEndDistance = 3000.0f;
     REQUIRE(bench.scene.ready);
-    for (uint32 index = 0; index < 2; ++index) {
-        REQUIRE(bench.AddGroupWith(index, StillBehaviors[index], values));
-    }
-
-    REQUIRE(bench.Update() && bench.Rest(VirtualShadowStillUpdates + 1));
-    for (uint32 row = 0; row < 2; ++row) {
-        CHECK(!bench.state.IsStatic(row) && bench.state.Deforms(row));
-    }
+    REQUIRE(bench.AddGroupWith(0, Behavior::Auto, values, &waving, 2000.0));
+    REQUIRE(bench.AddGroupWith(1, Behavior::Auto, values, &waving));
+    REQUIRE(bench.AddGroupWith(2, Behavior::Rigid, values, &waving) && bench.Update());
+    CHECK(bench.state.IsStatic(0) && bench.state.Deforms(0) && bench.state.IsOffsetByDistance(0));
+    CHECK(!bench.state.IsStatic(1) && bench.state.Deforms(1) && !bench.state.IsOffsetByDistance(1));
+    CHECK(bench.state.IsStatic(2) && !bench.state.Deforms(2) && !bench.state.IsOffsetByDistance(2));
+    REQUIRE(bench.Rest(VirtualShadowStillUpdates + 1));
+    CHECK(bench.state.IsStatic(0) && !bench.state.IsStatic(1) && bench.state.IsStatic(2));
 }
 
 // 그리는 거리는 넓힌 상자가 아니라 지금 자리로 잰다.

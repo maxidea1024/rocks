@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "DistanceFieldSceneBench.h"
 #include "InstanceGroupBench.h"
 #include "RendererTestInstances.h"
@@ -369,7 +369,7 @@ TEST(DistanceFieldInstances_ResyncAfterMissedApplies) {
 
 // 객체 수의 상한을 넘으면 앞의 것만 두고 한 번 알린다.
 TEST(DistanceFieldInstances_StopAtTheObjectLimit) {
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     Bench bench(1024, 3);
     REQUIRE(bench.ready && AddLine(bench, 0, 5) && AddLine(bench, 1, 2, 2000.0));

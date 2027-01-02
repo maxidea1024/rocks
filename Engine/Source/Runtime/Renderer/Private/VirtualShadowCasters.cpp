@@ -75,7 +75,7 @@ VirtualShadowCasters::VirtualShadowCasters(Allocator& allocator, const RenderSce
                                            const VirtualShadowSceneState& state) noexcept
     : allocator_(&allocator), scene_(&scene), source_(&polyte), state_(&state), rows_(allocator),
       groupRows_(allocator), chunks_(allocator), chunkMaps_(allocator), polyteRows_(allocator),
-      polyteCasters_(allocator), meshRows_(allocator), meshCasters_(allocator),
+      polyteCasters_(allocator), meshRows_(allocator), meshChunks_(allocator),
       terrainRows_(allocator) {
 }
 
@@ -114,12 +114,6 @@ Result<void> VirtualShadowCasters::SelectRows(Span<const VirtualShadowMap> maps,
 Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
     const uint32 row = entry.row;
     const RowInstances drawn(*scene_, source_->GetGpuScene(), &chunks_, row, 0, false);
-    Array<VirtualShadowCaster>& out = entry.polyte ? polyteCasters_ : meshCasters_;
-    if (auto reserved = out.TryEnsureCapacity(out.Size() + drawn.Count(InstanceFacing::Any));
-        !reserved) {
-        return reserved;
-    }
-
     // 그림자만 양면으로 드리우는 물체는 섹션의 단면을 무시한다(ShadowCasterLists와 같다). 보통
     // 메시는 컬 방향이 그리기에 있다.
     const bool twoSided =
@@ -131,15 +125,51 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
         (state_->IsStatic(row) ? polyte_layout::PolyteDrawsStatic : 0u) |
         (state_->Deforms(row) ? polyte_layout::PolyteDeforms : 0u) |
         (state_->IsOffsetByDistance(row) ? polyte_layout::PolyteOffsetByDistance : 0u);
-    const VisibleInstanceGroup* const group = chunks_.Find(row);
-    const auto append = [&](InstanceFacing facing) noexcept {
-        const usize first = out.Size();
-        // 인스턴스는 chunk 번호의 차례로 온다.
-        usize at = group != nullptr ? group->firstChunk : 0;
-        drawn.ForEach(facing, [&](uint32 gpuRow, bool) noexcept {
+    return entry.polyte ? AppendPolyte(entry, drawn, flags) : AppendMesh(entry, drawn, flags);
+}
+
+Result<void> VirtualShadowCasters::AppendPolyte(const Row& entry, const RowInstances& drawn,
+                                                uint32 flags) noexcept {
+    const usize first = polyteCasters_.Size();
+    if (auto reserved = polyteCasters_.TryEnsureCapacity(first + drawn.Count(InstanceFacing::Any));
+        !reserved) {
+        return reserved;
+    }
+
+    // 인스턴스는 chunk 번호의 차례로 온다.
+    const VisibleInstanceGroup* const group = chunks_.Find(entry.row);
+    usize at = group != nullptr ? group->firstChunk : 0;
+    drawn.ForEach([&](uint32 gpuRow, bool) noexcept {
+        uint32 maps = entry.maps;
+        if (group != nullptr) {
+            const uint32 chunk = (gpuRow - drawn.FirstRow()) / InstanceChunkSlots;
+            while (chunks_.chunks[at].chunk != chunk) {
+                ++at;
+            }
+
+            maps = chunkMaps_[at];
+        }
+
+        (void)polyteCasters_.TryPushBack(VirtualShadowCaster{gpuRow | flags, maps});
+    });
+    if (polyteCasters_.Size() == first) {
+        return Result<void>::Success();
+    }
+
+    hasDeforming_ = hasDeforming_ || (flags & polyte_layout::PolyteDeforms) != 0;
+    return polyteRows_.TryPushBack(entry.row);
+}
+
+Result<void> VirtualShadowCasters::AppendMesh(const Row& entry, const RowInstances& drawn,
+                                              uint32 flags) noexcept {
+    const VisibleInstanceGroup* const group = chunks_.Find(entry.row);
+    const usize first = meshChunks_.Size();
+    usize at = group != nullptr ? group->firstChunk : 0;
+    Result<void> status = Result<void>::Success();
+    drawn.ForEachChunk(
+        [&](uint32 chunk, uint32 firstGpuRow, uint64 upright, uint64 mirrored) noexcept {
             uint32 maps = entry.maps;
             if (group != nullptr) {
-                const uint32 chunk = (gpuRow - drawn.FirstRow()) / InstanceChunkSlots;
                 while (chunks_.chunks[at].chunk != chunk) {
                     ++at;
                 }
@@ -147,25 +177,19 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
                 maps = chunkMaps_[at];
             }
 
-            (void)out.TryPushBack(VirtualShadowCaster{gpuRow | flags, maps});
+            if (status) {
+                status = meshChunks_.TryPushBack(
+                    VirtualShadowMeshChunk{firstGpuRow, chunk, maps, upright, mirrored});
+            }
         });
-        hasDeforming_ =
-            hasDeforming_ || (out.Size() != first && (flags & polyte_layout::PolyteDeforms) != 0);
-        return static_cast<uint32>(out.Size() - first);
-    };
-    if (entry.polyte) {
-        return append(InstanceFacing::Any) == 0 ? Result<void>::Success()
-                                                : polyteRows_.TryPushBack(row);
+    const usize count = meshChunks_.Size() - first;
+    if (!status || count == 0) {
+        return status;
     }
 
-    VirtualShadowMeshRow mesh;
-    mesh.row = row;
-    mesh.first = static_cast<uint32>(out.Size());
-    mesh.firstGpuRow = drawn.FirstRow();
-    mesh.upright = append(InstanceFacing::Upright);
-    mesh.mirrored = append(InstanceFacing::Mirrored);
-    return mesh.upright + mesh.mirrored == 0 ? Result<void>::Success()
-                                             : meshRows_.TryPushBack(mesh);
+    hasDeforming_ = hasDeforming_ || (flags & polyte_layout::PolyteDeforms) != 0;
+    return meshRows_.TryPushBack(VirtualShadowMeshRow{entry.row, flags, static_cast<uint32>(first),
+                                                      static_cast<uint32>(count)});
 }
 
 Result<void> VirtualShadowCasters::SelectTerrain(Span<const VirtualShadowMap> maps,
@@ -215,7 +239,7 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
     polyteRows_.Clear();
     polyteCasters_.Clear();
     meshRows_.Clear();
-    meshCasters_.Clear();
+    meshChunks_.Clear();
     terrainRows_.Clear();
     hasDeforming_ = false;
     Result<void> status = SelectRows(maps, rules, rows);
@@ -236,7 +260,7 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
         polyteRows_.Clear();
         polyteCasters_.Clear();
         meshRows_.Clear();
-        meshCasters_.Clear();
+        meshChunks_.Clear();
         terrainRows_.Clear();
     }
 

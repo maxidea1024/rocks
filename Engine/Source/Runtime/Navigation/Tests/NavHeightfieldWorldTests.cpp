@@ -479,9 +479,9 @@ TEST(NavHeightfieldWorld_EditAndUndoNotify) {
 }
 #endif
 
-TEST(NavHeightfieldWorld_ModifiersOnlyFreezes) {
-    // DynamicModifiersOnly는 heightfield를 고정한다. 샘플을 바꿔도 그대로이고, 막는 volume을 놓아
-    // tile을 다시 지으면 고정한 샘플(채우기 포함)으로 짓는다.
+TEST(NavHeightfieldWorld_ModifiersOnlyKeepsSamples) {
+    // DynamicModifiersOnly는 시작할 때의 표면에서 다시 짓는다. 샘플을 바꿔도 그대로이고, 채우기를
+    // 막는 volume을 실행 중에 놓아도 이미 채운 아래는 비지 않는다(14.5절).
     FieldWorld fixture(ModifiersOnlyLayer);
     REQUIRE(fixture.registered);
     REQUIRE(fixture.world->Initialize());
@@ -495,9 +495,6 @@ TEST(NavHeightfieldWorld_ModifiersOnlyFreezes) {
     REQUIRE(fixture.AddBounds());
     REQUIRE(fixture.world->BeginPlay());
     NavigationWorldSubsystem& navigation = fixture.Navigation();
-    CHECK(navigation.FrozenHeightfieldCount() == 1u);
-    CHECK(navigation.FrozenStoredHeightfieldCount() == 1u);
-    CHECK(navigation.FrozenIndexCount() > 0u);
     CHECK(!fixture.HasNavAt(Center));
 
     REQUIRE(fixture.Edit<NavFieldComponent>(
@@ -516,10 +513,9 @@ TEST(NavHeightfieldWorld_ModifiersOnlyFreezes) {
     }));
     REQUIRE(fixture.SettleTiles());
     CHECK(navigation.TileRebuildCount() > 0u);
-    CHECK(fixture.HasNavAt(Center));
+    CHECK(!fixture.HasNavAt(Center));
     CHECK(fixture.HasNavAt(Vec3d(0.0, 0.0, UpperHeight)));
     CHECK(!fixture.HasNavAt(Vec3d(2000.0, 2000.0, 0.0)));
-    CHECK(navigation.FrozenHeightfieldCount() == 1u);
 }
 
 } // namespace rocks::test::nav_heightfield_world_tests_file

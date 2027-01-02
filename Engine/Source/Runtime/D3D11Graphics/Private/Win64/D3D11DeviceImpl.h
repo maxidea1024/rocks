@@ -13,6 +13,7 @@
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PipelineCompileScope.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/StagingPool.h>
 #include <Graphics/SubstituteTextures.h>
@@ -215,7 +216,8 @@ struct Retired {
     bool pending = false;
 };
 
-// ring에 자리가 없어 따로 잡은 업로드 원본 메모리다. 그 업로드 묶음의 fence 뒤에 놓는다.
+// ring에 자리가 없어 따로 잡은 업로드 원본 메모리와, ring을 키우며 놓은 옛 메모리다. 그 업로드
+// 묶음의 fence 뒤에 놓는다.
 struct DedicatedUpload {
     void* memory = nullptr;
     uint64 fenceValue = 0;
@@ -227,8 +229,10 @@ struct UploadOp {
     enum class Kind : uint8 {
         // UpdateSubresource(destination, subresource, box, source, rowPitch, depthPitch)
         Update,
-        // CopySubresourceRegion(destination, subresource, copySource, sourceSubresource, box) —
-        // 깊이·비디오 staging 업로드와 readback(hasBox면 원본 구간 — 3D의 깊이 면, 버퍼 구간)
+        // CopySubresourceRegion(destination, subresource, destinationX, copySource,
+        // sourceSubresource, box) —
+        // 깊이·비디오 staging 업로드와 readback, 버퍼끼리의 복사(hasBox면 원본 구간 — 3D의 깊이 면,
+        // 버퍼 구간)
         CopyRegion
     };
 
@@ -238,6 +242,8 @@ struct UploadOp {
     ID3D11Resource* copySource = nullptr;
     uint32 subresource = 0;
     uint32 sourceSubresource = 0;
+    // CopyRegion 대상 버퍼의 시작 byte다.
+    uint32 destinationX = 0;
     bool hasBox = false;
     D3D11_BOX box = {};
     const uint8* source = nullptr;
@@ -314,6 +320,7 @@ public:
     Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
+    Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
                                         Span<const uint8> pixels) noexcept override;
     Result<PipelineHandle> CreatePipeline(const PipelineDesc& desc) noexcept override;
@@ -365,6 +372,9 @@ public:
     Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                  TextureHandle source, uint32 sourceMip,
                                  uint32 mipCount) noexcept override;
+    Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                        BufferHandle source, uint64 sourceOffset,
+                                        uint64 size) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -560,6 +570,12 @@ private:
         return Result<T>::Failure(failed.Error());
     }
 
+    // 지금 실패 문구를 적을 곳이다. 문맥이 걸린 파이프라인 만들기면 그 호출의 문구고, 아니면
+    // lastError_다.
+    String& ErrorText() noexcept {
+        return compiles_.ErrorText(lastError_);
+    }
+
     // 정점 셰이더 입력 대조 실패를 남기고 InvalidArgument를 돌려준다.
     Result<void> Reject(const Diagnostic& message) noexcept;
 
@@ -574,7 +590,7 @@ private:
         message.Text("pixel format ")
             .Text(PixelFormatName(format))
             .Text(" is not supported for this use by the D3D11 device");
-        auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+        auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
         (void)assigned;
         return Result<T>::Failure(ErrorCode::Unsupported);
     }
@@ -680,6 +696,10 @@ private:
 
     // --- 업로드(D3D11Upload.cpp) ---
 
+    // 업로드 ring을 size byte가 들어갈 때까지 두 배씩 키운다(잠금 안). 옛 버퍼는 그것을 읽는
+    // 업로드의 fence 뒤에 놓는다. 상한에 닿았거나, size가 상한보다 크거나, 메모리를 얻지 못하면
+    // false이고 ring은 그대로다.
+    bool GrowUploadRing(uint64 size) noexcept;
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> PushUpload(const UploadOp& op) noexcept;
     void DropPendingWithoutRecords() noexcept;
@@ -756,8 +776,8 @@ private:
     dxgi::DisplayQuery displays_;
     ComRef<ID3D11Device5> device_;
     ComRef<ID3D11DeviceContext4> immediate_;
-    // 프레임 기록 context다(소유 스레드 전용).
-    ComRef<ID3D11DeviceContext> deferred_;
+    // 프레임 기록 context다(소유 스레드 전용). DiscardView를 쓰므로 11.1의 것이다.
+    ComRef<ID3D11DeviceContext1> deferred_;
     ComRef<ID3DUserDefinedAnnotation> annotation_;
     ComRef<ID3D11InfoQueue> infoQueue_;
     ComRef<IDXGIInfoQueue> dxgiInfoQueue_;
@@ -843,6 +863,8 @@ private:
     // (concurrentResourceCreation) 자원 표·업로드 기록·회수 목록을 만지는 모든 호출이 잡는다. fence
     // API는 잡지 않는다.
     mutable platform::Mutex gate_;
+    // 파이프라인을 만드는 동안의 상태다(gate_가 지킨다).
+    PipelineCompileState compiles_;
     // 업로드 ring(GX8): 시스템 메모리 하나를 UploadRingAllocator가 나눠 준다.
     UploadRingAllocator ring_;
     uint8* ringData_ = nullptr;

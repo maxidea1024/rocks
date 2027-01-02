@@ -657,8 +657,8 @@ TEST(NavStreamedLevel_CellLinksWaitForTheirOwner) {
     CHECK(warnings.Count() == 0u);
 }
 
-// 바뀜이 맵 전체를 덮어도 올라오지 않은 셀의 좌표는 짓지 않는다. 저장할 때 비어 있던 좌표는 짓고,
-// 그 tile은 주 Level이 내려가면 지워진다. 주 맵이 다시 오지 않으므로 미상주로 두지 않는다.
+// 바뀜이 맵 전체를 덮어도 올라오지 않은 셀의 좌표는 짓지 않는다. 저장할 때 비어 있던 좌표도 표면이
+// 셀에 있으므로 같고, 셀이 오르면 짓는다. 주 Level이 내려가면 미상주로 두지 않는다.
 TEST(NavStreamedLevel_ModifiersOnlySkipsCellsThatAreNotLoaded) {
     const SplitLevel split = HoledFloor();
     REQUIRE(split.ready);
@@ -672,9 +672,10 @@ TEST(NavStreamedLevel_ModifiersOnlySkipsCellsThatAreNotLoaded) {
     CHECK(!HasFloorAt(navigation, CenterPoint));
     REQUIRE(TouchWholeFloor(fixture));
     REQUIRE(SettleTiles(fixture));
-    CHECK(HasFloorAt(navigation, CenterPoint));
+    CHECK(!HasFloorAt(navigation, CenterPoint));
     CHECK(!HasFloorAt(navigation, RingPoint));
     CHECK(UnloadedCount(navigation, split) == split.TileCount());
+    REQUIRE(split.CellAt(CenterPoint) == split.CellAt(RingPoint));
 
     // 셀이 오르면 저장한 tile이 보이고, 그 뒤의 바뀜은 그 tile도 다시 짓는다.
     const ObjectHandle level = AdoptCellOf(fixture, split, split.CellAt(RingPoint));
@@ -683,6 +684,7 @@ TEST(NavStreamedLevel_ModifiersOnlySkipsCellsThatAreNotLoaded) {
     REQUIRE(!fixture.AddHole(RingPoint).IsNull());
     REQUIRE(SettleTiles(fixture));
     CHECK(!HasFloorAt(navigation, RingPoint));
+    CHECK(HasFloorAt(navigation, CenterPoint));
 
     REQUIRE(fixture.world->DestroyLevel(level));
     const NavTileCoord center = TileAt(navigation.AgentNavMesh(0), CenterPoint, DefaultTileWidth);

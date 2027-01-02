@@ -12,6 +12,7 @@
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GpuPageAllocator.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PipelineCompileScope.h>
 #include <Graphics/PresentTimeline.h>
 #include <Graphics/SamplerTableCache.h>
 #include <Graphics/SplitTransitionTracker.h>
@@ -40,6 +41,7 @@
 #include "D3D12Caps.h"
 #include "D3D12PacedPresenter.h"
 #include "D3D12PixelFormats.h"
+#include "D3D12ReadbackPool.h"
 #include <Platform/Memory.h>
 
 // D3D12 장치 구현의 선언이다. 정의는 기능별 파일에 나눈다.
@@ -51,6 +53,7 @@
 // - D3D12Frame.cpp: 프레임 시작·제출과 기록(CommandContext)·명시 전이
 // - D3D12Commands.cpp: 패스 attachment·compute·간접 명령·복사·UAV clear·버퍼 상태 추적(GX3·GX4)
 // - D3D12Upload.cpp: 업로드 기록·ring·staging·readback
+// - D3D12ReadbackPool.cpp: 다 읽은 readback 버퍼의 재사용
 // - D3D12Timing.cpp: timestamp·calibration·marker
 // - D3D12Compute.cpp: async compute queue(RG4): queue·fence·기록 저장소·제출·queue 사이 대기
 // - D3D12Transient.cpp: transient heap·placed 자원·aliasing 획득(GX12)
@@ -200,6 +203,10 @@ struct BufferRecord {
     D3D12_GPU_VIRTUAL_ADDRESS address = 0;
     uint64 size = 0;
     BufferDesc desc;
+    // 이 버퍼를 마지막으로 쓴 업로드 기록의 번호(uploadBatch_)와 거기서의 상태다. 지금 기록의
+    // 번호와 다르면 COMMON이다(버퍼는 제출이 끝나면 COMMON으로 돌아온다).
+    uint64 uploadBatch = 0;
+    D3D12_RESOURCE_STATES uploadState = D3D12_RESOURCE_STATE_COMMON;
     // placed 버퍼(CreatePlacedBuffer)면 그 transient heap이다. 메모리는 heap 소유이고, 회수 뒤
     // heap의 placed 수를 줄인다(GX12).
     SlotHandle heap;
@@ -635,6 +642,8 @@ struct ReadbackRecord {
     ComRef<ID3D12Resource> resource;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
     uint64 total = 0;
+    // resource의 크기다(ReadbackBufferPool::SizeFor).
+    uint64 capacity = 0;
     uint64 fenceValue = 0;
     // 빈틈 없는 행 하나의 바이트와 행 수다(블록 형식은 블록 행).
     uint64 rowBytes = 0;
@@ -706,6 +715,7 @@ public:
     // 복사를 기록한다. 소유 스레드의 다음 제출이 실행한다.
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
+    Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept override;
 
     // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation). descriptor는 CPU 전용 SRV
     // heap 칸 하나다(SRV·UAV 모두, GX2 — 그리기 때 shader-visible ring으로 복사한다).
@@ -813,6 +823,9 @@ public:
     Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                  TextureHandle source, uint32 sourceMip,
                                  uint32 mipCount) noexcept override;
+    Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                        BufferHandle source, uint64 sourceOffset,
+                                        uint64 size) noexcept override;
 
     Result<void> UploadTextureFromStaging(TextureHandle handle, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
@@ -955,8 +968,9 @@ private:
     // CreateTextureIn의 잠금 안 본체다. desc는 CheckTextureDesc를 통과한 것이다.
     Result<TextureHandle> CreateTextureLocked(const TextureDesc& desc, Span<const uint8> pixels,
                                               const Placement* placement) noexcept;
+    // zeroed면 초기 데이터 없이 만든다. committed 자원은 런타임이 0으로 채운다.
     Result<BufferHandle> CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
-                                        const Placement* placement) noexcept;
+                                        const Placement* placement, bool zeroed = false) noexcept;
 
     // placement 구간을 확인하고 heap 기록을 돌려준다(잠금 안). heap이 없거나 회수 대기면
     // StaleHandle, 종류가 다르거나 offset이 정렬·범위 밖이면 InvalidArgument다. 성공하면 bytes에
@@ -1108,10 +1122,17 @@ private:
         return Result<T>::Failure(failed.Error());
     }
 
+    // 지금 실패 문구를 적을 곳이다. 문맥이 걸린 파이프라인 만들기면 그 호출의 문구고, 아니면
+    // lastError_다.
+    String& ErrorText() noexcept {
+        return compiles_.ErrorText(lastError_);
+    }
+
     // 인자·능력 실패를 code로 돌려주고 LastError에 message를 남긴다(API 실패가 아니다).
     template <class T>
     Result<T> FailCode(ErrorCode code, const char* message) noexcept {
-        auto assigned = lastError_.TryAssign(StringView(message, platform::CStringLength(message)));
+        auto assigned =
+            ErrorText().TryAssign(StringView(message, platform::CStringLength(message)));
         (void)assigned;
         return Result<T>::Failure(code);
     }
@@ -1123,9 +1144,9 @@ private:
         constexpr const char* Prefix = "pixel format ";
         constexpr const char* Suffix = " is not supported for this use by the D3D12 device";
         const char* name = PixelFormatName(format);
-        auto assigned = lastError_.TryAssign(StringView(Prefix, platform::CStringLength(Prefix)));
-        auto named = lastError_.TryAppend(StringView(name, platform::CStringLength(name)));
-        auto ended = lastError_.TryAppend(StringView(Suffix, platform::CStringLength(Suffix)));
+        auto assigned = ErrorText().TryAssign(StringView(Prefix, platform::CStringLength(Prefix)));
+        auto named = ErrorText().TryAppend(StringView(name, platform::CStringLength(name)));
+        auto ended = ErrorText().TryAppend(StringView(Suffix, platform::CStringLength(Suffix)));
         (void)assigned;
         (void)named;
         (void)ended;
@@ -1139,8 +1160,9 @@ private:
     // 파이프라인 slot 표의 root signature다(ShaderSystem 7.2절 4항 — 파이프라인 layout마다 하나를
     // 캐시한다). 같은 (단계, 범위 종류, register) 목록이면 같은 객체를 돌려준다. 호출자는 gate_를
     // 잡고 있어야 한다.
-    // slot 표의 root 배치(9.11절 5항)와 그 root signature다(캐시). 실패: 예산 계획 실패
-    // InvalidArgument, 직렬화·생성 실패 DependencyFailed.
+    // slot 표의 root 배치(9.11절 5항)와 그 root signature다(캐시). 캐시에 없으면 만드는 동안
+    // 잠금을 놓았다가 다시 쥐므로, 부르는 쪽은 테이블에서 찾은 포인터를 이 호출 너머로 쓰지
+    // 않는다. 실패: 예산 계획 실패 InvalidArgument, 직렬화·생성 실패 DependencyFailed.
     Result<ComRef<ID3D12RootSignature>> RootSignatureFor(const PipelineSlots& slots, bool compute,
                                                          uint32 drawConstantBytes,
                                                          RootLayout& layout) noexcept;
@@ -1299,13 +1321,21 @@ private:
         uint8* data = nullptr;
     };
 
-    // size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 소유 스레드는 쌓인 업로드를
-    // 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나 그래도 없으면 전용
-    // staging을 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
+    // 업로드 ring을 size byte가 들어갈 때까지 두 배씩 키운다(잠금 안). 옛 버퍼는 그것을 읽는
+    // 업로드의 fence 뒤에 놓는다. 상한에 닿았거나, size가 상한보다 크거나, 메모리를 얻지 못하면
+    // false이고 ring은 그대로다.
+    bool GrowUploadRing(uint64 size) noexcept;
+
+    // size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 키운다. 더 키울 수 없으면 소유
+    // 스레드는 쌓인 업로드를 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나
+    // 그래도 없으면 전용 staging을 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
     Result<UploadSpace> StageUpload(uint64 size, uint64 alignment) noexcept;
 
+    // 열린 업로드 기록에서 버퍼를 state(COPY_DEST·COPY_SOURCE)로 쓰기 바로 전에 부른다. 이 기록의
+    // 첫 쓰임은 암묵 승격에 맡기고, 쓰임이 바뀔 때만 전이한다.
+    void UseBufferInUpload(BufferRecord& record, D3D12_RESOURCE_STATES state) noexcept;
     // 버퍼 구간 복사를 업로드 기록에 쌓는다(잠금 안).
-    Result<void> RecordBufferUpload(ID3D12Resource* target, uint64 offset,
+    Result<void> RecordBufferUpload(BufferRecord& target, uint64 offset,
                                     Span<const uint8> data) noexcept;
 
     // footprint 배치의 원본에서 mip 하나의 plane 하나(subresource)로 복사를 기록한다. restore면
@@ -1342,6 +1372,9 @@ private:
     Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
                                                   uint32 layer, ReadbackSource from,
                                                   uint32 plane = 0) noexcept;
+
+    // readback.total을 담을 버퍼를 다시 쓰거나 만들어 readback에 넣는다(잠금 안).
+    Result<void> AcquireReadbackBuffer(ReadbackRecord& readback) noexcept;
 
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
 
@@ -1631,13 +1664,21 @@ private:
     // 있으므로(concurrentResourceCreation) 자원 표·descriptor·업로드 기록·회수 목록을 만지는 모든
     // 호출이 잡는다. fence API는 잡지 않는다.
     mutable platform::Mutex gate_;
+    // 파이프라인을 만드는 동안의 상태다(gate_가 지킨다).
+    PipelineCompileState compiles_;
     SlotArray<ReadbackRecord> readbacks_;
+    ReadbackBufferPool readbackPool_;
+    // 읽기에 새로 만든 버퍼와 다시 쓴 버퍼의 수다(UploadStats).
+    uint64 readbackBuffersCreated_ = 0;
+    uint64 readbackBuffersReused_ = 0;
     UploadRingAllocator ring_;
     ComRef<ID3D12Resource> ringBuffer_;
     uint8* ringData_ = nullptr;
     // 열린 업로드 기록 list와 그 저장소다. 소유 스레드의 다음 제출이 실행한다.
     uint32 uploadAllocator_ = 0;
     bool uploadOpen_ = false;
+    // 지금 여는(또는 연) 업로드 기록의 번호다. 제출할 때마다 는다.
+    uint64 uploadBatch_ = 1;
     uint64 dedicatedUploads_ = 0;
     D3D12StagingSource stagingSource_;
     UniquePtr<StagingPool> staging_;

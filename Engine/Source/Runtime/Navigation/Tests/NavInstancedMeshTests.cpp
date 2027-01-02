@@ -260,8 +260,8 @@ TEST(NavInstancedMesh_LevelDataMatchesBuild) {
     }
 }
 
-TEST(NavInstancedMesh_ModifiersOnlyFreezes) {
-    // 시작할 때 고정한 인스턴스 형상은 옮겨도 그대로이고, 구멍을 놓아 tile을 다시 지을 때 남는다.
+TEST(NavInstancedMesh_ModifiersOnlyKeepsShape) {
+    // 시작할 때의 인스턴스 형상은 옮겨도 그대로이고, 구멍을 놓아 tile을 다시 지을 때 남는다.
     AttachFixture fixture{StringView(ModifiersOnlyLayer)};
     REQUIRE(fixture.ready);
     const CubeMesh mesh(fixture);
@@ -275,7 +275,6 @@ TEST(NavInstancedMesh_ModifiersOnlyFreezes) {
     }));
     REQUIRE(fixture.world->BeginPlay());
     NavigationWorldSubsystem& navigation = fixture.Navigation();
-    CHECK(navigation.FrozenInstancedCount() == 1u);
     REQUIRE(EditInstances(fixture, component, [](InstancedStaticMeshComponent& value) noexcept {
         CHECK(value.SetRelativeLocation(Vec3d(0.0, 600.0, 0.0)));
     }));
@@ -290,7 +289,6 @@ TEST(NavInstancedMesh_ModifiersOnlyFreezes) {
     CHECK(!HasNav(fixture, hole));
     CHECK(!HasNav(fixture, InstanceSpots[0]));
     CHECK(HasNav(fixture, InstanceSpots[0] + Vec3d(0.0, 600.0, 0.0)));
-    CHECK(navigation.FrozenInstancedCount() == 1u);
 }
 
 TEST(NavInstancedMesh_LeavesOutPendingDestroy) {
@@ -324,9 +322,9 @@ TEST(NavInstancedMesh_LeavesOutPendingDestroy) {
     CHECK(HasNav(fixture, InstanceSpots[0]));
 }
 
-TEST(NavInstancedMesh_UnloadedCellDropsFrozen) {
-    // 셀이 고정한 인스턴스 형상은 셀을 내리면 거둬진다. 여러 번 되풀이해도 쌓이지 않는다. 처음에는
-    // 구멍이 tile을 다시 짓게 해 World 전체를 고정하고, 그 뒤에는 편입한 셀만 고정한다.
+TEST(NavInstancedMesh_ReloadedCellKeepsShape) {
+    // 셀을 여러 번 올리고 내려도 저장한 인스턴스 자리는 막혀 있고, 실행 중에 놓은 구멍은 셀이 다시
+    // 올라올 때마다 되살아난다.
     const Instances instances;
     const SplitLevel split = Split(
         LevelData(
@@ -346,7 +344,6 @@ TEST(NavInstancedMesh_UnloadedCellDropsFrozen) {
     REQUIRE(!main.IsNull());
     fixture.FinishAdoption(main);
     REQUIRE(fixture.world->BeginPlay());
-    NavigationWorldSubsystem& navigation = fixture.Navigation();
     const Vec3d hole = InstanceSpots[0] + Vec3d(400.0, 0.0, 0.0);
     constexpr int Rounds = 4;
     for (int round = 0; round < Rounds; ++round) {
@@ -362,13 +359,10 @@ TEST(NavInstancedMesh_UnloadedCellDropsFrozen) {
         }
 
         REQUIRE(SettleTiles(fixture));
-        REQUIRE(navigation.GeometryFreezeCount() == 1u);
-        CHECK(navigation.FrozenInstancedCount() == 1u);
         CHECK(!HasNav(fixture, hole));
         CHECK(!HasNav(fixture, InstanceSpots[0]));
         REQUIRE(fixture.world->DestroyLevel(cell));
         REQUIRE(fixture.TickAfterDestroy() && SettleTiles(fixture));
-        CHECK(navigation.FrozenInstancedCount() == 0u);
     }
 }
 

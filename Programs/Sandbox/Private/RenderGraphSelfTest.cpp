@@ -66,6 +66,9 @@ TraceScopeName TransientName("SelfTest.Transient");
 
 // 업로드·복사 시험 버퍼 크기다(4 byte 배수).
 constexpr uint32 CopyBytes = 256;
+// 풀은 그래프 버퍼의 크기를 GraphBufferPageBytes 단위로 올리지만 export하는 버퍼는 올리지 않는다.
+// 둘이 같은 객체를 이어 쓰는지 보려면 크기가 그 단위여야 한다.
+constexpr uint64 CopyBufferBytes = render::GraphBufferPageBytes;
 
 uint32 failures = 0;
 const char* backendName = "";
@@ -286,7 +289,7 @@ bool RunUploadCopyGraph(GraphBench& bench, const uint8* data, RenderHandle* midd
     RenderGraph graph(bench.Desc());
     auto target = graph.CreateTexture(TargetDesc(), "Opener");
     BufferDesc desc;
-    desc.size = CopyBytes;
+    desc.size = CopyBufferBytes;
     auto source = graph.CreateBuffer(desc, "Source");
     auto middle = graph.CreateBuffer(desc, "Middle");
     auto last = graph.CreateBuffer(desc, "Last");
@@ -377,7 +380,7 @@ bool RunSplitGraph(GraphBench& bench, RenderHandle output, const uint8* data, bo
     auto c = graph.CreateTexture(TargetDesc(), "C");
     auto d = graph.CreateTexture(TargetDesc(), "D");
     BufferDesc bufferDesc;
-    bufferDesc.size = CopyBytes;
+    bufferDesc.size = CopyBufferBytes;
     auto source = graph.CreateBuffer(bufferDesc, "Source");
     auto middle = graph.CreateBuffer(bufferDesc, "Middle");
     auto last = graph.CreateBuffer(bufferDesc, "Last");

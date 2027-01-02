@@ -182,10 +182,12 @@ inline ObjectHandle SpawnOverride(World& world, const MapChoice& choice,
     return ready ? spawned.Value() : ObjectHandle{};
 }
 
-// Walker와 Runner의 tile이 모두 든 다리 장면의 레벨 데이터다(offset만큼 옮김). 실패하면 비어 있다.
+// Walker와 Runner의 tile과 표면이 모두 든 다리 장면의 레벨 데이터다(offset만큼 옮김). 실패하면 비어
+// 있다.
 inline Array<uint8> BothAgentsData(const Vec3d& offset = Vec3d::Zero()) noexcept {
     Array<uint8> none(NavigationAllocator());
-    AttachFixture source{StringView(WalkerRunnerLayer)};
+    AttachFixture source(StringView(WalkerRunnerLayer), WorldKind::Game, nullptr,
+                         StringView(SavingLayer));
     if (!source.ready || !source.AddFloors(WideBridge, offset) || !source.world->BeginPlay()) {
         return none;
     }
@@ -193,8 +195,8 @@ inline Array<uint8> BothAgentsData(const Vec3d& offset = Vec3d::Zero()) noexcept
     NavLevelDataWriter writer;
     const Box<double> boxes[] = {Box<double>(FloorsBox.min + offset, FloorsBox.max + offset)};
     NamePool* const names = source.world->Objects().Names();
-    if (!writer.AddAgent(source.Navigation().AgentNavMesh(0), "Walker", boxes, names) ||
-        !writer.AddAgent(source.Navigation().AgentNavMesh(1), "Runner", boxes, names)) {
+    if (!writer.AddAgent(source.Navigation().AgentNavMesh(0), "Walker", boxes, names, true) ||
+        !writer.AddAgent(source.Navigation().AgentNavMesh(1), "Runner", boxes, names, true)) {
         return none;
     }
 

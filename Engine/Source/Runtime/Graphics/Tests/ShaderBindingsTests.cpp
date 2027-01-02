@@ -116,6 +116,34 @@ TEST(ShaderBindings_DeviceShaderCodeChecksKindStageAndHeader) {
     CHECK(table.Find(handle.Value()) == nullptr && table.Size() == 0);
 }
 
+// 파이프라인을 만드는 쪽이 쥔 코드는 테이블이 커지거나 셰이더가 Retire되어도 그 자리에 남는다.
+TEST(ShaderBindings_SharedCodeOutlivesTheTableEntry) {
+    Stage vertex(shader::ShaderStageVertex);
+    REQUIRE(vertex.Load(ShaderStage::Vertex));
+    ShaderCodeDesc desc;
+    desc.kind = ShaderCodeKind::Dxil;
+    desc.stage = ShaderStage::Vertex;
+    desc.code = Span<const uint8>(Code, sizeof(Code));
+    desc.bindingLayout = vertex.bytes.View();
+    const char* reason = "";
+    DeviceShaderTable table(Allocator_());
+    auto handle = table.Create(desc, ShaderCodeKind::Dxil, &reason);
+    REQUIRE(handle);
+    const DeviceShaderCode* found = table.Find(handle.Value());
+    SharedPtr<const DeviceShaderCode> shared = table.Share(handle.Value());
+    CHECK(found != nullptr && shared.Get() == found);
+    constexpr usize More = 64;
+    for (usize index = 0; index < More; ++index) {
+        REQUIRE(table.Create(desc, ShaderCodeKind::Dxil, &reason));
+    }
+
+    CHECK(table.Find(handle.Value()) == found);
+    table.Retire(handle.Value());
+    CHECK(table.Share(handle.Value()).Get() == nullptr);
+    CHECK(shared->Stage() == ShaderStage::Vertex && shared->Code().Size() == sizeof(Code));
+    CHECK(memcmp(shared->Code().Data(), Code, sizeof(Code)) == 0);
+}
+
 TEST(ShaderBindings_ResolveNamesToBackendSlots) {
     Stage vertex(shader::ShaderStageVertex);
     vertex.layout.rootConstantBytes = 16;

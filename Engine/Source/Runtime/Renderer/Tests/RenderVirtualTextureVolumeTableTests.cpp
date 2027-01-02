@@ -7,12 +7,12 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 
 // 장면의 가상 텍스처 볼륨 테이블 시험이다(Docs/Design/VirtualTexture 5.3절).
 using namespace rocks;
 using namespace rocks::render;
-using renderer_test::CapturedLogs;
+using render::testing::CapturedLogs;
 
 namespace render_virtual_texture_volume_table_tests_file {
 

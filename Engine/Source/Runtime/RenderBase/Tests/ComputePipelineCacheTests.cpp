@@ -1,8 +1,11 @@
 #include "RecordingDevice.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/Thread.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/PipelineCompiler.h>
+#include <RenderBase/PipelineCreationLog.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibrary.h>
@@ -63,7 +66,8 @@ bool EncodeStage(uint32 stage, uint32 rootBytes, Array<uint8>& out) noexcept {
     return static_cast<bool>(EncodeShaderBindingLayout(layout, out));
 }
 
-bool BuildComputeLibrary(const ComputeRegistry& types, Array<uint8>& out) noexcept {
+bool BuildComputeLibrary(const ComputeRegistry& types, Array<uint8>& out,
+                         Span<const uint8> computeCode) noexcept {
     Array<uint8> vertexLayout(TestAllocator());
     Array<uint8> computeLayout(TestAllocator());
     if (!EncodeStage(ShaderStageVertex, 0, vertexLayout) ||
@@ -75,7 +79,7 @@ bool BuildComputeLibrary(const ComputeRegistry& types, Array<uint8>& out) noexce
         {ShaderLibraryValueCode, Span<const uint8>(VertexBytes, sizeof(VertexBytes))},
         {ShaderLibraryValueBindingLayout, vertexLayout.View()}};
     const ShaderLibraryValue computeValues[] = {
-        {ShaderLibraryValueCode, Span<const uint8>(ComputeBytes, sizeof(ComputeBytes))},
+        {ShaderLibraryValueCode, computeCode},
         {ShaderLibraryValueBindingLayout, computeLayout.View()}};
     ShaderLibraryBuildEntry entries[2];
     entries[0].key = ShaderLibraryKey{0, ComputeTestVertexName.hash, NoVertexInputType, 0};
@@ -111,9 +115,10 @@ ShaderSetDesc ComputeSetDesc(RecordingDevice& device, const ComputeRegistry& typ
     return desc;
 }
 
-Result<void> OpenComputeSet(ShaderSet& set, const ComputeRegistry& types) noexcept {
+Result<void> OpenComputeSet(ShaderSet& set, const ComputeRegistry& types,
+                            Span<const uint8> computeCode = ComputeBytes) noexcept {
     Array<uint8> bytes(TestAllocator());
-    if (!BuildComputeLibrary(types, bytes)) {
+    if (!BuildComputeLibrary(types, bytes, computeCode)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -130,6 +135,40 @@ usize CountOps(const RecordingDevice& device, RecordingDevice::Op op) noexcept {
 }
 
 } // namespace
+
+// compute 파이프라인도 작업 스레드가 미리 만든다. 요청한 뒤에 셰이더 집합의 항목과 이름을 그대로
+// 쓰므로, 만들어진 것은 그릴 때 그대로 적중한다.
+TEST(PipelineCompiler_MakesCompute) {
+    ComputeRegistry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(TestAllocator());
+    ShaderSet set(ComputeSetDesc(device, types));
+    REQUIRE(OpenComputeSet(set, types));
+    auto compute = TypedShader<ComputeTestCompute>::Find(set);
+    auto vertex = TypedShader<ComputeTestVertex>::Find(set);
+    REQUIRE(compute && vertex);
+    PipelineCompiler compiler(TestAllocator(), device);
+    PipelineCache cache(TestAllocator(), device, &compiler);
+    ComputePipelineRequest request;
+    request.set = &set;
+    request.computeEntry = compute.Value().Entry();
+    request.state.drawConstantBytes = ComputeRootBytes;
+    request.state.bindings.writableBuffers[0] = "Output";
+    const auto ticket = cache.Request(request, PipelinePriority::Normal);
+    REQUIRE(ticket);
+    while (cache.Readiness(ticket.Value()) == PipelineReadiness::Pending) {
+        platform::YieldThread();
+    }
+
+    CHECK(cache.Readiness(ticket.Value()) == PipelineReadiness::Ready);
+    CHECK(CountOps(device, RecordingDevice::Op::CreateComputePipeline) == 1);
+    CHECK(device.LastPipelineComputeShader() == compute.Value().DeviceShader().Value());
+    CHECK(cache.FindOrCreate(request).IsOk() && cache.Hits() == 1 && cache.Misses() == 0);
+    // CS가 아닌 항목은 만들기 전에 거절한다.
+    request.computeEntry = vertex.Value().Entry();
+    CHECK(cache.Request(request, PipelinePriority::Normal).Error() == ErrorCode::InvalidArgument);
+    CHECK(set.LeaseCount() == 0);
+}
 
 // compute 요청은 같은 캐시의 다른 키 종류다: 적중·미적중, 상수 크기·이름 표가 키를 가르고, 단계가
 // 맞지 않으면 거부하며, RetireSet이 compute 항목도 Retire한다.
@@ -168,7 +207,7 @@ TEST(PipelineCache_ComputeHitsMissesAndRetire) {
         REQUIRE(cache.FindOrCreate(renamed));
         renamed.state.bindings.bufferViews[1] = "Input";
         REQUIRE(cache.FindOrCreate(renamed));
-        CHECK(cache.Misses() == 4 && cache.Size() == 4 && set.LeaseCount() == 4);
+        CHECK(cache.Misses() == 4 && cache.Size() == 4 && set.LeaseCount() == 0);
 
         // 단계가 CS가 아니거나 번호가 밖이거나 집합이 없으면 거부한다(담지 않는다).
         ComputePipelineRequest wrongStage = request;
@@ -186,14 +225,14 @@ TEST(PipelineCache_ComputeHitsMissesAndRetire) {
         graphics.vertexEntry = vertex.Value().Entry();
         graphics.pixelEntry = compute.Value().Entry();
         CHECK(cache.FindOrCreate(graphics).Error() == ErrorCode::InvalidArgument);
-        // 장치가 거부한 선언(상수 크기 규칙 밖)은 담지 않고 lease도 놓는다.
+        // 장치가 거부한 선언(상수 크기 규칙 밖)은 파이프라인으로 세지 않고 lease도 놓는다.
         ComputePipelineRequest invalid = request;
         invalid.state.drawConstantBytes = 20;
         CHECK(cache.FindOrCreate(invalid).Error() == ErrorCode::InvalidArgument);
-        CHECK(cache.Size() == 4 && set.LeaseCount() == 4);
+        CHECK(cache.Size() == 4 && cache.FailedCount() == 1 && set.LeaseCount() == 0);
 
         cache.RetireSet(set);
-        CHECK(cache.Size() == 0 && set.LeaseCount() == 0);
+        CHECK(cache.Size() == 0 && cache.FailedCount() == 0);
         CHECK(CountOps(device, RecordingDevice::Op::RetirePipeline) == 4);
     }
 
@@ -211,6 +250,76 @@ TEST(PipelineCache_ComputeHitsMissesAndRetire) {
         CHECK(cache.FindOrCreate(request).Error() == ErrorCode::Destroyed);
         CHECK(cache.Size() == 0);
     }
+}
+
+// 코드가 같으면 집합이 달라도 같은 파이프라인이고, 코드만 달라도 다른 파이프라인이다.
+TEST(PipelineCache_ComputeKeyIsTheCode) {
+    ComputeRegistry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(TestAllocator());
+    constexpr uint8 EditedBytes[] = {9, 8, 7, 5};
+    ShaderSet first(ComputeSetDesc(device, types));
+    ShaderSet same(ComputeSetDesc(device, types));
+    ShaderSet edited(ComputeSetDesc(device, types));
+    REQUIRE(OpenComputeSet(first, types) && OpenComputeSet(same, types) &&
+            OpenComputeSet(edited, types, EditedBytes));
+    PipelineCache cache(TestAllocator(), device);
+    ShaderSet* const sets[] = {&first, &same, &edited};
+    graphics::PipelineHandle made[3];
+    for (usize index = 0; index < 3; ++index) {
+        const auto entry = sets[index]->FindEntry(ComputeTestComputeName.hash);
+        REQUIRE(entry);
+        ComputePipelineRequest request;
+        request.set = sets[index];
+        request.computeEntry = entry.Value();
+        request.state.drawConstantBytes = ComputeRootBytes;
+        const auto pipeline = cache.FindOrCreate(request);
+        REQUIRE(pipeline);
+        made[index] = pipeline.Value();
+    }
+
+    CHECK(made[0] == made[1] && !(made[0] == made[2]));
+    CHECK(cache.Size() == 2 && cache.Misses() == 2);
+}
+
+// 집합에 건 기록에는 만든 것과 장치가 거절한 것만 남는다. 적중과 장치까지 가지 않은 요청은 남지
+// 않는다.
+TEST(PipelineCache_ComputeWritesTheCreationLog) {
+    ComputeRegistry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(TestAllocator());
+    PipelineCreationLog log;
+    ShaderSetDesc desc = ComputeSetDesc(device, types);
+    desc.pipelineLog = &log;
+    ShaderSet set(desc);
+    CHECK(set.PipelineLog() == &log);
+    REQUIRE(OpenComputeSet(set, types));
+    auto compute = TypedShader<ComputeTestCompute>::Find(set);
+    auto vertex = TypedShader<ComputeTestVertex>::Find(set);
+    REQUIRE(compute && vertex);
+    PipelineCache cache(TestAllocator(), device);
+    ComputePipelineRequest request;
+    request.set = &set;
+    request.computeEntry = vertex.Value().Entry();
+    CHECK(!cache.FindOrCreate(request));
+    CHECK(log.Stats() == PipelineCreationStats{});
+    request.computeEntry = compute.Value().Entry();
+    request.state.drawConstantBytes = ComputeRootBytes;
+    REQUIRE(cache.FindOrCreate(request));
+    REQUIRE(cache.FindOrCreate(request));
+    CHECK(log.Stats().created[static_cast<usize>(PipelineCreationCause::Missed)] == 1);
+    CHECK(log.Stats().Created() == 1 && log.Stats().failed == 0);
+    PipelineCreationRecord records[2];
+    REQUIRE(log.Slowest(records) == 1);
+    CHECK(StringView(records[0].shaders[0]) == "ComputeTestCompute");
+    CHECK(records[0].shaders[1][0] == '\0' && records[0].created && records[0].frame == 0);
+    CHECK(records[0].blockedNanoseconds == records[0].driverNanoseconds);
+
+    // 장치가 거절한 선언이다(상수 크기 규칙 밖).
+    request.state.drawConstantBytes = 20;
+    CHECK(!cache.FindOrCreate(request));
+    CHECK(log.Stats().Created() == 1 && log.Stats().failed == 1);
+    cache.Clear();
 }
 
 // 그룹 수 셈(올림·넘침 없음·0), 장치 한도 검사, 간접 인자 규칙이다.
