@@ -98,7 +98,8 @@ internal static class ExecutorCleanupTests
                 var blocked = await Executor.RunAsync(request, action, outputRoot, "fixture", store, CancellationToken.None, Success);
                 Check(!blocked.Succeeded && blocked.StdErr.Contains("Cannot publish", StringComparison.Ordinal) &&
                     blocked.StdErr.Contains(output, StringComparison.OrdinalIgnoreCase) && !store.IsCurrent(action, key),
-                    "A publish failure must name the step and the output path and invalidate the cache entry: " + blocked.StdErr);
+                    "A publish failure must name the step and the output path and invalidate the cache entry: " +
+                    $"succeeded={blocked.Succeeded}, exit={blocked.ExitCode}, current={store.IsCurrent(action, key)}, error={blocked.StdErr}");
             }
 
             Check(File.ReadAllText(output) == "old output", "A failed publish must keep the previous output.");
