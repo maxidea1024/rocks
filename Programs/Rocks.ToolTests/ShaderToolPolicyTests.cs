@@ -40,7 +40,7 @@ internal static class ShaderToolPolicyTests
         suite.Add("Policy.EditorReflectionModuleControls", EditorReflectionControls);
     }
 
-    // 에디터가 싣고 시작하는 리플렉션 모듈(Docs/Design/BuildTargets 3.3절 BD70)의 음성 대조다.
+    // 에디터가 싣고 시작하는 리플렉션 모듈(Docs/Design/BuildTargets 3.3절 BD71)의 음성 대조다.
     private static void EditorReflectionControls()
     {
         NativeModuleInput[] modules =

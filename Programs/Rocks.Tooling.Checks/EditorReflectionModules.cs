@@ -8,7 +8,7 @@ namespace Rocks.Tooling.Checks;
 
 /// <summary>
 /// 리플렉션 타입이 있는 모듈을 에디터가 모두 싣고 시작하는지 보는 정책이다(rule <c>editor-reflection-modules</c>, Docs/Design/BuildTargets 3.3절
-/// BD70). 싣지 않은 모듈이 하나라도 있으면 <c>RocksStrata --run=text-sync</c>가 오류로 끝나 아무도 문구 파일을 갱신하지 못하고, 싣기만 하고 시작하지
+/// BD71). 싣지 않은 모듈이 하나라도 있으면 <c>RocksStrata --run=text-sync</c>가 오류로 끝나 아무도 문구 파일을 갱신하지 못하고, 싣기만 하고 시작하지
 /// 않은 모듈의 타입과 설정은 에디터에 나오지 않는다. 대상은 <c>&lt;모듈&gt;.rocksids.json</c>에 은퇴하지 않은 타입이 있는 모듈이다. 시험 전용
 /// 모듈은 에디터가 싣지 않으므로 뺀다. 사용 예:
 /// <c>EditorReflectionModules.Check(root, ReleaseExclusion.DefaultRulesAssembly(root))</c>.
