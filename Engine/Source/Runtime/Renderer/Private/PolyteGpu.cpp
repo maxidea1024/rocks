@@ -45,6 +45,7 @@ PolyteCaps PolyteCapsOf(const graphics::Device& device) noexcept {
         device.Caps().limits.subpixelBits >= SubpixelBits &&
         graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(graphics::PixelFormat::R64Uint),
                                      graphics::PixelFormatCaps::Sampled |
+                                         graphics::PixelFormatCaps::StorageRead |
                                          graphics::PixelFormatCaps::StorageWrite |
                                          graphics::PixelFormatCaps::StorageAtomic);
     caps.maxBufferBytes = device.Caps().limits.storageBufferBytes;

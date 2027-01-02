@@ -10,6 +10,11 @@ void WritePolyteRasterPixel(int2 pixel, float depth, uint word) {
     InterlockedMax(polyteVisibility[uint2(pixel)], EncodePolyteSurface(depth, word));
 }
 
+// 읽은 값이 조금 옛것이어도 된다. 픽셀의 값은 커지기만 하므로 광선을 더 쏠 뿐이다.
+bool MayWritePolyteRasterPixel(int2 pixel, float depth, uint word) {
+    return (uint)(polyteVisibility[uint2(pixel)] >> 32) <= asuint(max(depth, 0.0));
+}
+
 #include "/Engine/Private/Polyte/PolyteRasterTriangle.rsh"
 #include "/Engine/Private/Polyte/PolyteRasterVoxels.rsh"
 
@@ -28,11 +33,11 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
 
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
+    const PolytePose pose =
+        LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
     if (used && cluster.brickCount == 0u) {
         const PolyteTransform transform = LoadPolyteTransform(draw);
         const float2 size = float2(PolyteRaster.polyteRasterSize.xy);
-        const PolytePose pose =
-            LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
         [loop]
         for (uint vertex_ = thread; vertex_ < cluster.vertexCount; vertex_ += PolyteRasterGroupSize) {
             precise const float3 local = DeformPolytePosition(
@@ -48,9 +53,7 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
     GroupMemoryBarrierWithGroupSync();
     if (used) {
         const int4 clip = int4(0, 0, int2(PolyteRaster.polyteRasterSize.xy) - 1);
-        const bool flipped =
-            PolyteIsFlipped(draw.row, deform,
-                            PolyteAttachmentIsMirrored(polyteScene, polyteAttachments, draw.row, draw.attachment));
+        const bool flipped = PolyteIsFlipped(draw.row, deform, pose.mirrored);
         [loop]
         for (uint index = thread; index < cluster.triangleCount; index += PolyteRasterGroupSize) {
             const uint state = PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, index));
@@ -63,18 +66,27 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
         }
 
         // 숨긴 섹션만 뺀다. 머티리얼이 깊이를 정하는 섹션도 voxel은 여기서 그린다(10.6.4절).
-        PolyteBrickScreen screen;
-        screen.transform = LoadPolyteTransform(draw);
-        screen.projection = LoadPolyteBrickProjection(draw.view);
-        screen.size = float2(PolyteRaster.polyteRasterSize.xy);
-        screen.clip = clip;
-        screen.origin = int2(0, 0);
-        screen.noiseFrame = LoadPolyteNoiseFrame(draw.view);
-        [loop]
-        for (uint brick = thread; brick < cluster.brickCount; brick += PolyteRasterGroupSize) {
-            const uint state = PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, brick));
-            if ((state & PolyteSectionHidden) == 0u) {
-                FillPolyteBrick(draw, cluster, brick, screen, PolyteSurfaceCode(visible, brick));
+        if (cluster.brickCount != 0u) {
+            PolyteBrickCluster owner;
+            owner.place = draw.place;
+            owner.cluster = cluster;
+            owner.voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
+            owner.deform = deform;
+            owner.pose = pose;
+            PolyteBrickScreen screen;
+            screen.transform = LoadPolyteTransform(draw);
+            screen.projection = LoadPolyteBrickProjection(draw.view);
+            screen.size = float2(PolyteRaster.polyteRasterSize.xy);
+            screen.clip = clip;
+            screen.origin = int2(0, 0);
+            screen.noiseFrame = LoadPolyteNoiseFrame(draw.view);
+            [loop]
+            for (uint brick = thread; brick < cluster.brickCount; brick += PolyteRasterGroupSize) {
+                const uint state =
+                    PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, brick));
+                if ((state & PolyteSectionHidden) == 0u) {
+                    FillPolyteBrick(owner, brick, screen, PolyteSurfaceCode(visible, brick));
+                }
             }
         }
     }
