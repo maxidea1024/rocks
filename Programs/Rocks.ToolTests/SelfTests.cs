@@ -29,6 +29,7 @@ internal static partial class SelfTests
         ProcessReviewTests.Register(suite, options);
         ProcessHardTimeoutReviewTests.Register(suite, options);
         ProcessTimeLimitTests.Register(suite, options);
+        NativeTestRunnerTests.Register(suite, options);
         WindowsBuildEnvironmentTests.Register(suite, options);
         FileHashCacheTests.Register(suite);
         Utf8ContentTests.Register(suite);

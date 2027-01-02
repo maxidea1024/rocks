@@ -70,7 +70,7 @@ namespace Rocks.Build.Cli
             if (args.Length == 0)
             {
                 throw new ArgumentException("Expected build, test, sdk, game, sparks, bootstrap, clean, sdk-register, sdk-unregister, associate, " +
-                    "new-project, shell-register, shell-unregister, unity-profile, or projectfiles command.");
+                    "new-project, shell-register, shell-unregister, unity-profile, run-tests, or projectfiles command.");
             }
 
             if (args[0] == UnityProfileCommand.Name)
@@ -96,7 +96,7 @@ namespace Rocks.Build.Cli
                 SparksCommand.Name => SparksCommand.Options,
                 // 설치 SDK 내보내기는 데스크톱만이다: platform·android-*·ios-*·adb가 표에 없어 파싱이 거부한다.
                 "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", SdkExportCommand.VariantsOption, SdkExportCommand.EditorTargetOption, SdkExportCommand.ServerTargetOption, MetadataLayout.VerifySourcesOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
-                "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
+                "build" or "test" => new HashSet<string>([.. args[0] == "test" ? new[] { TestJobsOption } : [], "root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 // 미리 빌드한 바이너리를 사용자 저장소에 받는다(build·test는 받지 않는다, Docs/Design/ShaderSystem 8절 2항).
                 "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "check", "windows-sdk"], StringComparer.Ordinal),
                 // bootstrap한 도구 파일의 BLAKE3를 manifest에 기록한다(Docs/Design/ContentHash.ko.md 4.1.3절).
@@ -111,6 +111,8 @@ namespace Rocks.Build.Cli
                 "shell-register" or "shell-unregister" => new HashSet<string>(StringComparer.Ordinal),
                 // 템플릿에서 새 게임 프로젝트를 만든다(Docs/Design/ProjectFiles.ko.md 11.5절).
                 NewProjectCommand.Name => new HashSet<string>(["template", "name", "destination", "sdk", "projectfiles", "compiler"], StringComparer.Ordinal),
+                // 지어 둔 시험 실행 파일을 여러 프로세스로 나눠 돌린다(Docs/Design/BuildTargets 3.16절).
+                RunTestsCommand.Name => new HashSet<string>(["root", "jobs", .. RunTestsCommand.Options], StringComparer.Ordinal),
                 _ => throw new ArgumentException($"Unknown command: {args[0]}")
             };
             foreach (var name in options.Keys)
@@ -160,6 +162,11 @@ namespace Rocks.Build.Cli
                 return await NewProjectCommand.RunAsync(options, cancellationToken);
             }
 
+            if (args[0] == RunTestsCommand.Name)
+            {
+                return await RunTestsCommand.RunAsync(options, cancellationToken);
+            }
+
             if (args[0] == CleanCommand.Name)
             {
                 return await CleanCommand.RunAsync(options, cancellationToken);
@@ -191,7 +198,8 @@ namespace Rocks.Build.Cli
             var root = PathSpelling.OnDisk(Path.GetFullPath(options.GetValueOrDefault("root", Directory.GetCurrentDirectory())));
             var configuration = Configuration(options);
             // 값이 틀린 빌드 방식 옵션은 출력을 만들기 전에 거부한다.
-            foreach (string mode in BuildModeOptions.Where(mode => mode != TimingOption))
+            _ = CompileStoreSettings.FromEnvironment(root, options.GetValueOrDefault(CompileStoreOption));
+            foreach (string mode in BuildModeOptions.Where(mode => mode is not (TimingOption or CompileStoreOption)))
             {
                 Switch(options, mode);
             }
@@ -416,7 +424,7 @@ namespace Rocks.Build.Cli
                 // 빌드는 선행 타깃을 다시 펼치지 않는다. 출력은 그 타깃의 기본 출력이고 --output이면 형제 디렉터리다.
                 foreach (TargetRules prerequisite in prerequisiteTargets)
                 {
-                    string[] prerequisiteArguments = ["build", .. options.Where(pair => pair.Key != "target" && pair.Key != "output")
+                    string[] prerequisiteArguments = ["build", .. options.Where(pair => pair.Key is not ("target" or "output" or TestJobsOption))
                         .SelectMany(pair => new[] { "--" + pair.Key, pair.Value }), "--target", prerequisite.Name,
                         .. options.ContainsKey("output")
                             ? new[] { "--output", SeparateTargetOutput(output, root, platformName, prerequisite.Name, configuration) }
@@ -440,7 +448,8 @@ namespace Rocks.Build.Cli
                 var plan = layout.Metadata;
                 FileHashCache.BuildInputs.Refresh();
                 // 메타 단계 세션: 입력 메모(native와 함께 쓴다)·판정 기록·보고(Docs/Design/BuildReuse 2장).
-                MetadataSession metaSession = MetadataSession.Create(context, toolchain);
+                MetadataSession metaSession = MetadataSession.Create(context, toolchain,
+                    CompileStoreSettings.FromEnvironment(root, options.GetValueOrDefault(CompileStoreOption)));
                 var metaStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 var metadata = await MetadataRunner.GenerateAsync(context, toolchain, plan, rules.Target,
                     HostTool(root, "Rocks.MetaCompiler"), cancellationToken, buildRoots, jobs: Jobs(options), verifySources: VerifyMetadataSources(options),
@@ -567,7 +576,8 @@ namespace Rocks.Build.Cli
                     PlanOnly = planOnly,
                     WorkingCopyStatus = evidence.GitStatusAtStart,
                     MeasureProcesses = profile?.Case is not null,
-                    InputMemo = metaSession.Memo
+                    InputMemo = metaSession.Memo,
+                    CompileStore = CompileStoreSettings.FromEnvironment(root, options.GetValueOrDefault(CompileStoreOption))
                 }, cancellationToken);
                 // 벽시계는 native 단계가 끝난 바로 이 자리에서 잡는다(뒤의 출력·보고서 쓰기를 넣지 않는다).
                 TimeSpan nativeElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(nativeStart);
@@ -769,14 +779,19 @@ namespace Rocks.Build.Cli
                     }
 
                     var testStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                    // 제한은 멈춘 시험을 끊는 장치다. 네이티브 시험은 그래프 한도 fixture처럼 큰 입력을 쓰고 Asan은 계측 때문에
-                    // 몇 배 느리므로(Windows CI 러너 Asan에서 기본값 5분을 넘겼다) 구성별로 넉넉히 둔다.
-                    // 출력은 받는 대로 흘린다. 제한에 걸려 끊겨도 어느 시험까지 끝났는지 남는다(runner는 시험마다 stdout을 비운다).
-                    TimeSpan nativeLimit = configuration is NativeConfiguration.Asan or NativeConfiguration.Coverage ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(15);
-                    var native = await ProcessRunner.RunAsync(new(executable, ["--seed", "7351", "--json", report], root, toolchain.Environment,
-                        Timeout: nativeLimit, OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine), cancellationToken);
-                    evidence.RecordStep("foundation", [executable, "--seed", "7351", "--json", report], native.ExitCode, System.Diagnostics.Stopwatch.GetElapsedTime(testStart), tests: true);
-                    if (native.ExitCode != 0)
+                    // 시험이 많은 타깃은 여러 프로세스로 나눠 돌린다(Docs/Design/BuildTargets 3.16절). 멈춤은 시험 하나의 결과를 기다린 시간으로
+                    // 재고, 전체 제한은 CI 작업이 끊기기 전에 보고서를 남기는 장치다.
+                    NativeTestRun nativeRun = new(executable, root, Path.Combine(output, "tests"), report)
+                    {
+                        Environment = toolchain.Environment,
+                        Jobs = RunTestsCommand.Jobs(options, TestJobsOption),
+                        DefaultJobs = Jobs(options),
+                        TotalLimit = NativeTestLimit
+                    };
+                    NativeTestSummary native = await NativeTestRunner.RunAsync(nativeRun, cancellationToken);
+                    evidence.RecordStep("foundation", [executable, "--seed", "7351", "--json", report], native.Succeeded ? 0 : 1,
+                        System.Diagnostics.Stopwatch.GetElapsedTime(testStart), tests: true);
+                    if (!native.Succeeded)
                     {
                         await evidence.FinishAsync("Foundation tests failed.");
                         return 1;
@@ -826,7 +841,7 @@ namespace Rocks.Build.Cli
                     foreach ((string program, string programExecutable) in testPrograms)
                     {
                         string programOutput = SeparateTargetOutput(options.ContainsKey("output") ? output : null, root, platformName, program, configuration);
-                        string[] programArguments = ["build", .. options.Where(pair => pair.Key != "target" && pair.Key != "output")
+                        string[] programArguments = ["build", .. options.Where(pair => pair.Key is not ("target" or "output" or TestJobsOption))
                             .SelectMany(pair => new[] { "--" + pair.Key, pair.Value }), "--target", program, "--output", programOutput];
                         var programStart = System.Diagnostics.Stopwatch.GetTimestamp();
                         int programExit = await RunAsync(programArguments, cancellationToken);
@@ -909,6 +924,12 @@ namespace Rocks.Build.Cli
             value > 0 && value <= ProcessRunner.MaximumConcurrentProcesses
                 ? value : throw new ArgumentException($"jobs must be between 1 and {ProcessRunner.MaximumConcurrentProcesses}.");
 
+        // 네이티브 시험 전체의 제한이다. CI 작업의 제한(6시간)보다 짧아 멈춰도 보고서가 남는다.
+        private static readonly TimeSpan NativeTestLimit = TimeSpan.FromMinutes(150);
+
+        // 네이티브 시험을 함께 돌리는 프로세스 수다(Docs/Design/BuildTargets 3.16절). 없으면 시험 수, CPU, 메모리로 정한다.
+        private const string TestJobsOption = "test-jobs";
+
         // 빌드 방식 옵션이다(Docs/Design/UnityBuildPch.ko.md 11절). 값은 on|off이고 기본은 모두 on이다. --unity off와 --pch off는 유니티
         // 묶기와 PCH를 끈 검증 변형이고(object는 변형마다 다른 디렉터리 obj/<모듈>/<변형>에 둔다), --adaptive off는 작업 파일 분리를
         // 끈다(CI). 도구 빌드 ID와 compile_commands.json에는 반영되지 않는다.
@@ -932,7 +953,11 @@ namespace Rocks.Build.Cli
 
         internal const string AdaptiveOption = "adaptive";
 
-        internal static readonly string[] BuildModeOptions = [UnityOption, PchOption, AdaptiveOption, TimingOption];
+        // --compile-store on|read|verify|off: 다른 작업 사본이 같은 입력으로 만든 컴파일 결과를 함께 쓴다(Docs/Design/BuildReuse 3장). 없으면 환경
+        // 변수 ROCKS_COMPILE_STORE를 따른다.
+        internal const string CompileStoreOption = "compile-store";
+
+        internal static readonly string[] BuildModeOptions = [UnityOption, PchOption, AdaptiveOption, TimingOption, CompileStoreOption];
 
         // iOS 교차 빌드 옵션이다(Docs/Design/IosPlatform.ko.md 3.1절·9절): SDK 변형, 시뮬레이터 기기, 빌드 뒤 시뮬레이터 실행과 그 앱 인자.
         internal static readonly string[] IosOptions = ["ios-sdk", "ios-device", "ios-run", "ios-run-args"];
@@ -961,7 +986,7 @@ namespace Rocks.Build.Cli
 
         internal static Dictionary<string, string> Parse(string[] args)
         {
-            var allowed = new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "destination", "sdk", "project", "platform", "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, "library", "store", "mirror", "offline", "check", MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, .. BuildModeOptions, "windows-sdk", RequireVerifiedToolchainOption, .. UnityProfileCommand.Options, .. ProjectFilesCommand.Options, .. SdkCommands.Options, .. SdkExportCommand.Options, .. NewProjectCommand.Options, .. SparksCommand.Options, SingleFileCommand.Option], StringComparer.Ordinal);
+            var allowed = new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "destination", "sdk", "project", "platform", "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, "library", "store", "mirror", "offline", "check", MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, .. BuildModeOptions, "windows-sdk", RequireVerifiedToolchainOption, .. UnityProfileCommand.Options, .. ProjectFilesCommand.Options, .. SdkCommands.Options, .. SdkExportCommand.Options, .. NewProjectCommand.Options, .. SparksCommand.Options, SingleFileCommand.Option, TestJobsOption, .. RunTestsCommand.Options], StringComparer.Ordinal);
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var index = 0; index < args.Length; index += 2)
             {
@@ -1045,9 +1070,10 @@ namespace Rocks.Build.Cli
 
         internal static void Print(NativeBuildResult result)
         {
-            foreach (var action in result.Actions.Where(action => action.Executed))
+            // 받은 액션은 컴파일러가 남긴 글이 있을 때만 알린다(컴파일했을 때와 같은 경고가 보이게).
+            foreach (var action in result.Actions.Where(action => action.Executed || (action.Restored && (action.StdOut.Length != 0 || action.StdErr.Length != 0))))
             {
-                Console.WriteLine($"[{action.Kind}] {action.Module}: {action.Id}");
+                Console.WriteLine($"[{action.Kind}] {action.Module}: {action.Id}{(action.Restored ? " (restored)" : "")}");
                 Console.Write(action.StdOut);
                 Console.Error.Write(action.StdErr);
                 if (Environment.GetEnvironmentVariable("ROCKS_IDE_BUILD") == "1" && IdeErrorLine(action) is string line)
@@ -1071,7 +1097,7 @@ namespace Rocks.Build.Cli
                 Console.WriteLine("note: " + notice);
             }
 
-            Console.WriteLine($"Native build: {(result.Succeeded ? "PASS" : "FAIL")}; executed={result.ExecutedActions}; cached={result.SkippedActions}; " +
+            Console.WriteLine($"Native build: {(result.Succeeded ? "PASS" : "FAIL")}; executed={result.ExecutedActions}; cached={result.SkippedActions - result.RestoredActions}; restored={result.RestoredActions}; " +
                 $"unity-batches={result.UnityBatches}; pch={result.PchActions}; adaptive-separated={result.AdaptiveSeparated}");
             if (result.Failure is not null)
             {

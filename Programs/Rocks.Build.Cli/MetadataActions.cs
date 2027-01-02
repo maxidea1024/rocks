@@ -34,7 +34,10 @@ internal static class MetadataActions
     }
 
     /// <summary>stage 루트를 자리 표시로 바꾸고 출력과 무관한 옵션(값 포함)을 뺀 인자 digest다.</summary>
-    public static string ArgumentsDigest(IReadOnlyList<string> arguments, string? stage)
+    public static string ArgumentsDigest(IReadOnlyList<string> arguments, string? stage) => ToolchainIdentity.Digest(KeyedArguments(arguments, stage));
+
+    /// <summary><see cref="ArgumentsDigest"/>가 해시하는 인자 목록이다.</summary>
+    public static List<string> KeyedArguments(IReadOnlyList<string> arguments, string? stage)
     {
         var kept = new List<string>();
         for (int index = 0; index < arguments.Count; ++index)
@@ -48,7 +51,7 @@ internal static class MetadataActions
             kept.Add(stage is null ? arguments[index] : ReplacePrefix(arguments[index], stage, "<STAGE>"));
         }
 
-        return ToolchainIdentity.Digest(kept);
+        return kept;
     }
 
     /// <summary>
@@ -57,6 +60,10 @@ internal static class MetadataActions
     /// stage 경로 그대로라 값이 같다.
     /// </summary>
     public static string ContentsDigest(MetadataSession session, IEnumerable<string> paths, string? stage,
+        IReadOnlyDictionary<string, string>? kept = null) => ToolchainIdentity.Digest(Contents(session, paths, stage, kept));
+
+    /// <summary><see cref="ContentsDigest"/>가 해시하는 목록이다: 파일마다 경로(stage는 자리 표시)와 내용 해시.</summary>
+    public static List<string> Contents(MetadataSession session, IEnumerable<string> paths, string? stage,
         IReadOnlyDictionary<string, string>? kept = null)
     {
         var tokens = new List<string>();
@@ -69,7 +76,7 @@ internal static class MetadataActions
                 : stage is not null && DirectoryPath.IsAtOrUnder(source, stage) ? Hashing.Sha256File(source) : session.Memo.Content(source));
         }
 
-        return ToolchainIdentity.Digest(tokens);
+        return tokens;
     }
 
     /// <summary>

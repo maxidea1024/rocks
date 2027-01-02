@@ -45,6 +45,8 @@ jobs:
       # Reflection metadata runs both front ends and compares their outputs byte for byte; the clang front end keeps its checks until they move to
       # generated checks (Docs/Design/ReflectionHeaderParser.ko.md HP5b, HPD15). Local builds use the header front end by default.
       ROCKS_META_FRONTEND: shadow
+      # CI always compiles: results are never restored from a shared store (Docs/Design/BuildReuse section 3.5).
+      ROCKS_COMPILE_STORE: 'off'
     defaults:
       run:
         shell: pwsh
@@ -89,10 +91,10 @@ jobs:
       - name: Download the pinned WARP (Windows)
         if: matrix.leg == 'windows' && (matrix.suite == 'main' || matrix.suite == 'modular')
         run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Direct3DWarp
-      # Shader tools: Rocks Strata compiles its shaders when it starts. On Windows the compile worker opens all four together, also when the only
+      # Shader tools: Rocks Strata compiles its shaders when it starts, and the commandlet tests cook the engine shader libraries. On Windows the compile worker opens all four together, also when the only
       # format is D3D12.
       - name: Download the shader tools (Windows)
-        if: matrix.suite == 'editor'
+        if: matrix.suite == 'editor' || matrix.suite == 'modular'
         run: |
           foreach ($library in 'DirectXShaderCompiler', 'SpirvCross', 'SpirvTools', 'D3DCompiler') {
             dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
@@ -220,6 +222,7 @@ jobs:
         with:
           name: foundation-${{ matrix.leg }}-${{ matrix.suite }}
           path: |
+            out/**/tests/batches/*.tests
             out/**/foundation-report.json
             out/**/build-evidence.json
             out/**/*report.json
@@ -245,6 +248,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RequireVerifiedToolchain: 'on'
+      # CI always compiles: results are never restored from a shared store (Docs/Design/BuildReuse section 3.5).
+      ROCKS_COMPILE_STORE: 'off'
     defaults:
       run:
         shell: pwsh
