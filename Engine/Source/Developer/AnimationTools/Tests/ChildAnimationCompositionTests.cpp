@@ -118,6 +118,7 @@ TEST(ChildComposition_CopiesEveryField) {
     REQUIRE(MergeChildAnimationComposition(rig.registry, access, rig.child.object, rig.child.object,
                                            rig.issues));
     CHECK(DifferentField(parent, *rig.Child()) == StringView());
+    CHECK(rig.Child()->Id() == asset_test::FixedId(ChildPackageId));
     CHECK(rig.Child()->parent.Handle() == scene.composition.object &&
           !rig.Child()->previewMesh.IsNull());
     REQUIRE(ClearMergedAnimationComposition(rig.registry, access, rig.child.object));
@@ -243,12 +244,15 @@ TEST(ChildComposition_BadSubstitutions) {
     REQUIRE(rig.Replace(scene.swing, scene.swing.object));
     CHECK(isParent() && rig.issues.Size() == 1 && rig.HasIssue(0, Issue::Substitution, 2));
 
-    const ObjectAccessContext access = rig.registry.OwnerAccess();
     const auto setTarget = [&](ObjectHandle target) noexcept {
-        auto& items = rig.Child()->substitutions;
-        return rig.registry
-            .SetElementReference(access, rig.child.object, items, 2, items[2].target, target)
-            .IsOk();
+        return asset_test::WithBorrow<AnimationComposition>(
+            rig.registry, rig.child.object, [&](AnimationComposition& value) noexcept {
+                auto& items = value.substitutions;
+                return rig.registry
+                    .SetElementReference(rig.registry.OwnerAccess(), rig.child.object, items, 2,
+                                         items[2].target, target)
+                    .IsOk();
+            });
     };
     REQUIRE(setTarget(rig.heavy.object) && !isParent() && rig.issues.IsEmpty());
     // 가산인지가 다르다.
