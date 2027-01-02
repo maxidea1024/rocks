@@ -470,9 +470,9 @@ TEST(NavInstancedChange_ExportSeesPendingChange) {
     CHECK(!HasNav(loaded, added));
 }
 
-TEST(NavInstancedChange_AdoptionFreezesStoredShape) {
-    // DynamicModifiersOnly는 편입이 끝날 때의 인스턴스를 고정한다. 그 뒤 게임이 옮기거나 지워도,
-    // 다시 지은 tile은 저장한 형상을 쓴다.
+TEST(NavInstancedChange_StoredShapeStays) {
+    // DynamicModifiersOnly는 인스턴스를 모으지 않는다. 게임이 옮기거나 지워도, 다시 지은 tile은
+    // 저장한 형상을 쓴다.
     const Transform instances[] = {Place(First), Place(Third)};
     const Array<uint8> bare = WideFloorData({}, {});
     const Array<uint8> data = LevelData(WideBox, [&](AttachFixture& f) noexcept {
@@ -494,17 +494,15 @@ TEST(NavInstancedChange_AdoptionFreezesStoredShape) {
     REQUIRE(!fixture.AddHole(Free).IsNull());
     REQUIRE(SettleTiles(fixture));
     NavigationWorldSubsystem& navigation = fixture.Navigation();
-    REQUIRE(navigation.GeometryFreezeCount() == 1u);
 
     const ObjectHandle level = fixture.AdoptLevel(data.View());
     REQUIRE(!level.IsNull());
     const ObjectHandle component =
         AddInstanced(fixture, &mesh, Transform::Identity(), instances, level);
     REQUIRE(!component.IsNull());
-    CHECK(navigation.PendingInstancedCount() == 1u);
+    CHECK(navigation.PendingInstancedCount() == 0u);
     fixture.FinishAdoption(level);
     CHECK(navigation.PendingInstancedCount() == 0u);
-    CHECK(navigation.FrozenInstancedCount() == 1u);
 
     REQUIRE(EditInstances(fixture, component, [](InstancedStaticMeshComponent& value) noexcept {
         CHECK(value.UpdateInstanceTransform(0, Place(Second), true, TeleportMode::None));
@@ -515,12 +513,10 @@ TEST(NavInstancedChange_AdoptionFreezesStoredShape) {
     }
 
     REQUIRE(SettleTiles(fixture));
-    CHECK(navigation.GeometryFreezeCount() == 1u);
     CHECK(!HasNav(fixture, First) && !HasNav(fixture, Third));
     CHECK(HasNav(fixture, Second));
     REQUIRE(fixture.world->DestroyLevel(level));
     REQUIRE(fixture.TickAfterDestroy() && SettleTiles(fixture));
-    CHECK(navigation.FrozenInstancedCount() == 0u);
 }
 
 TEST(NavInstancedChange_FailedCollectionIsRetried) {
@@ -537,45 +533,6 @@ TEST(NavInstancedChange_FailedCollectionIsRetried) {
     REQUIRE(fixture.Tick() && SettleTiles(fixture));
     CHECK(!HasNav(fixture, Free));
     CHECK(fixture.Navigation().PendingInstancedCount() == 0u);
-}
-
-TEST(NavInstancedChange_FailedFreezeStaysPending) {
-    // 고정할 형상을 모으지 못하면 대기에 남고, 다음 Tick에 고정한다.
-    const Array<uint8> bare = WideFloorData({}, {});
-    REQUIRE(!bare.IsEmpty());
-    AttachFixture fixture{StringView(ModifiersOnlyLayer)};
-    REQUIRE(fixture.ready && RegisterScattered(fixture));
-    const ObjectHandle home = fixture.AdoptLevel(bare.View());
-    REQUIRE(!home.IsNull());
-    REQUIRE(fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ),
-                           Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ), home));
-    fixture.FinishAdoption(home);
-    REQUIRE(fixture.world->BeginPlay());
-    REQUIRE(!fixture.AddHole(Second).IsNull());
-    REQUIRE(SettleTiles(fixture));
-    NavigationWorldSubsystem& navigation = fixture.Navigation();
-    REQUIRE(navigation.GeometryFreezeCount() == 1u);
-
-    const ObjectHandle level = fixture.AdoptLevel(bare.View());
-    REQUIRE(!level.IsNull());
-    const ObjectHandle component = AddScattered(fixture, true, level);
-    REQUIRE(!component.IsNull());
-    fixture.FinishAdoption(level);
-    CHECK(navigation.PendingInstancedCount() == 1u);
-    REQUIRE(!fixture.AddHole(Free + Vec3d(0.0, 350.0, 0.0)).IsNull());
-    const uint64 rebuilt = navigation.TileRebuildCount();
-    REQUIRE(fixture.Tick() && fixture.Tick());
-    // 고정하지 못한 채로 tile을 짓지 않는다.
-    CHECK(navigation.PendingInstancedCount() == 1u);
-    CHECK(navigation.TileRebuildCount() == rebuilt);
-
-    REQUIRE(fixture.world->With<NavScatteredBoxComponent>(
-        component, [](NavScatteredBoxComponent& value) noexcept { value.failing = false; }));
-    REQUIRE(fixture.Tick() && SettleTiles(fixture));
-    CHECK(navigation.PendingInstancedCount() == 0u);
-    CHECK(navigation.FrozenInstancedCount() == 1u);
-    CHECK(navigation.TileRebuildCount() > rebuilt);
-    CHECK(!HasNav(fixture, Free));
 }
 
 } // namespace rocks::test::nav_instanced_mesh_change_tests_file

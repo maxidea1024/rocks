@@ -29,15 +29,6 @@ inline constexpr uint8 NavDirtyDynamicModifier = 1u << 1;
 inline constexpr uint8 NavDirtyNavigationBounds = 1u << 2;
 inline constexpr uint8 NavDirtyUseAgentHeight = 1u << 3;
 
-// 고정 형상이 바뀐 영역인지다(Docs/Design/Navigation 8.7.2절 규칙 6 — 셀로 나눈 맵만).
-enum class NavDirtyFrozen : uint8 {
-    None,
-    // 올라온 저장 셀의 형상을 더했다. 그 형상 없이 다시 지은 tile을 고친다.
-    Added,
-    // 내려간 셀의 형상을 뺐다. 주 데이터의 목록에 없는 좌표만 다시 짓는다.
-    Removed,
-};
-
 // 한 Tick에 쌓인 바뀐 영역이다(월드 AABB, 표지).
 struct NavDirtyArea {
     Box<double> bounds;
@@ -45,7 +36,6 @@ struct NavDirtyArea {
     // 편입 통지면 그 레벨이 쌓기 맨 위인 좌표는 빼고 쌓는다(5.5절 NV5d). 셀로 나눈 맵의 agent는
     // 8.7.2절 규칙 1·2를 따른다.
     NavNoticeOrigin origin;
-    NavDirtyFrozen frozen = NavDirtyFrozen::None;
     // 셀로 나눈 맵의 주 데이터를 가진 agent만 본다(8.7.2절 규칙 9로 쌓은 영역).
     bool streamedAgentsOnly = false;
 };
@@ -75,13 +65,14 @@ struct NavPendingTiles {
     NavPendingTiles() noexcept
         : queue(NavigationAllocator()), queued(NavigationAllocator()),
           building(NavigationAllocator()), active(NavigationAllocator()),
-          rebuiltUntil(NavigationAllocator()) {
+          fromGeometry(NavigationAllocator()), rebuiltUntil(NavigationAllocator()) {
     }
 
     // 대기를 비운다(짓는 중 집합·문맥은 그대로).
     void Clear() noexcept {
         queue.Clear();
         queued.Clear();
+        fromGeometry.Clear();
         needsSort = false;
     }
 
@@ -122,6 +113,9 @@ struct NavPendingTiles {
     HashSet<uint64> building;
     // 활성 tile 좌표 열쇠다(4.10절 NV4c — 활성 tile 모드에서만 쓴다, UE ActiveTileSet).
     HashSet<uint64> active;
+    // 표면이 있어도 형상부터 다시 지을 좌표 열쇠다(활성 tile 모드의 DynamicModifiersOnly — 없던
+    // 형상이 들어왔다, 14.5절).
+    HashSet<uint64> fromGeometry;
     // 막 붙은 좌표와 붉게 두는 끝 시각이다(displayTime 기준, 9.6절 ND79). 디버그 표시가 켜져 있을
     // 때만 적는다. 가장 늦은 끝이 지나면 비운다.
     HashMap<uint64, double> rebuiltUntil;
@@ -140,54 +134,21 @@ struct NavInvokerSample {
     NavInvokerSettings settings;
 };
 
-// 고정 형상 요소 하나의 범위다(frozenGeometry의 indices [firstIndex, indexEnd)와 heightfields
-// [firstHeightfield, heightfieldEnd), instancedSurfaces [firstInstanced, instancedEnd)).
-struct NavFrozenRange {
-    usize firstIndex = 0;
-    usize indexEnd = 0;
-    usize firstHeightfield = 0;
-    usize heightfieldEnd = 0;
-    usize firstInstanced = 0;
-    usize instancedEnd = 0;
-};
-
 // Static이 아닌 World의 갱신 상태다(subsystem이 Initialize에서 만든다).
 struct NavDynamicState {
     NavDynamicState() noexcept
         : dirtyAreas(NavigationAllocator()), pending(NavigationAllocator()),
-          frozenRanges(NavigationAllocator()), frozenByLevel(NavigationAllocator()),
           adoptingLevels(NavigationAllocator()), relevantPending(NavigationAllocator()),
           instancePending(NavigationAllocator()), jobs(NavigationAllocator()),
           seeds(NavigationAllocator()), invokerSamples(NavigationAllocator()) {
     }
 
-    // 실행 중 따라가는 요소다(Dynamic은 None이 아닌 모든 종류, DynamicModifiersOnly는 형상 밖).
+    // 실행 중 따라가는 요소다(Dynamic은 None이 아닌 모든 종류, DynamicModifiersOnly는 형상 밖.
+    // 활성 tile 모드의 DynamicModifiersOnly는 형상도 둔다 — 14.5절).
     NavElementIndex index;
     Array<NavDirtyArea> dirtyAreas;
     // agent 번호마다 하나다.
     Array<NavPendingTiles> pending;
-    // DynamicModifiersOnly가 전체 빌드 때 고정한 형상이다(UE game-static navmesh가 형상 층을 두고
-    // modifier만 다시 칠함 — 4.10절 NV4a3a 리뷰 M2). index에 없는 handle만 이 형상을 쓴다.
-    NavElementIndex frozenIndex;
-    NavGeometry frozenGeometry;
-    HashMap<ObjectHandle, NavFrozenRange> frozenRanges;
-    // 고정 요소의 소유 레벨 → 요소 목록이다(5.5절 NV5d — 레벨을 내리면 바로 뺀다).
-    HashMap<ObjectHandle, Array<ObjectHandle>> frozenByLevel;
-    // 고정 형상에서 버린 삼각형 index·heightfield·인스턴스 표면 수다(어느 하나라도 살아 있는
-    // 수보다 많아지면 다시 채운다).
-    usize frozenGarbage = 0;
-    usize frozenHeightfieldGarbage = 0;
-    usize frozenInstancedGarbage = 0;
-
-    // range를 버린 것으로 센다.
-    void DiscardFrozen(const NavFrozenRange& range) noexcept {
-        frozenGarbage += range.indexEnd - range.firstIndex;
-        frozenHeightfieldGarbage += range.heightfieldEnd - range.firstHeightfield;
-        frozenInstancedGarbage += range.instancedEnd - range.firstInstanced;
-    }
-
-    // 레벨 데이터 모드에서 아직 형상을 고정하지 않았다(첫 다시 짓기 앞에 고정한다 — NV5d).
-    bool geometryPending = false;
     // 편입 창 레벨이다(OnLevelAdopting부터 다음 Tick 처음까지 — NV5d 통지 소속 판정).
     HashSet<ObjectHandle> adoptingLevels;
     // 다음 Tick 처음에 다시 모을 nav 관여 컴포넌트와 그 통지다(2.7.1절 ND57 — 한 프레임 바뀜 합침).

@@ -65,6 +65,7 @@ struct NavLevelAgentHead {
     float tileWidth = 0.0f;
     float minHeight = 0.0f;
     float maxHeight = 0.0f;
+    bool hasSurfaces = false;
     // (min, max) 사전순이고 중복이 없다.
     Span<const Box<double>> boxes;
     // (y, x) 순이고 중복이 없다(Main 데이터만).
@@ -78,5 +79,12 @@ bool WriteLevelDataHeader(NavByteWriter& writer, NavLevelDataKind kind, uint32 a
 // 할당 실패다.
 bool WriteLevelDataAgent(NavByteWriter& writer, const NavLevelAgentHead& head,
                          uint32 tileCount) noexcept;
+
+// tile 하나의 앞부분(좌표와 길이)을 쓴다. 부르는 쪽이 tile byte를 byteCount개 쓰고
+// WriteLevelDataSurface를 부른다. 거짓이면 할당 실패다.
+bool WriteLevelDataTile(NavByteWriter& writer, NavTileCoord coord, uint32 byteCount) noexcept;
+
+// tile 뒤에 누른 표면을 쓴다. 표면이 없으면 길이 0이다. 거짓이면 할당 실패다.
+bool WriteLevelDataSurface(NavByteWriter& writer, Span<const uint8> surface) noexcept;
 
 } // namespace rocks::navigation

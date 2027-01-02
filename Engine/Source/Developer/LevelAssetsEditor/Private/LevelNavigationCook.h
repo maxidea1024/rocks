@@ -36,6 +36,10 @@ public:
     Result<void> WarnMissing(const LevelMapNavigation& map,
                              Span<const NavAgentFingerprint> expected) noexcept;
 
+    // 실행 중 modifier를 따르는 맵인데 데이터에 tile 표면이 없으면 알린다(14.5절 — 그 tile은 실행
+    // 중 바뀌지 않는다). 맵이 쓰지 않는 agent는 보지 않는다. 오류: 할당 실패.
+    Result<void> WarnSurfaceless(const LevelMapNavigation& map) noexcept;
+
     // 읽은 데이터다. 비면 레벨에 데이터가 없다.
     Span<const uint8> Bytes() const noexcept {
         return bytes_.View();
