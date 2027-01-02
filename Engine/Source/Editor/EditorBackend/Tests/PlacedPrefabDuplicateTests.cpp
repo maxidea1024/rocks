@@ -7,9 +7,12 @@
 #include <EditorBackend/WorldEditing/PlacedPrefabListing.h>
 #include <EditorBackend/WorldEditing/PlacedPrefabs.h>
 #include <Object/Event.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/EntityReferenceFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/TransientSceneFixture.generated.h>
@@ -412,6 +415,62 @@ TEST(PlacedPrefabDuplicate_LevelsStayApart) {
     CHECK(!scene.IsAlive(copies[0]) && !scene.IsAlive(copies[1]));
     REQUIRE(history.Redo());
     CHECK(scene.EntityTarget(copies[0]) == world.GetEntityId(copies[1]));
+}
+
+// 같은 레벨을 두 번 연 레벨 인스턴스에서도 서로 섞이지 않는다.
+TEST(PlacedPrefabDuplicate_LevelInstancesStayApart) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DuplicateScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    TransactionHistory& history = scene.History();
+    auto level = world.CreateLevel("Template");
+    REQUIRE(level);
+    auto bytes = SaveObjectGraph(env.allocator, world.Objects(), world.Access(), level.Value());
+    REQUIRE(bytes);
+    const Guid instances[] = {Guid{1, 11}, Guid{1, 12}};
+    // 레벨마다 서로를 가리키는 인스턴스 둘이다.
+    ObjectHandle sources[4];
+    ObjectHandle levels[2];
+    for (usize index = 0; index < 2; ++index) {
+        auto permit = world.BeginExternalCreation();
+        REQUIRE(permit);
+        ObjectGraphLoadOptions load;
+        load.worldOnlyCreationKey = permit.Value().CreationKey();
+        auto root = LoadObjectGraph(env.allocator, world.Objects(), env.types, world.Access(),
+                                    bytes.Value().View(), load);
+        REQUIRE(root);
+        permit.Value().Release();
+        LevelAdoptOptions options;
+        options.levelInstanceGuid = instances[index];
+        auto adopted = world.AdoptLevel(Move(root.Value()), Move(options));
+        REQUIRE(adopted);
+        levels[index] = adopted.Value().level;
+        const PrefabPlace places[] = {PlaceAt(GroupPrefabId, 300.0), PlaceAt(GroupPrefabId, 500.0)};
+        Guid keys[2];
+        TransactionScope scope(history, "Place");
+        REQUIRE(PlacePrefabsRecorded(history, world, levels[index], places, keys));
+        for (usize at = 0; at < 2; ++at) {
+            const Array<ObjectHandle> placed = scene.ActorsOf(keys[at]);
+            REQUIRE(placed.Size() == 1);
+            sources[index * 2 + at] = placed[0];
+        }
+    }
+
+    for (usize index = 0; index < 4; ++index) {
+        REQUIRE(scene.AddEntityProbe(sources[index], sources[index ^ 1]));
+    }
+
+    ObjectHandle copies[4];
+    REQUIRE(scene.Duplicate(sources, copies));
+    for (usize index = 0; index < 4; ++index) {
+        const ObjectHandle owner = levels[index / 2];
+        CHECK(world.GetActorLevel(copies[index]).Value() == owner);
+        EntityRef ref(env.allocator);
+        ref.entity = scene.EntityTarget(copies[index]);
+        CHECK(world.Resolve(ref, owner) == copies[index ^ 1]);
+    }
 }
 
 // 어느 할당이 실패해도 사본과 기록이 하나도 남지 않고 원본은 그대로다.

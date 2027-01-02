@@ -9,6 +9,7 @@
 #include <EditorBackend/EditorBackendLog.h>
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>

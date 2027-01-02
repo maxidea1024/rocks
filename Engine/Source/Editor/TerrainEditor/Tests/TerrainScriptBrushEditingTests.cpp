@@ -8,6 +8,7 @@
 #include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
 #include <TestSupport/Test.h>
 
+#include "../../EditorBackend/Tests/PlacedPrefabTestSupport.h"
 #include "../Private/EditLayers/TerrainEditLayerEditing.h"
 #include "../Private/ScriptBrush/TerrainScriptBrushChoice.h"
 #include "TerrainScriptBrushTestSupport.h"
@@ -82,6 +83,26 @@ TEST(TerrainScriptBrushEditing_Duplicates) {
     REQUIRE(!looseCopy.IsNull());
     CHECK((scene.LayerOf(looseCopy) == Guid{} && scene.Lists(three)));
     CHECK(!brushes.Notice() && scene.HasNoLogs());
+}
+
+// 놓은 prefab 인스턴스의 brush는 복제하지 않는다. 복제하면 인스턴스가 통째로 하나 더 생긴다.
+TEST(TerrainScriptBrushEditing_KeepsPrefabInstances) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ScriptBrushTypes types(env);
+    ScriptBrushScene scene(env);
+    REQUIRE(scene.StartBrushes(env, types));
+    const ObjectHandle brush = scene.Place();
+    TerrainScriptBrushEditing& brushes = scene.Brushes();
+    placed_prefab_test::PlacedPrefabMark mark(scene.GetWorld());
+    REQUIRE(mark.Place(brush));
+    const usize undo = scene.Undos();
+    CHECK(brushes.Duplicate(brush).IsNull() && brushes.Notice());
+    CHECK((scene.Lists({&brush, 1}) && scene.Undos() == undo));
+    brushes.ForgetNotice();
+
+    REQUIRE(mark.Release(brush));
+    CHECK(!brushes.Duplicate(brush).IsNull() && scene.Undos() == undo + 1);
 }
 
 // 토글은 목록을 다시 읽기 전에도 지금 값을 뒤집는다. Show Only는 고른 layer가 바뀌어도 그 brush의

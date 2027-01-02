@@ -165,7 +165,7 @@ Result<void> AppendPrefabCopyPairs(const PrefabWorld& prefabs, PrefabInstanceId 
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (auto reserved = out.TryReserve(out.Size() + copy.numbers.Size()); !reserved) {
+    if (auto reserved = out.TryReserve(out.Size() + copy.numbers.Count()); !reserved) {
         return reserved;
     }
 
