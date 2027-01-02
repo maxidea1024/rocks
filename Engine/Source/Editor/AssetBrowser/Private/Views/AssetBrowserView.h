@@ -667,6 +667,8 @@ private:
     // 오른쪽 위의 배치 단추와 설정 단추다.
     Result<SharedPtr<ui::Element>> MakeToolbar() noexcept;
     Result<SharedPtr<ui::Element>> MakePathRow() noexcept;
+    // 경로 줄의 crumb번째 조각 뒤 화살표의 메뉴다(보이는 하위 폴더). 하위 폴더가 없으면 NotFound다.
+    Result<SharedPtr<ui::Element>> MakePathMenu(usize crumb) noexcept;
     Result<SharedPtr<ui::Element>> MakeSearchRow() noexcept;
     Result<SharedPtr<ui::MenuAnchor>> MakeSettingsButton() noexcept;
     Result<SharedPtr<ui::MenuAnchor>> MakeFilterButton() noexcept;
@@ -755,6 +757,8 @@ private:
     void SyncFolderTree() noexcept;
     void SyncPath() noexcept;
     void UpdateFooter() noexcept;
+    // 보일 것이 없으면 까닭과 할 일을 적는다.
+    void UpdateEmptyText() noexcept;
     void UpdateHistoryButtons() noexcept;
     // 사라졌거나 숨긴 폴더를 이력에서 빼고 이웃한 같은 폴더를 합친다(견본 PruneHistory).
     void PruneHistory() noexcept;

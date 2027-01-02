@@ -5,8 +5,18 @@
 #include <Core/Math/MathUtility.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// 안내 글의 위 여백과 둘레 여백이다(UE SAssetView Construct).
+constexpr float MessageTop = 14.0f;
+constexpr float MessagePadding = 8.0f;
+
+} // namespace
 
 AssetBrowserScrollPanel::AssetBrowserScrollPanel(Allocator& allocator) noexcept
     : Element(allocator), allocator_(allocator) {
@@ -53,6 +63,38 @@ ui::ScrollBar* AssetBrowserScrollPanel::Bar() const noexcept {
     return list_ ? list_->GetScrollBar() : nullptr;
 }
 
+Result<void> AssetBrowserScrollPanel::ShowMessage(const SharedPtr<ui::TextShaper>& shaper,
+                                                  const Text& text) noexcept {
+    if (text.IsEmpty()) {
+        if (message_) {
+            message_->SetVisibility(ui::Visibility::Collapsed);
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (!message_) {
+        auto made = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        auto ready = made.Value()->SetLayoutOptions(0, text::TextAlignment::Center, true);
+        if (ready) {
+            ready = TryAddChild(made.Value());
+        }
+
+        if (!ready) {
+            return ready;
+        }
+
+        message_ = made.Value();
+    }
+
+    message_->SetVisibility(ui::Visibility::HitTestInvisible);
+    return ui::BindPlainLabel(*message_, shaper, text, ui::NormalFontSize);
+}
+
 void AssetBrowserScrollPanel::SetDropView(AssetBrowserView& view) noexcept {
     dropView_ = &view;
 }
@@ -76,6 +118,14 @@ Result<void> AssetBrowserScrollPanel::Arrange(const ui::Geometry& geometry) noex
     const Vec2 contentSize{math::Max(0.0f, geometry.size.x - width), geometry.size.y};
     auto arranged =
         content_->ArrangeIfNeeded(geometry.MakeChild(contentSize, {1, 0, 0, 1, 0, 0}, {}, {}));
+    if (arranged && message_ && message_->GetVisibility() != ui::Visibility::Collapsed) {
+        const float messageWidth = math::Max(0.0f, contentSize.x - 2 * MessagePadding);
+        const float height = message_->GetDesiredSize().y;
+        const float top = (contentSize.y + MessageTop - height) * 0.5f;
+        arranged = message_->ArrangeIfNeeded(
+            geometry.MakeChild({messageWidth, height}, {1, 0, 0, 1, MessagePadding, top}, {}, {}));
+    }
+
     if (!arranged || !bar_) {
         return arranged;
     }

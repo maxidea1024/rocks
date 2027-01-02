@@ -27,7 +27,8 @@ namespace {
 // Add 단추·New Folder 문구다(33.12절 4 — UE SContentBrowser·NewAssetOrClassContextMenu).
 constexpr TextLiteral AddText = Loc("AssetBrowser.Add", "Add");
 constexpr TextLiteral AddToolTipText =
-    Loc("AssetBrowser.AddToolTip", "Create new content in {Folder}...");
+    Loc("AssetBrowser.AddToolTip",
+        "Create new content in {Folder}...\nShortcut: Ctrl + RMB anywhere in the asset view");
 constexpr TextLiteral AddCannotWriteText =
     Loc("AssetBrowser.AddCannotWrite", "Cannot write to path {Folder}...");
 

@@ -34,9 +34,9 @@ namespace {
 
 // 타일·목록 칸 수치다(견본과 같다 — 타일 크기는 AssetTileMetrics).
 constexpr Vec2 ListIconSize{16, 16};
-// 목록 칸의 좌우 여백과 아이콘 뒤의 간격이다(UE SAssetColumnItem).
-constexpr float AssetCellPadding = 5.0f;
-constexpr float AssetCellGap = 4.0f;
+// 목록 칸의 왼쪽 여백과 아이콘 뒤의 간격이다(UE SAssetListItem::GenerateWidgetForColumnNewStyle).
+constexpr float AssetCellPadding = 8.0f;
+constexpr float AssetCellGap = 6.0f;
 // 이름 자리가 없는 타일에서 이름을 고치는 상자의 높이다.
 constexpr float TileEditHeight = 19.0f;
 // 카드와 썸네일 테두리다(UE ContentBrowser.AssetTileItem.AssetContent·AssetBorder).
@@ -63,8 +63,10 @@ constexpr ui::FontStyle NormalFont{ui::Typeface::Regular, ui::NormalFontSize};
 // 이름 자리가 없는 타일에서 형식을 풀지 못한 에셋의 툴팁이다.
 constexpr TextLiteral NameAndReasonText =
     Loc("AssetBrowser.Tile.UnknownTypeToolTip", "{Name}\n{Reason}");
-// 타일의 이름과 형식 글이다(UE ContentBrowser.AssetTileViewNameFont·ClassNameFont — Regular 9·7).
-constexpr float TileNameFontSize = 9.0f;
+// 이름과 타일의 형식 글이다(UE ContentBrowser.AssetTileViewNameFont·ClassNameFont — Regular 9·7).
+// 목록의 이름도 같은 글꼴이다.
+constexpr float AssetNameFontSize = 9.0f;
+constexpr ui::FontStyle AssetNameFont{ui::Typeface::Regular, AssetNameFontSize};
 constexpr ui::FontStyle TileTypeFont{ui::Typeface::Regular, 7.0f};
 
 struct AssetTileGeometry {
@@ -178,7 +180,7 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
     // ST8a5b 2). 끝나면 다시 읽기 전용이다.
     auto ready = label.Value()->Initialize(
         {.text = {},
-         .fontSize = tile ? TileNameFontSize : ui::NormalFontSize,
+         .fontSize = AssetNameFontSize,
          .readOnly = true,
          .multiLine = tile,
          .isSelected =
@@ -197,13 +199,13 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
                  self->label_->SetVisibility(ui::Visibility::Collapsed);
              }
          })});
-    // 칸보다 긴 이름은 끝을 줄인다(목록에서는 옆의 형식 칸을 덮지 않는다). 타일은 이름 자리가 찰
-    // 때까지 단어 경계에서 줄을 바꾼 다음 줄인다.
+    // 칸보다 긴 글은 목록에서는 가운데를 줄인다(UE MiddleEllipsis). 타일의 이름은 이름 자리가 찰
+    // 때까지 단어 경계에서 줄을 바꾼 다음 끝을 줄인다.
     ui::TextLabel* name = label.Value()->Label();
     if (ready) {
-        ready = ui::EnableEllipsis(*name, allocator_, shaper,
-                                   tile ? TileNameFontSize : ui::NormalFontSize,
-                                   tile ? ui::TextOverflow::MultiLineEnd : ui::TextOverflow::End);
+        ready =
+            ui::EnableEllipsis(*name, allocator_, shaper, AssetNameFontSize,
+                               tile ? ui::TextOverflow::MultiLineEnd : ui::TextOverflow::Middle);
     }
 
     if (ready && tile) {
@@ -212,7 +214,8 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
 
     if (ready) {
         ready = ui::EnableEllipsis(*type.Value(), allocator_, shaper,
-                                   tile ? TileTypeFont.size : NormalFont.size);
+                                   tile ? TileTypeFont.size : NormalFont.size,
+                                   tile ? ui::TextOverflow::End : ui::TextOverflow::Middle);
     }
 
     if (ready && !tile) {
@@ -603,16 +606,18 @@ Result<float> AssetBrowserAssetRow::MeasureListColumn(AssetBrowserRowHost& view,
         }
 
         StringView text = values.name;
-        float padding = 2 * AssetCellPadding;
+        float padding = AssetCellPadding;
+        ui::FontStyle font = NormalFont;
         if (column == AssetBrowserNameColumn) {
             padding += ListIconSize.x + AssetCellGap;
+            font = AssetNameFont;
         } else if (column == AssetBrowserTypeColumn) {
             text = values.folder ? view.FolderTypeName() : view.TypeLabel(*values.type);
         } else {
             text = values.path;
         }
 
-        if (auto shaped = shaper->ShapeStyled(label, text, NormalFont); !shaped) {
+        if (auto shaped = shaper->ShapeStyled(label, text, font); !shaped) {
             return Result<float>::Failure(shaped.Error());
         }
 
@@ -636,7 +641,7 @@ Result<void> AssetBrowserAssetRow::ArrangeListRow(const ui::Geometry& geometry) 
     float x = name.x + AssetCellPadding;
     auto arranged = PlaceAssetCell(*icon_, geometry, {x, middle(ListIconSize.y)}, ListIconSize);
     x += ListIconSize.x + AssetCellGap;
-    const float nameRight = name.x + name.width - AssetCellPadding;
+    const float nameRight = name.x + name.width;
     const float labelWidth = nameRight > x ? nameRight - x : 0.0f;
     if (arranged) {
         arranged = PlaceAssetCell(*label_, geometry, {x, 0}, {labelWidth, geometry.size.y});
@@ -647,15 +652,15 @@ Result<void> AssetBrowserAssetRow::ArrangeListRow(const ui::Geometry& geometry) 
     path_->SetVisibility(path.visible ? ui::Visibility::HitTestInvisible
                                       : ui::Visibility::Collapsed);
     if (arranged && type.visible) {
-        arranged = PlaceAssetCell(*type_, geometry,
-                                  {type.x + AssetCellPadding, middle(type_->GetDesiredSize().y)},
-                                  {type.width - 2 * AssetCellPadding, type_->GetDesiredSize().y});
+        arranged = PlaceAssetCell(
+            *type_, geometry, {type.x + AssetCellPadding, middle(type_->GetDesiredSize().y)},
+            {math::Max(0.0f, type.width - AssetCellPadding), type_->GetDesiredSize().y});
     }
 
     if (arranged && path.visible) {
-        arranged = PlaceAssetCell(*path_, geometry,
-                                  {path.x + AssetCellPadding, middle(path_->GetDesiredSize().y)},
-                                  {path.width - 2 * AssetCellPadding, path_->GetDesiredSize().y});
+        arranged = PlaceAssetCell(
+            *path_, geometry, {path.x + AssetCellPadding, middle(path_->GetDesiredSize().y)},
+            {math::Max(0.0f, path.width - AssetCellPadding), path_->GetDesiredSize().y});
     }
 
     return arranged;

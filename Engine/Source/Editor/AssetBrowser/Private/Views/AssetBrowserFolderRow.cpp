@@ -21,8 +21,9 @@ namespace rocks::editor {
 
 namespace {
 
-// 들여쓰기·화살표는 ExpanderArrow(UE 10·16)다. 칸 사이 간격과 아이콘 크기는 견본과 같다.
-constexpr float FolderRowGap = 4.0f;
+// 들여쓰기·화살표는 ExpanderArrow(UE 10·16)이고 둘레에 여백이 없다. 아이콘 뒤의 간격이다(UE
+// SAssetTreeItem).
+constexpr float FolderIconGap = 2.0f;
 constexpr Vec2 FolderIconSize{16, 16};
 
 Result<void> PlaceFolderCell(ui::Element& child, const ui::Geometry& row, float x,
@@ -161,15 +162,15 @@ Result<void> AssetBrowserFolderRow::Arrange(const ui::Geometry& geometry) noexce
         return Result<void>::Success();
     }
 
-    float x = FolderRowGap;
+    float x = 0.0f;
     const Vec2 expanderSize = expander_->ComputeDesiredSize(1);
     auto arranged = PlaceFolderCell(*expander_, geometry, x, expanderSize);
-    x += expanderSize.x + FolderRowGap;
+    x += expanderSize.x;
     if (arranged) {
         arranged = PlaceFolderCell(*icon_, geometry, x, FolderIconSize);
     }
 
-    x += FolderIconSize.x + FolderRowGap;
+    x += FolderIconSize.x + FolderIconGap;
     if (arranged) {
         const float width = geometry.size.x > x ? geometry.size.x - x : 0.0f;
         arranged = PlaceFolderCell(*name_, geometry, x, {width, geometry.size.y});
