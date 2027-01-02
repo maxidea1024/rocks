@@ -2006,8 +2006,41 @@ struct LoadedContent {
     const render::BuiltinResources* builtins = nullptr;
 };
 
-// 시험 머티리얼의 렌더 id다(Count — 머티리얼 없음 — 는 null).
+// 지금 콘텐츠에 있어야 하는데 읽지 못한 시험 머티리얼이다. 그것을 쓰는 장면만 실패로 세고 나머지
+// 장면은 그대로 돈다.
+struct MissingMaterials {
+    bool missing[TestMaterialCount] = {};
+    // 그 머티리얼을 마지막으로 실패로 센 장면이다. 한 장면에서 여러 번 써도 한 번만 센다.
+    StringView reportedScenes[TestMaterialCount];
+};
+
+MissingMaterials missingMaterials;
+
+// 읽지 못한 머티리얼이면 지금 장면의 실패로 세고 거짓이다.
+bool RequireTestMaterial(TestMaterial material) noexcept {
+    const uint32 index = static_cast<uint32>(material);
+    if (!missingMaterials.missing[index]) {
+        return true;
+    }
+
+    const StringView scene = CurrentMaterialScene();
+    if (missingMaterials.reportedScenes[index] != scene) {
+        missingMaterials.reportedScenes[index] = scene;
+        printf("    scene %.*s uses %s, which was not loaded\n",
+               static_cast<int>(scene.ByteCount()), scene.Data(), MaterialPaths[index]);
+        Check(false, "the materials of the scene were loaded");
+    }
+
+    return false;
+}
+
+// 시험 머티리얼의 렌더 id다(Count — 머티리얼 없음 — 는 null). 읽지 못한 머티리얼이면 지금 장면이
+// 실패한다.
 render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
+    if (material != TestMaterial::Count) {
+        (void)RequireTestMaterial(material);
+    }
+
     return material == TestMaterial::Count
                ? render::RenderMaterialId{}
                : render::RenderMaterialId{SlotHandle{static_cast<uint32>(material), 1}};
@@ -2882,6 +2915,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
               const render::SharedConstantSlotTable& slots, LoadedContent& content,
               const MaterialMesh& cube, const MaterialMesh& plane, bool depthPrepass,
               bool dbufferDecals, Array<render::RenderHandle>& removals, SceneRun& out) noexcept {
+    // 둘째 프레임이 이 머티리얼의 텍스처를 바꾼다.
+    if (!RequireTestMaterial(TestMaterial::UnlitTexture)) {
+        return;
+    }
+
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -37791,6 +37829,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             content.forwardScreenSpaceReflections =
                 (manifest.shaderSettings &
                  CookedManifestShaderSettingForwardScreenSpaceReflections) != 0;
+            // 머티리얼 하나를 읽지 못해도 나머지 장면은 돈다. 못 읽은 것은 실패로 세고, 그것을 쓰는
+            // 장면은 MaterialIdOf가 실패로 센다.
+            missingMaterials = {};
+            bool materialsLoaded = true;
             for (uint32 index = 0; index < TestMaterialCount; ++index) {
                 if (!ContentHasMaterial(kind, index)) {
                     continue;
@@ -37805,9 +37847,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 const AssetLease* lease =
                     id.IsNull() ? nullptr : load(id, GeneratedType<Material>::Id());
-                loaded = loaded && lease != nullptr;
                 if (lease == nullptr) {
                     printf("    material %s was not loaded from the cook\n", MaterialPaths[index]);
+                    missingMaterials.missing[index] = true;
+                    materialsLoaded = false;
                     continue;
                 }
 
@@ -37823,9 +37866,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         content.materials[index] != nullptr &&
                         LoadMaterialProfiles(registry, access, object, allocator, index, content);
                 });
-                loaded = loaded && profilesLoaded;
                 const Material* material = content.materials[index];
-                loaded = loaded && material != nullptr;
+                bool usable = profilesLoaded && material != nullptr;
                 // referencedTextures 순 텍스처 handle이다(올린 텍스처 객체로 찾는다).
                 for (usize slot = 0;
                      material != nullptr && slot < material->referencedTextures.Size(); ++slot) {
@@ -37833,7 +37875,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     if (slot >= MaxTestMaterialTextures) {
                         printf("    material %s references too many textures\n",
                                MaterialPaths[index]);
-                        loaded = false;
+                        usable = false;
                         break;
                     }
 
@@ -37850,10 +37892,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                MaterialPaths[index], slot);
                     }
 
-                    loaded = loaded && !ref.slot.IsNull() &&
+                    usable = usable && !ref.slot.IsNull() &&
                              content.textureRefs[index].TryPushBack(ref).IsOk();
                 }
+
+                if (!usable) {
+                    content.materials[index] = nullptr;
+                    missingMaterials.missing[index] = true;
+                    materialsLoaded = false;
+                }
             }
+
+            Check(materialsLoaded, "every test material loads from the cook");
 
             // profile 추가는 profiles를 다 채운 뒤 만든다(settings가 그 원소를 가리킨다).
             for (usize profile = 0; loaded && profile < content.profiles.Size(); ++profile) {
@@ -37877,7 +37927,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 loaded = content.specularProfileAdds.TryPushBack(add).IsOk();
             }
 
-            if (testContent && content.profiles.Size() != TestContentProfileCount) {
+            // 읽지 못한 머티리얼이 있으면 그 머티리얼만 쓰던 profile이 빠질 수 있다.
+            if (testContent && materialsLoaded &&
+                content.profiles.Size() != TestContentProfileCount) {
                 printf("    the test materials reference %zu subsurface profiles, expected %zu\n",
                        content.profiles.Size(), TestContentProfileCount);
                 loaded = false;
@@ -37931,7 +37983,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             loaded = loaded && content.vertexColor != nullptr &&
                      content.vertexColor->referencedTextures.IsEmpty();
 #endif
-            Check(loaded, "the test materials and textures load from the cook and upload");
+            Check(loaded, "the test textures load from the cook and upload");
             MaterialMesh cube;
             MaterialMesh plane;
             const bool meshes =
