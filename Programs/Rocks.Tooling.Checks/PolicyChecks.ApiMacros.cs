@@ -532,6 +532,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Cloth/Private/ClothConvexHull.h",
         "Engine/Source/Runtime/Cloth/Private/ClothExactOrient.h",
         "Engine/Source/Runtime/Cloth/Private/ClothSolverInternal.h",
+        // 시험이 콘솔 변수를 시험용 설정 문맥에 직접 등록한다(Hlod 6.7절).
+        "Engine/Source/Runtime/Hlod/Private/HlodConfig.h",
         // 시험이 전환 판정을 월드 스트리밍과 렌더 장면 없이 직접 돌린다(Hlod 6.1–6.6절).
         "Engine/Source/Runtime/Hlod/Private/HlodTransition.h",
         // 시험이 월드 위젯 면의 정점을 직접 본다(UiToolkit 53.11.7절 UH6e3).

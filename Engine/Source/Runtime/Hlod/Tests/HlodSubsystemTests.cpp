@@ -1,5 +1,6 @@
 #include "../../WorldIntegration/Tests/RenderSceneTestSupport.h"
 #include "../../WorldStreaming/Tests/StreamingWorldTestSupport.h"
+#include "../Private/HlodConfig.h"
 
 #include <Base/InitializerList.h>
 #include <Config/Tests/ConfigTestSupport.h>
@@ -7,6 +8,7 @@
 #include <Hlod/HlodActor.h>
 #include <Hlod/HlodModule.h>
 #include <Hlod/HlodSubsystem.h>
+#include <WorldIntegration/WorldIntegrationSettings.h>
 
 // 셀을 스트리밍하는 World에서 대신이 셀과 바뀌는 시험이다(Docs/Design/Hlod 6장). 렌더 자원만
 // 흉내 낸다.
@@ -26,6 +28,23 @@ constexpr uint64 Second = 1'000'000'000;
 // 가까운 셀과, 그것을 대신하는 셀이다.
 constexpr uint32 NearCell = 0;
 constexpr uint32 FarCell = 1;
+
+// 장면과 HLOD의 CVar가 있는 설정이다. World보다 오래 살아야 한다.
+struct HlodConsole {
+    HlodConsole() noexcept
+        : ready(RegisterWorldIntegrationSettings(settings.Context()) &&
+                RegisterHlodConfig(settings.Context()) && settings.Context().Sync()) {
+    }
+
+    bool Set(StringView name, StringView value) noexcept {
+        config::ConfigContext& context = settings.Context();
+        return context.AddAssignment(config::ConfigLayer::Console, "test", name, value).IsOk() &&
+               context.Sync().IsOk();
+    }
+
+    test::config::ConfigFixture settings;
+    bool ready = false;
+};
 
 struct HlodSceneOptions {
     bool rendering = true;
@@ -145,13 +164,41 @@ struct HlodScene {
             world.With<StaticMeshComponent>(mesh, [&](StaticMeshComponent& component) noexcept {
                 SoftObjectRef<StaticMesh> reference(allocator);
                 reference.asset = asset;
+                return component.SetStaticMesh(reference).IsOk();
+            }));
+    }
+
+    // 셀에서 온 메시의 정보를 넣는다. 이 World에는 에셋을 읽어 주는 것이 없다.
+    bool DeliverMeshes() noexcept {
+        World& world = *streamed->world;
+        bool delivered = true;
+        world.ForEachActor([&](ObjectHandle actor) noexcept {
+            (void)world.With<Actor>(actor, [&](Actor& value) noexcept {
+                for (const ObjectHandle component : value.Components()) {
+                    delivered = delivered && DeliverMesh(world, component);
+                }
+            });
+        });
+        return delivered;
+    }
+
+    // 메시 컴포넌트가 아니거나 이미 넣은 것은 그대로 둔다.
+    bool DeliverMesh(World& world, ObjectHandle component) noexcept {
+        for (const ObjectHandle done : deliveredMeshes) {
+            if (done == component) {
+                return true;
+            }
+        }
+
+        const auto applied =
+            world.With<StaticMeshComponent>(component, [&](StaticMeshComponent& mesh) noexcept {
                 StaticMeshLoadInfo info(allocator);
                 info.materialSlotCount = 1;
                 info.renderLodCount = MeshLodCount;
-                return component.SetStaticMesh(reference).IsOk() &&
-                       info.renderSlotMaterials.TryPushBack(MaterialAsset).IsOk() &&
-                       component.ApplyLoadedMeshInfo(asset, info).IsOk();
-            }));
+                return info.renderSlotMaterials.TryPushBack(MaterialAsset).IsOk() &&
+                       mesh.ApplyLoadedMeshInfo(mesh.GetStaticMesh().asset, info).IsOk();
+            });
+        return !applied || (applied.Value() && deliveredMeshes.TryPushBack(component).IsOk());
     }
 
     // asset의 메시만 아직 올라오지 않은 것으로 한다. null이면 모두 왔다.
@@ -163,7 +210,7 @@ struct HlodScene {
     // 게임 프레임마다 장면도 한 번 보낸다.
     bool Frames(uint32 count) noexcept {
         for (uint32 frame = 0; frame < count; ++frame) {
-            if (!streamed->Frame()) {
+            if (!streamed->Frame() || !DeliverMeshes()) {
                 return false;
             }
 
@@ -288,6 +335,7 @@ struct HlodScene {
     UniquePtr<StreamingScene> streamed;
     HlodSubsystem* hlod = nullptr;
     RenderSceneSubsystem* render = nullptr;
+    Array<ObjectHandle> deliveredMeshes{allocator};
     Array<render::RenderInstanceId> drawnRows{allocator};
     uint32 emptyFrames = 0;
     bool hasDrawn = false;
@@ -383,16 +431,13 @@ TEST(HlodSubsystem_LoadingWaitsForTheStandIns) {
 
 // 끄면 먼 셀이 내려가고, 켜면 다시 온다. 그림자를 끄고 켜면 본디 드리우던 것이 돌아온다.
 TEST(HlodSubsystem_FollowsTheConsole) {
-    test::config::ConfigFixture settings;
+    HlodConsole console;
     HlodSceneOptions options;
-    options.settings = &settings.Context();
+    options.settings = &console.settings.Context();
     HlodScene scene(options);
-    REQUIRE(scene.ready);
+    REQUIRE((console.ready && scene.ready));
     const auto set = [&](StringView name, StringView value) noexcept {
-        return settings.Context()
-                   .AddAssignment(config::ConfigLayer::Console, "test", name, value)
-                   .IsOk() &&
-               settings.Context().Sync().IsOk() && scene.Frames(4);
+        return console.Set(name, value) && scene.Frames(4);
     };
     scene.streamed->MoveTo(FarCell);
     REQUIRE(scene.Frames(4));
@@ -412,17 +457,13 @@ TEST(HlodSubsystem_FollowsTheConsole) {
 // 기다리는 상한과 기다릴지를 콘솔이 정한다.
 TEST(HlodSubsystem_WaitsAsTheConsoleSays) {
     for (const bool waits : {false, true}) {
-        test::config::ConfigFixture settings;
+        HlodConsole console;
         HlodSceneOptions options;
-        options.settings = &settings.Context();
+        options.settings = &console.settings.Context();
         HlodScene scene(options);
-        REQUIRE(scene.ready);
-        config::ConfigContext& context = settings.Context();
-        REQUIRE(context.AddAssignment(config::ConfigLayer::Console, "test",
-                                      "hlod.transition.enabled", waits ? "true" : "false"));
-        REQUIRE(context.AddAssignment(config::ConfigLayer::Console, "test",
-                                      "hlod.transition.max_wait_ms", "500"));
-        REQUIRE(context.Sync());
+        REQUIRE((console.ready && scene.ready));
+        REQUIRE(console.Set("hlod.transition.enabled", waits ? "true" : "false"));
+        REQUIRE(console.Set("hlod.transition.max_wait_ms", "500"));
         scene.Delay(NearMesh);
         REQUIRE(scene.Frames(4));
         CHECK(scene.IsFarHidden() == !waits);
@@ -458,16 +499,13 @@ TEST(HlodSubsystem_StartsOverWithTheNextMap) {
 // 디버그 보기다: 대신만 보면 올라온 셀의 물체를 그리지 않고, 셀만 보면 대신을 숨긴다. 끄면
 // 본디대로다.
 TEST(HlodSubsystem_DebugModesIsolateEachSide) {
-    test::config::ConfigFixture settings;
+    HlodConsole console;
     HlodSceneOptions options;
-    options.settings = &settings.Context();
+    options.settings = &console.settings.Context();
     HlodScene scene(options);
-    REQUIRE(scene.ready);
+    REQUIRE((console.ready && scene.ready));
     const auto debug = [&](StringView value) noexcept {
-        return settings.Context()
-                   .AddAssignment(config::ConfigLayer::Console, "test", "hlod.debug", value)
-                   .IsOk() &&
-               settings.Context().Sync().IsOk() && scene.Frames(4);
+        return console.Set("hlod.debug", value) && scene.Frames(4);
     };
     REQUIRE(scene.Frames(4));
     CHECK((scene.IsFarHidden() && scene.StandbyCount() == 0));
