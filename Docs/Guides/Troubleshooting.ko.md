@@ -1578,12 +1578,6 @@
 - **고침:** 엔진에서 고칠 곳을 찾지 못했다. 무늬가 거슬리면 DLSS 모델을 M이나 L로 고른다. 비용이 크다: 3070 Ti, 3440×1440 Quality에서 DLSS의 GPU 시간이 Auto 1.81 ms, M 5.61 ms, L 7.02 ms다(한 번씩 잰 중앙값). 노출 입력(DLSS 자동 노출)이 무늬의 세기를 바꾸는지는 아직 보지 않았다.
 - **찾는 법:** 화면에 고정된 무늬는 render 크기를 바꿔 간격을 잰다. 출력 픽셀 기준으로 그대로면 업스케일러가 만든 것이고, render 크기를 따라 바뀌면 입력에 있던 것이다.
 
-### 7.111 경로 추적을 켜면 메시가 모두 사라지고 `CapacityExceeded` 오류가 쏟아진다
-
-- **증상:** D3D12에서 하늘과 구름만 남는다. 로그에 `Ray hit lists could not be cleared (CapacityExceeded)`가 프레임마다 수십 줄 찍힌다.
-- **원인:** 경로 추적은 튕길 때마다 머티리얼 묶음 수만큼 dispatch를 한다. 그 table들이 기록 하나의 shader-visible descriptor ring(131,072칸)을 다 썼고, 장치는 그 뒤의 그리기와 dispatch를 경고 한 번만 남기고 버렸다.
-- **고침:** ring이 모자라면 새 descriptor heap으로 갈아탄다(`D3D12Device::SwitchOnlineHeap`, RenderBase 9.11절). 얼마나 썼는지는 장치를 닫을 때의 로그 `D3D12 used up to N shader-visible descriptors in one recording`에 있다.
-
 ### 7.112 가상 그림자 자기 시험이 그림은 맞는데 실패한다
 
 - **증상:** `--renderer-self-test`의 가상 그림자나 Polyte 검사에서 깊이, 그린 수, 래스터 방식이 기대와 다르다. 장면을 그린 시험은 통과한다.
@@ -1603,6 +1597,12 @@
 - **고침:** `D3D11Device::ClearWritableBufferView`가 지우기 앞에 그 view의 `DiscardView`를 부른다. 어차피 모두 덮어쓰는 범위이고, view 밖의 값은 남는다.
 - **확인:** RTX 3070 Ti, 드라이버 32.0.15.6094(2027-01-02)에서 즉시와 지연 context, raw와 R32Uint view가 모두 같았다. 시험은 Sandbox `--self-test --self-test-device=d3d11`의 "a clear through a larger view after a smaller one fills the whole larger view"다. WARP에서는 결함이 없어 하드웨어에서 돌려야 잡힌다.
 - **찾는 법:** 버퍼를 이어 쓰지 않게 했을 때만 맞으면 지우기를 의심한다. 그 지우기를 `UpdateSubresource`로 바꿔 맞아지면 이 결함이다.
+
+### 7.114 경로 추적을 켜면 메시가 모두 사라지고 `CapacityExceeded` 오류가 쏟아진다
+
+- **증상:** D3D12에서 하늘과 구름만 남는다. 로그에 `Ray hit lists could not be cleared (CapacityExceeded)`가 프레임마다 수십 줄 찍힌다.
+- **원인:** 경로 추적은 튕길 때마다 머티리얼 묶음 수만큼 dispatch를 한다. 그 table들이 기록 하나의 shader-visible descriptor ring(131,072칸)을 다 썼고, 장치는 그 뒤의 그리기와 dispatch를 경고 한 번만 남기고 버렸다.
+- **고침:** ring이 모자라면 새 descriptor heap으로 갈아탄다(`D3D12Device::SwitchOnlineHeap`, RenderBase 9.11절). 얼마나 썼는지는 장치를 닫을 때의 로그 `D3D12 used up to N shader-visible descriptors in one recording`에 있다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
