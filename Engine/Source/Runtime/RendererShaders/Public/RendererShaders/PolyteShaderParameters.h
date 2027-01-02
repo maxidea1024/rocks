@@ -13,9 +13,10 @@
 // PolyteShaderParameters.shaderparams.h(생성 표)와 /Engine/Generated/RendererShaders/<구조체
 // 이름>.rsh(생성 HLSL)를 만든다. 버퍼의 배치는 Shared/PolyteLayout.h와
 // Shared/PolyteCullLayout.h, Shared/PolyteVisibilityLayout.h, Shared/PolyteShadingLayout.h,
-// Shared/PolyteTessellationLayout.h이고 채우는 쪽은 Renderer/PolyteCullGpu,
-// Renderer/PolyteRasterGpu, Renderer/PolyteMaterialClusterGpu, Renderer/PolyteTessellateGpu,
-// Renderer/PolyteExportGpu, Renderer/PolyteVisualizeGpu, Renderer/PolyteShadingGpu와 메시 pass다.
+// Shared/PolyteTessellationLayout.h, Shared/PolyteMaterialRasterLayout.h이고 채우는 쪽은
+// Renderer/PolyteCullGpu, Renderer/PolyteRasterGpu, Renderer/PolyteMaterialClusterGpu,
+// Renderer/PolyteTessellateGpu, Renderer/PolyteExportGpu, Renderer/PolyteVisualizeGpu,
+// Renderer/PolyteShadingGpu와 메시 pass다.
 namespace rocks::render {
 
 // culling CS들의 자원이다. CS마다 저마다 일부만 쓴다.
@@ -182,6 +183,66 @@ struct alignas(16) PolyteMaterialRasterParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polytePatchTable;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint64, shader::ShaderImageR64ui>>
         polyteVisibility;
+};
+
+// 표면을 미는 머티리얼을 compute로 visibility buffer에 그리는 셰이더 둘의 자원이다(13.4절).
+// cluster 셰이더는 큰 patch를 polytePatchSplit의 대기열에 넣고, patch 셰이더는 줄마다 모은 patch를
+// polytePatchSplitRead에서 읽는다. 둘은 같은 버퍼라 셰이더마다 하나만 묶는다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteMaterialComputeResources")
+struct alignas(16) PolyteMaterialComputeParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    // 조립 메시의 붙임 표다(RGBA32Float — 11.4.1절). 조립 메시가 없으면 0 하나다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    // 줄마다의 상태와 cluster 목록이다. compute로 그리는 줄은 bin 줄들의 뒤에 있다(13.4.6절).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
+    // 줄마다의 변위 값(9.4절)과 patch의 나누기 표(13.5절)다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polytePatchTable;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePatchSplitRead;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polytePatchSplit;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint64, shader::ShaderImageR64ui>>
+        polyteVisibility;
+};
+
+// compute로 그릴 변위 patch를 나누고 줄마다 모으는 셰이더들의 자원이다(13.4.7절). 셰이더마다
+// 저마다 일부만 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "PolytePatchSplitResources")
+struct alignas(16) PolytePatchSplitParameters {
+    // culling과 같은 GPU Scene 항목, skin 자료, 붙임 표, 스플라인 메시 값이다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polytePatchTable;
+    // 이번 단계의 인자다. 간접 dispatch의 인자와 같은 버퍼이고, 다음 단계의 인자는 다른 버퍼에
+    // 적는다(한 pass가 같은 버퍼를 읽으며 쓸 수 없다, UE SplitWorkQueue의 간접 인자 둘).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polytePatchArguments;
+    // 카운터, 대기열, 완성 patch, 줄 상태, 줄마다 모은 patch다
+    // (Shared/PolyteMaterialRasterLayout.h).
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polytePatchSplit;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        polytePatchFirstArguments;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        polytePatchNextArguments;
+    // 줄마다 patch 래스터의 간접 dispatch 인자 하나다.
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        polytePatchRowArguments;
+    // culling의 카운터다. 이 단계의 수를 남긴다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteState;
+};
+
+// 그 상수다(16 byte — 뜻은 Polyte/PolytePatchSplit.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "PolytePatchSplit", RootConstants)
+struct alignas(16) PolytePatchSplitConstants {
+    shader::ShaderUint4 polytePatchSplitSizes;
 };
 
 // 머티리얼 셰이더가 목록의 cluster를 대상에 바로 그리는 자원이다(깊이만 그리는 view — 5.8절).

@@ -40,6 +40,11 @@ void WritePolytePatchLevel(RWBuffer<uint> target, uint level, uint3 groups, uint
     target[at + PolytePatchSplitLevelStart] = start;
 }
 
+// 이 단계의 카운터를 culling의 카운터에 남긴다.
+void MaxPolytePatchState(uint state, uint counter) {
+    polyteState.InterlockedMax(state * 4u, polytePatchSplit.Load(counter * 4u));
+}
+
 // 다음 간접 dispatch의 인자다. 첫 단계는 cluster 래스터가 넣은 patch 전부이고, 나머지 단계는 비워 둔다.
 [numthreads(1, 1, 1)]
 void PolytePatchSplitArgsCompute() {
@@ -54,6 +59,12 @@ void PolytePatchSplitArgsCompute() {
     } else {
         const uint3 groups = DispatchArgumentsForThreads(PolyteFinishedPatchCount(), PolytePatchBinGroupSize);
         WritePolytePatchLevel(polytePatchFirstArguments, 0u, groups, 0u, 0u);
+        // 이 뒤로는 수가 바뀌지 않는다.
+        MaxPolytePatchState(PolyteStateQueuedPatches, PolytePatchSplitQueued);
+        MaxPolytePatchState(PolyteStateFinishedPatches, PolytePatchSplitPatches);
+        MaxPolytePatchState(PolyteStateImmediateTriangles, PolytePatchSplitImmediate);
+        MaxPolytePatchState(PolyteStateDroppedTriangles, PolytePatchSplitDropped);
+        MaxPolytePatchState(PolyteStateUnfinishedPatches, PolytePatchSplitUnfinished);
     }
 }
 

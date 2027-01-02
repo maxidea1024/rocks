@@ -2639,7 +2639,8 @@ private:
               layeredGBuffer(allocator), layeredGBufferBaked(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator),
               lightmapDensity(allocator), hitProxy(allocator), editorSelection(allocator),
-              polyteCustomDepth(allocator), voxel(allocator), radia(allocator),
+              polyteCustomDepth(allocator), polyteClusterCompute(allocator),
+              polytePatchCompute(allocator), voxel(allocator), radia(allocator),
               frontLayer(allocator), terrainGrass(allocator), surfaceTrace(allocator),
               targetDraw(allocator), rayDeform(allocator), rayOpacity(allocator),
               rayHitSurface(allocator), rayDecalSurface(allocator), translucent(allocator),
@@ -2730,6 +2731,11 @@ private:
         // Polyte의 custom depth다(Docs/Design/Polyte 5.8.3절). MaterialGpu::polyte에만 있다(그
         // depth 자리는 머티리얼 래스터다).
         MaterialPassShaders polyteCustomDepth;
+        // 표면을 미는 머티리얼을 compute로 그리는 둘이다(Docs/Design/Polyte 13.4절).
+        // MaterialGpu::polyte에만 있다. 장치가 wave 32를 고정하지 못하면 없다.
+        MaterialPassShaders polyteClusterCompute;
+        MaterialPassShaders polytePatchCompute;
+        bool hasPolyteCompute = false;
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
         MaterialPassShaders voxel;
         bool hasVoxel = false;
@@ -2955,6 +2961,9 @@ private:
         UniquePtr<MaterialGpu> polyte;
     };
 
+    // 그 가운데 compute로 그리는 둘을 연다. 실패 원인 또는 nullptr이다.
+    const char* PreparePolyteComputePasses(const RenderMaterial& found, uint32 textureCount,
+                                           MaterialGpu& target) noexcept;
     // Polyte 정점 입력의 pass(MaterialGpu::polyte)를 target에 연다. 실패 원인 또는 nullptr이다.
     const char* PreparePolytePasses(graphics::Device& device, const RenderMaterial& found,
                                     uint32 textureCount, uint32 renderPaths,
@@ -3231,10 +3240,13 @@ private:
     // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
     // 상수 지도·자원 지도·머티리얼 자리를 만든다. outputs는 셰이더가 쓰는 버퍼와 텍스처의 이름이고
     // 그 slot을 out.outputSlots에 같은 차례로 적는다(BindMaterialOutput이 쓴다). 컴파일러가 지운
-    // 자원은 이름이 있어도 되지만, 셰이더가 쓰는 자원이 outputs에 없으면 NotFound다.
-    Result<void> OpenMaterialComputePass(ShaderSet& set, uint32 entry,
-                                         Span<const char* const> outputs, uint32 textureCount,
-                                         MaterialPassShaders& out) noexcept;
+    // 자원은 이름이 있어도 되지만, 셰이더가 쓰는 자원이 outputs에 없으면 NotFound다. passLayout이
+    // 있으면 outputs를 보지 않고, pass만의 자원(쓰는 것도)을 그 구조체의 지도 out.passMap으로
+    // 묶는다.
+    Result<void>
+    OpenMaterialComputePass(ShaderSet& set, uint32 entry, Span<const char* const> outputs,
+                            uint32 textureCount, MaterialPassShaders& out,
+                            const shader::ShaderParameterLayout* passLayout = nullptr) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
     // PrepareMaterial이 지금 값의 머티리얼을 만들지 못한 것으로 적었는가다. 값이 바뀔 때까지 다시
@@ -3919,6 +3931,14 @@ private:
                                          const PolyteMaterialClusterOutput& clusters,
                                          GraphPassAccesses& accesses,
                                          ImportedTextures& importedTextures) noexcept;
+    // 표면을 미는 머티리얼을 compute로 그린다(13.4절). clusters에 compute 줄이 없으면 무동작이다.
+    // 오류: 할당·그래프 기록 실패.
+    Result<void> AddPolyteMaterialCompute(const SceneGpuFrame& frame,
+                                          const PolyteMaterialRasterInputs& inputs,
+                                          const PolyteViewOutput& drawn,
+                                          const PolyteMaterialClusterOutput& clusters,
+                                          PolyteMaterialRasterStage stage,
+                                          ImportedTextures& importedTextures) noexcept;
     // 고른 cluster를 대상에 바로 그리는 pass다(Docs/Design/Polyte 5.8절). 보통 메시의 같은 pass와
     // 깊이 상태, 색 형식이 같다.
     enum class PolyteListPass : uint8 {

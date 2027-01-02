@@ -5115,10 +5115,10 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
     return Result<void>::Success();
 }
 
-Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
-                                                  Span<const char* const> outputs,
-                                                  uint32 textureCount,
-                                                  MaterialPassShaders& out) noexcept {
+Result<void>
+RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry, Span<const char* const> outputs,
+                                     uint32 textureCount, MaterialPassShaders& out,
+                                     const shader::ShaderParameterLayout* passLayout) noexcept {
     ROCKS_ASSERT(outputs.Size() <= MaterialPassShaders::MaxOutputs);
     const shader::ShaderBindingLayout* stages[] = {set.BindingLayout(entry)};
     if (stages[0] == nullptr) {
@@ -5133,15 +5133,31 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
         return Result<void>::Failure(slotMap.Error());
     }
 
-    if (auto found = FindMaterialOutputSlots(*stages[0], outputs, out.outputSlots); !found) {
-        return found;
+    out.passMap.Reset();
+    if (passLayout == nullptr) {
+        if (auto found = FindMaterialOutputSlots(*stages[0], outputs, out.outputSlots); !found) {
+            return found;
+        }
+    } else {
+        for (uint32& slot : out.outputSlots) {
+            slot = NoMaterialBindingSlot;
+        }
+
+        auto passMap = BuildComputePassResourceMap(*allocator_, *passLayout, *stages[0], &reason);
+        if (!passMap) {
+            Log::Error(LogRenderer, "Renderer material compute pass map failed: {Reason}",
+                       reason != nullptr ? reason : "no reason");
+            return Result<void>::Failure(passMap.Error());
+        }
+
+        out.passMap = Move(passMap.Value());
     }
 
     // 장면 자원은 메시 pass와 같은 MeshPassParameters다(23.5절). 쓰는 자원은 멤버가 아니라 지도
-    // 밖이고 outputSlots의 자리다.
+    // 밖이고 outputSlots나 passMap의 자리다.
     auto resourceMap = ShaderResourceMap::BuildCompute(
         *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages[0], &reason,
-        &IsMeshPassExternalResource);
+        passLayout == nullptr ? &IsMeshPassExternalResource : &IsPolyteMeshPassExternalResource);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer material compute resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
@@ -12176,14 +12192,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         PolyteMaterialRasterInputs polyteMaterialRaster;
         // AddMain과 AddPost가 고정 기능 래스터 뒤에 부른다.
         auto addPolyteMaterialRaster =
-            [&](const PolyteViewOutput& drawn,
-                const PolyteMaterialClusterOutput& clusters) noexcept -> Result<void> {
-            GraphPassAccesses accesses(graph);
-            declareMeshInputs(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
-            return AddPolyteMaterialRaster(sceneFrame, polyteMaterialRaster, drawn, clusters,
-                                           accesses, importedTextures);
+            [&](const PolyteViewOutput& drawn, const PolyteMaterialClusterOutput& clusters,
+                PolyteMaterialRasterStage stage) noexcept -> Result<void> {
+            if (stage == PolyteMaterialRasterStage::Clusters) {
+                GraphPassAccesses accesses(graph);
+                declareMeshInputs(accesses);
+                accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+                if (auto added = AddPolyteMaterialRaster(sceneFrame, polyteMaterialRaster, drawn,
+                                                         clusters, accesses, importedTextures);
+                    !added) {
+                    return added;
+                }
+            }
+
+            return AddPolyteMaterialCompute(sceneFrame, polyteMaterialRaster, drawn, clusters,
+                                            stage, importedTextures);
         };
         if (!view.polyte.candidates.IsEmpty()) {
             const Vec3d forward = ViewForwardOf(view.view);

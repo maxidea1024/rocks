@@ -37,6 +37,9 @@ struct PolyteMaterialClusterInputs {
     // columns와 함께 쓴다. voxel을 가진 메시가 있다(10.6.5절). view의 마지막 칸이 voxel이고
     // columns는 그 칸을 넣은 수다(2 이상). everyBin이면 voxel도 자기 bin의 칸에 든다.
     bool voxels = false;
+    // columns가 0일 때만 쓴다. 변위 섹션을 삼각형 묶음으로 나눠 뒤쪽 줄(binLimit + bin)에 넣는다
+    // (13.7.1절). 그 줄의 인자는 그리기가 아니라 dispatch다.
+    bool computeDisplaced = false;
 };
 
 // 나눈 결과를 다시 읽는 pass의 입력이다(PolyteTessellateGpu::AddStatistics).
@@ -60,14 +63,35 @@ struct PolyteTessellationOutput {
     }
 };
 
+// compute로 그릴 큰 변위 patch다(13.4절 — PolytePatchSplitGpu). 만든 그래프에서만 쓴다.
+struct PolytePatchSplitOutput {
+    // 카운터, 대기열, 완성 patch, 줄마다의 목록이다(Shared/PolyteMaterialRasterLayout.h).
+    GraphBuffer patches;
+    // 줄마다 DispatchIndirectArguments 하나다(간격은 PolyteShadingGpu::ArgumentOffset). 뒤의 것은
+    // 채우는 pass가 쓰는 view(R32Uint)다.
+    GraphBuffer rowArguments;
+    GraphBufferView rowArgumentsWrite;
+    // 줄마다의 변위 값(RGBA32Float)과 patch의 나누기 표(PolyteBinding::patchTable)다.
+    GraphBufferView displacement;
+    GraphBufferView patchTable;
+
+    bool IsEmpty() const noexcept {
+        return patches.IsNull();
+    }
+};
+
 // 줄(메인 view는 bin)마다의 cluster 목록이다. 만든 그래프에서만 쓴다. 배치는
 // Shared/PolyteShadingLayout.h의 bin 상태이고, 줄 하나를 더 둔 뒤에 목록이 이어진다.
 struct PolyteMaterialClusterOutput {
     GraphBuffer bins;
     // 줄마다 DrawIndirectArguments 하나다(PolyteShadingGpu::ArgumentOffset).
     GraphBuffer arguments;
-    // 변위 섹션은 cluster 목록에 들지 않고 여기에 든다. 변위 머티리얼이 없으면 비었다.
+    // 변위 섹션은 cluster 목록에 들지 않고 여기에 든다. 변위 머티리얼이 없거나 compute로 그리면
+    // 비었다.
     PolyteTessellationOutput displaced;
+    // compute로 그리는 변위 섹션의 첫 줄이다(bin b는 이 번호 + b). 0이면 compute로 그리지 않는다.
+    uint32 computeRows = 0;
+    PolytePatchSplitOutput patches;
 
     bool IsEmpty() const noexcept {
         return bins.IsNull();

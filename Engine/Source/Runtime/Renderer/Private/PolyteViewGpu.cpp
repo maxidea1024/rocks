@@ -82,7 +82,8 @@ Result<GraphBufferView> UploadPolyteSections(const SceneGpuFrame& frame, Allocat
 
 PolyteViewGpu::PolyteViewGpu(Allocator& allocator) noexcept
     : culling_(allocator), raster_(allocator), materialClusters_(allocator),
-      tessellation_(allocator), exporter_(allocator), shading_(allocator), visualizer_(allocator) {
+      tessellation_(allocator), patchSplitter_(allocator), exporter_(allocator),
+      shading_(allocator), visualizer_(allocator) {
 }
 
 Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
@@ -100,6 +101,10 @@ Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
     }
 
     if (auto opened = tessellation_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = patchSplitter_.Open(shaders); !opened) {
         return opened;
     }
 
@@ -265,41 +270,72 @@ Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteSe
     }
 
     if (inputs.materialRaster.add != nullptr) {
-        PolyteMaterialClusterInputs material;
-        material.culled = &drawn.culled;
-        material.meshes = inputs.meshes;
-        material.sections = inputs.sections;
-        material.rasterArguments = arguments.Value();
-        material.binLimit = inputs.binLimit;
-        const auto clusters = materialClusters_.AddClusters(frame, material);
-        if (!clusters) {
-            return Result<void>::Failure(clusters.Error());
-        }
-
-        PolyteMaterialClusterOutput lists = clusters.Value();
-        if (!lists.IsEmpty() && !inputs.displaced.IsEmpty()) {
-            const PolyteCullView view = polyte_view::CullViewOf(inputs);
-            const auto displaced = tessellation_.AddTessellation(
-                frame, settings,
-                PolyteTessellateInputs{material, Span<const PolyteCullView>(&view, 1),
-                                       inputs.displaced, false, culling_.Dicing().Scale()});
-            if (!displaced) {
-                return Result<void>::Failure(displaced.Error());
-            }
-
-            lists.displaced = displaced.Value();
-            displacedOut = displaced.Value();
-        }
-
-        if (!lists.IsEmpty()) {
-            if (auto added = inputs.materialRaster.add(inputs.materialRaster.user, drawn, lists);
-                !added) {
-                return added;
-            }
+        if (auto added =
+                AddMaterialRaster(frame, settings, inputs, drawn, arguments.Value(), displacedOut);
+            !added) {
+            return added;
         }
     }
 
     return exporter_.AddDepth(frame, drawn.visibility, inputs.depth);
+}
+
+Result<void> PolyteViewGpu::AddMaterialRaster(const SceneGpuFrame& frame,
+                                              const PolyteSettings& settings,
+                                              const PolyteViewInputs& inputs,
+                                              const PolyteViewOutput& drawn,
+                                              GraphBuffer rasterArguments,
+                                              PolyteTessellationOutput& displacedOut) noexcept {
+    PolyteMaterialClusterInputs material;
+    material.culled = &drawn.culled;
+    material.meshes = inputs.meshes;
+    material.sections = inputs.sections;
+    material.rasterArguments = rasterArguments;
+    material.binLimit = inputs.binLimit;
+    const bool hasDisplaced = !inputs.displaced.IsEmpty();
+    // 변위는 compute로 그린다(13.1절). 장치가 못 하거나 끈 설정이면 나눠서 하드웨어로 그린다.
+    material.computeDisplaced = hasDisplaced && settings.computeRaster && patchSplitter_.IsOpen();
+    const auto clusters = materialClusters_.AddClusters(frame, material);
+    if (!clusters) {
+        return Result<void>::Failure(clusters.Error());
+    }
+
+    PolyteMaterialClusterOutput lists = clusters.Value();
+    if (lists.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const PolyteCullView view = polyte_view::CullViewOf(inputs);
+    PolyteTessellateInputs displaced{material, Span<const PolyteCullView>(&view, 1),
+                                     inputs.displaced, false, 1.0f};
+    if (material.computeDisplaced) {
+        const auto patches = patchSplitter_.Begin(frame, settings, displaced);
+        if (!patches) {
+            return Result<void>::Failure(patches.Error());
+        }
+
+        lists.patches = patches.Value();
+    } else if (hasDisplaced) {
+        displaced.dicingQuality = culling_.Dicing().Scale();
+        const auto pieces = tessellation_.AddTessellation(frame, settings, displaced);
+        if (!pieces) {
+            return Result<void>::Failure(pieces.Error());
+        }
+
+        lists.displaced = pieces.Value();
+        displacedOut = pieces.Value();
+    }
+
+    const PolyteMaterialRasterHook& hook = inputs.materialRaster;
+    auto added = hook.add(hook.user, drawn, lists, PolyteMaterialRasterStage::Clusters);
+    if (added && material.computeDisplaced) {
+        added = patchSplitter_.AddSplits(frame, displaced, lists.patches);
+        if (added) {
+            added = hook.add(hook.user, drawn, lists, PolyteMaterialRasterStage::Patches);
+        }
+    }
+
+    return added;
 }
 
 Result<void> PolyteViewGpu::AddCounters(const SceneGpuFrame& frame) noexcept {

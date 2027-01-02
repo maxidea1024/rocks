@@ -241,7 +241,7 @@ WPO만 쓰는 머티리얼은 culling이 고른 쪽(compute나 하드웨어)으�
 
 `render.polyte.compute_raster`를 끄면 모두 하드웨어로 간다. MR6에서 지울 때까지 그림을 견주는 데 쓴다.
 
-### 13.7.1 자료의 배치(MR2, 아직 구현하지 않음)
+### 13.7.1 자료의 배치(MR2, 코드 끝)
 
 상수는 `Shared/PolyteMaterialRasterLayout.h`에 있다.
 
@@ -250,7 +250,9 @@ WPO만 쓰는 머티리얼은 culling이 고른 쪽(compute나 하드웨어)으�
 **버퍼 `polytePatchSplit` 하나**에 카운터, 단계마다의 시작, 줄마다의 상태, 대기열(word 넷), 완성 patch(word 둘), 줄마다 모은 patch(word 둘)를 차례로 둔다. Vulkan의 raw 버퍼 수를 아끼기 위해서다. cluster 래스터는 pages, 보이는 목록, bin 상태, `polytePatchSplit`의 넷을, patch 래스터는 pages, 보이는 목록, `polytePatchSplit`의 셋을 묶는다.
 
 - 대기열과 완성 patch의 상한은 `65,535 × 32`(2,097,120)다. UE의 2M(2,097,152)은 그룹 수가 dispatch 한 축의 한도를 하나 넘는다.
-- 단계의 간접 인자는 버퍼 둘을 번갈아 쓴다. 한 단계가 자기 인자를 읽으면서 다음 단계의 인자를 적기 때문이다(UE `PatchSplit`). 다음 단계의 시작은 첫 thread가, 그룹의 수는 자식을 넣는 쪽이 적는다.
+- 단계의 간접 인자는 버퍼 둘을 번갈아 쓴다. 한 단계가 자기 인자를 읽으면서 다음 단계의 인자를 적기 때문이다(UE `PatchSplit`). 다음 단계의 시작은 첫 thread가, 그룹의 수는 자식을 넣는 쪽이 적는다. 인자는 단계마다 word 여덟(dispatch 셋, 항목 수, 시작)이다.
+- 머리는 word 64개다. 프레임마다 지울 것은 머리와 줄마다의 상태뿐이라, 상태부터의 view가 버퍼 정렬 256 byte에 맞아야 한다.
+- 나누기가 끝나면 카운터를 culling의 상태 버퍼에 옮겨 적는다(`PolyteStateQueuedPatches`부터 다섯). 넘쳤거나, 여섯 단계 뒤에도 남았거나, 버린 작은 삼각형이 있으면 한 번 경고한다.
 
 **factor는 WPO를 더하기 전의 바탕 위치로 구한다.** UE의 cluster 셰이더는 WPO 뒤, `PatchSplit`은 WPO 전의 위치를 쓴다. 그러면 한 변을 나눠 갖는 두 삼각형이 서로 다른 셰이더에서 다른 factor를 얻을 수 있다. Rocks는 두 셰이더가 같은 함수를 쓴다. 이름 있는 차이다.
 
@@ -258,9 +260,11 @@ WPO만 쓰는 머티리얼은 culling이 고른 쪽(compute나 하드웨어)으�
 
 **바로 그리는 작은 삼각형**은 thread 하나가 새 꼭짓점 하나를 계산해 groupshared 고리(64칸, 자리는 회차 × 32 + lane)에 적고, barrier 뒤에 나머지 둘을 읽는다. 카메라 뒤의 꼭짓점은 깊이에 큰 음수를 적어 표시한다.
 
-**pass의 차례**: `AddClusters` → 머티리얼 래스터(하드웨어, cluster compute) → `PatchSplit`(엔진 셰이더) → patch 나누기 → 머티리얼 래스터(patch compute). 그래서 `PolyteMaterialRasterHook`을 단계를 알려 주며 두 번 부른다.
+**pass의 차례**: `AddClusters` → 머티리얼 래스터(하드웨어, cluster compute) → `PatchSplit`(엔진 셰이더) → patch 나누기 → 머티리얼 래스터(patch compute). 그래서 `PolyteMaterialRasterHook`을 단계(`PolyteMaterialRasterStage`)를 알려 주며 두 번 부른다.
 
-구현하기 전에 확인할 것: 한 pass 안의 dispatch 사이에 UAV barrier가 필요한지, `VertexInputVaryings`를 groupshared에 둘 수 있는지.
+**셰이더 타입.** 엔진 셰이더는 `PolytePatchSplitArgsCompute`, `PolytePatchSplitCompute`, `PolytePatchBinCountCompute`, `PolytePatchBinRowsCompute`, `PolytePatchBinListCompute`다. 머티리얼 셰이더는 `PolyteMaterialRasterClusterCompute`와 `PolyteMaterialRasterPatchCompute`이고 변위 머티리얼에만 있다. 모두 wave 크기 32를 요구한다. 형식이나 장치가 그것을 못 하면 하드웨어 길로 그린다.
+
+**머티리얼마다의 dispatch**는 pass 하나에 모은다. visibility와 `polytePatchSplit`은 atomic으로만 적으므로 dispatch 사이에 UAV barrier를 두지 않는다(UE `AddPass_Rasterize`도 그렇다). pass만의 자원은 쓰는 것까지 `PolyteMaterialComputeParameters`의 지도로 묶는다(`RendererGpu::OpenMaterialComputePass`의 `passLayout`).
 
 ## 13.8 넘침
 
@@ -307,8 +311,8 @@ MR1부터 MR5까지를 한 묶음으로 올려 재쿠킹을 한 번으로 줄인
 | MR1a(끝) | 나누기 표와 도구, C++ 참조와 시험 |
 | MR1b(코드 끝) | 지금의 하드웨어 길도 표로 나눈다(PYD108). 장면에서 줄어든 삼각형과 시간은 MR0과 함께 잰다 |
 | MR1c | `WorkDistribution.rsh`, Vulkan의 wave 연산과 크기 32(코드 끝). page의 묶음과 C++ 참조, 시험(코드 끝, 13.4.1절) |
-| MR2 | 화면의 변위: cluster 래스터, patch 래스터, 마스크 |
-| MR3 | `PolyteTessellateSplit`: 여섯 단계, HZB, Post의 대기열 |
+| MR2(코드 끝, 빌드와 장면 확인 전) | 화면의 변위: cluster 래스터, 여섯 단계의 `PatchSplit`, patch 래스터, 마스크 |
+| MR3 | patch의 HZB 시험과 Post의 대기열 |
 | MR4 | 가상 그림자의 변위 |
 | MR5 | WPO 머티리얼(화면과 가상 그림자) |
 | MR6 | 데모에서 같은 카메라로 전후를 잰다. 남은 하드웨어 변위 길을 옮기고 지운다 |

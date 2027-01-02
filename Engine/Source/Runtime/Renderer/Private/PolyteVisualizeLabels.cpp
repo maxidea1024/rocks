@@ -103,6 +103,8 @@ void AddStatistics(VisualizationLabelWriter& writer, const PolyteStatistics& sta
                   culling.hardwareVoxels, culling.bricks);
     writer.Format("Displacement: patches {}, small triangles {} (largest pass)", culling.patches,
                   culling.microTriangles);
+    writer.Format("Displacement by compute: patches split {}, drawn {}, small triangles {}",
+                  culling.queuedPatches, culling.finishedPatches, culling.immediateTriangles);
     if (culling.dicedTriangles != 0) {
         writer.Format("Displacement, first pass: small triangles {}, hidden {} (patches {})",
                       culling.dicedTriangles, culling.hiddenMicroTriangles, culling.hiddenPatches);

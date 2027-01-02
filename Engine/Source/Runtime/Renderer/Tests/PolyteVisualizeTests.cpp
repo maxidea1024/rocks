@@ -66,6 +66,9 @@ TEST(PolyteVisualize_LabelsWriteTheNumbers) {
     statistics.culling.bricks = 5123;
     statistics.culling.patches = 321;
     statistics.culling.microTriangles = 4567;
+    statistics.culling.queuedPatches = 654;
+    statistics.culling.finishedPatches = 1987;
+    statistics.culling.immediateTriangles = 76543;
     statistics.streaming.evictedPages = 77;
     render::PolyteVisualizationLabels labels;
     labels.mode = render::PolyteVisualization::Fallback;
@@ -73,7 +76,7 @@ TEST(PolyteVisualize_LabelsWriteTheNumbers) {
     labels.fallbacks = &fallbacks;
     CHECK(LabelCount(labels) == 4);
     labels.statistics = &statistics;
-    CHECK(LabelCount(labels) == 12);
+    CHECK(LabelCount(labels) == 13);
 
     render::PostCanvasText canvas;
     (void)render::AddPolyteVisualizationLabels(canvas, labels);
@@ -91,6 +94,7 @@ TEST(PolyteVisualize_LabelsWriteTheNumbers) {
     CHECK(has("Triangles 8000000000: software 4000000000, hardware 4000000000"));
     CHECK(has("Voxels: clusters 41 (hardware 3), bricks 5123"));
     CHECK(has("Displacement: patches 321, small triangles 4567 (largest pass)"));
+    CHECK(has("Displacement by compute: patches split 654, drawn 1987, small triangles 76543"));
     CHECK(has("Pages evicted 77, failed 0, quality 1.00"));
 }
 

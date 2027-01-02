@@ -43,7 +43,8 @@ ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitBinned = 2u;
 ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitImmediate = 3u;
 ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitDropped = 4u;
 ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitUnfinished = 5u;
-ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitHeaderWords = 8u;
+// 뒤의 줄 상태만 지우는 view가 어느 장치의 버퍼 정렬(256 byte까지)에도 맞게 넓힌다.
+ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitHeaderWords = 64u;
 
 // 대기열의 항목: 바탕 삼각형(visibility의 아래 word와 같은 꼴), 꼭짓점 셋이다.
 ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolyteQueuedPatchWords = 4u;

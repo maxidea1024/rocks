@@ -253,6 +253,7 @@ private:
     bool overflowReported_ = false;
     bool dicingReported_ = false;
     bool dicingOverflowReported_ = false;
+    bool patchesLostReported_ = false;
     // 상한 안에서 자란 것을 알렸는가다.
     bool growthReported_ = false;
     bool failureReported_ = false;

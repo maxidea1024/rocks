@@ -67,6 +67,12 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
         }
 
         target.hasDepth = true;
+        if (traits.usesDisplacement) {
+            if (const char* reason = PreparePolyteComputePasses(found, textureCount, target)) {
+                return reason;
+            }
+        }
+
         // 5.8.3절
         const shader::ShaderParameterLayout& lists =
             shader::ShaderParameterLayoutOf<PolyteClusterListParameters>();

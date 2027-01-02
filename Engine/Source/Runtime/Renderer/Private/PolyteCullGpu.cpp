@@ -18,6 +18,7 @@
 #include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/VirtualShadowShaderTypes.h>
 #include <Shared/PolyteCullLayout.h>
+#include <Shared/PolyteMaterialRasterLayout.h>
 #include <Shared/VirtualShadowLayout.h>
 
 #include "EngineComputeDispatch.h"
@@ -675,7 +676,24 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSetti
                      counters.patches, counters.microTriangles);
     }
 
-    overflows_ += counters.nodes > capacity_.nodes || counters.clusters > capacity_.clusters ||
+    const bool patchesLost = counters.queuedPatches > polyte_layout::PolytePatchQueueCapacity ||
+                             counters.finishedPatches > polyte_layout::PolytePatchQueueCapacity ||
+                             counters.droppedTriangles != 0 || counters.unfinishedPatches != 0;
+    if (patchesLost && !patchesLostReported_) {
+        patchesLostReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Displaced Polyte surfaces lost pixels: {Queued} patches to split and "
+                     "{Finished} patches to draw for {Capacity} places, {Unfinished} patches that "
+                     "stay too large after every split and {Dropped} triangles that cover too many "
+                     "pixels. Raise render.polyte.dicing_rate or fade the displacement out with "
+                     "distance",
+                     counters.queuedPatches, counters.finishedPatches,
+                     polyte_layout::PolytePatchQueueCapacity, counters.unfinishedPatches,
+                     counters.droppedTriangles);
+    }
+
+    overflows_ += patchesLost || counters.nodes > capacity_.nodes ||
+                          counters.clusters > capacity_.clusters ||
                           counters.visible > capacity_.visible ||
                           counters.materialClusters > capacity_.material ||
                           counters.patches > capacity_.patches ||

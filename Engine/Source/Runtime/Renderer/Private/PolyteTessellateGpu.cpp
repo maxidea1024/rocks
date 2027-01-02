@@ -9,7 +9,6 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/PolyteCullGpu.h>
-#include <Renderer/PolyteDisplacement.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
@@ -21,6 +20,7 @@
 #include <Shared/PolyteVisibilityLayout.h>
 
 #include "EngineComputeDispatch.h"
+#include "PolyteDisplacementUpload.h"
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 
@@ -47,9 +47,6 @@ TraceScopeName RowsPassName("Renderer.PolyteTessellateRows");
 TraceScopeName ListPassName("Renderer.PolyteTessellateList");
 TraceScopeName StatisticsPassName("Renderer.PolyteTessellateStatistics");
 
-// 0으로 나누지 않게 하는 두 픽셀 한계의 아래 한계다.
-constexpr float SmallestDicedPixels = 0.01f;
-
 // 메인 view의 셰이더도 이름을 묶으므로 빈 표를 준다.
 Result<GraphBufferView> RemapOf(RenderGraph& graph,
                                 const PolyteMaterialClusterInputs& clusters) noexcept {
@@ -57,49 +54,6 @@ Result<GraphBufferView> RemapOf(RenderGraph& graph,
     return clusters.columns != 0
                ? Result<GraphBufferView>::Success(clusters.binRemap)
                : UploadUintBuffer(graph, Span<const uint32>(&NoColumn, 1), "PolyteNoBinRemap");
-}
-
-// 줄마다의 변위 값을 올린다. 변위가 없는 줄은 아무도 읽지 않는다. 줄을 함께 쓰면 view마다의 값이
-// 아니라 거리 1 cm에 있는 1 cm가 픽셀 하나인 view의 값을 두고, 셰이더가 자기 view의 값으로 바꾼다
-// (PolyteDisplacementTable.rsh의 PolyteDisplacementInView).
-Result<GraphBufferView> UploadDisplacement(RenderGraph& graph, uint32 rows,
-                                           const PolyteSettings& settings,
-                                           const PolyteTessellateInputs& inputs) noexcept {
-    auto table = graph.Arena().TryNewArray<shader::ShaderFloat4>(
-        usize{rows} * layout::PolyteDisplacementFloat4Count);
-    if (!table) {
-        return Result<GraphBufferView>::Failure(table.Error());
-    }
-
-    const bool shared = inputs.clusters.sharedRows;
-    const float diced =
-        math::Max(settings.maxPixelsPerEdge * settings.dicingRate, SmallestDicedPixels);
-    for (usize index = 0; index < (shared ? usize{1} : inputs.views.Size()); ++index) {
-        const PolyteCullCamera& camera = inputs.views[index].current;
-        const bool ortho = camera.viewToClip[3][3] >= 1.0f;
-        // 거리 1 cm에 있는 1 cm의 픽셀 수다.
-        const float pixels =
-            shared ? 1.0f : 0.5f * camera.viewToClip[1][1] * static_cast<float>(camera.viewSize.y);
-        for (const PolyteDisplacedColumn& column : inputs.columns) {
-            RenderMaterialDisplacement displacement = column.displacement;
-            if (!settings.tessellation) {
-                displacement.magnitude = 0.0f;
-            }
-
-            const PolyteDisplacementRow row = MakePolyteDisplacementRow(displacement, pixels);
-            shader::ShaderFloat4* const out =
-                table.Value().Data() + (index * inputs.clusters.columns + column.column) *
-                                           layout::PolyteDisplacementFloat4Count;
-            out[0] = shader::ShaderFloat4{row.magnitude, row.center, row.fadeStart, row.fadeEnd};
-            out[1] = shader::ShaderFloat4{
-                settings.tessellation ? pixels / diced * inputs.dicingQuality : 0.0f,
-                ortho ? 1.0f : inputs.views[index].nearPlane, inputs.isShadow ? 1.0f : 0.0f, 0.0f};
-        }
-    }
-
-    return UploadFloat4Buffer(
-        graph, Span<const shader::ShaderFloat4>(table.Value().Data(), table.Value().Size()),
-        "PolyteDisplacement");
 }
 
 bool AreValid(const PolyteTessellateInputs& inputs, uint64 rows) noexcept {
@@ -268,7 +222,7 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
     auto draws = radia_lighting::CreateRawBuffer(graph, rowCount * layout::PolyteBinArgumentWords,
                                                  "PolyteTessellationDraws", true);
     const auto remap = polyte_tessellate::RemapOf(graph, clusters);
-    const auto displacement = polyte_tessellate::UploadDisplacement(graph, rows, settings, inputs);
+    const auto displacement = UploadPolyteDisplacement(graph, rows, settings, inputs);
     auto* read = graph.AllocateParameters<PolyteTessellateParameters>();
     auto* counted = graph.AllocateParameters<PolyteTessellateParameters>();
     auto* drawn = graph.AllocateParameters<PolyteTessellateParameters>();

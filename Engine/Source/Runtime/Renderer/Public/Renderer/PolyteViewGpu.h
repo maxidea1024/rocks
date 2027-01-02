@@ -13,6 +13,7 @@
 #include <Renderer/PolyteCullGpu.h>
 #include <Renderer/PolyteExportGpu.h>
 #include <Renderer/PolyteMaterialClusterGpu.h>
+#include <Renderer/PolytePatchSplitGpu.h>
 #include <Renderer/PolyteRasterGpu.h>
 #include <Renderer/PolyteSettings.h>
 #include <Renderer/PolyteShadingGpu.h>
@@ -37,12 +38,20 @@ inline constexpr char PolyteSectionsLabel[] = "PolyteSections";
 
 struct PolyteViewOutput;
 
+// 머티리얼 래스터의 단계다. Patches는 변위를 compute로 그릴 때만 있다(13.4절): Clusters가 작은
+// 삼각형을 그리며 큰 patch를 대기열에 넣고, 그것을 나눈 뒤 Patches가 그린다.
+enum class PolyteMaterialRasterStage : uint8 {
+    Clusters,
+    Patches,
+};
+
 // 머티리얼이 깊이를 정하는 섹션을 그리는 함수다(5.7절). 머티리얼을 아는 쪽이 준다. AddMain과
-// AddPost가 bin마다의 cluster 목록(과 변위 섹션의 작은 삼각형)을 만든 뒤 한 번씩 부른다.
+// AddPost가 bin마다의 cluster 목록(과 변위 섹션의 작은 삼각형)을 만든 뒤 단계마다 한 번씩 부른다.
 struct PolyteMaterialRasterHook {
     void* user = nullptr;
     Result<void> (*add)(void* user, const PolyteViewOutput& drawn,
-                        const PolyteMaterialClusterOutput& clusters) noexcept = nullptr;
+                        const PolyteMaterialClusterOutput& clusters,
+                        PolyteMaterialRasterStage stage) noexcept = nullptr;
 
     // function은 이 값을 쓰는 동안 살아 있어야 한다.
     template <typename Function>
@@ -50,8 +59,9 @@ struct PolyteMaterialRasterHook {
         PolyteMaterialRasterHook hook;
         hook.user = &function;
         hook.add = [](void* user, const PolyteViewOutput& drawn,
-                      const PolyteMaterialClusterOutput& clusters) noexcept {
-            return (*static_cast<Function*>(user))(drawn, clusters);
+                      const PolyteMaterialClusterOutput& clusters,
+                      PolyteMaterialRasterStage stage) noexcept {
+            return (*static_cast<Function*>(user))(drawn, clusters, stage);
         };
         return hook;
     }
@@ -89,7 +99,7 @@ struct PolyteViewInputs {
 struct PolyteViewOutput {
     PolyteCullOutput culled;
     PolyteVisibilityTarget visibility;
-    // Main이 나눈 변위 표면이다.
+    // Main이 나눈 변위 표면이다. compute로 그리면 비었다.
     PolyteTessellationOutput displaced;
 
     bool IsEmpty() const noexcept {
@@ -179,12 +189,17 @@ private:
     Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
                            const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
                            bool clearDepth, PolyteTessellationOutput& displacedOut) noexcept;
+    Result<void> AddMaterialRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                                   const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
+                                   GraphBuffer rasterArguments,
+                                   PolyteTessellationOutput& displacedOut) noexcept;
     Result<void> AddCounters(const SceneGpuFrame& frame) noexcept;
 
     PolyteCullGpu culling_;
     PolyteRasterGpu raster_;
     PolyteMaterialClusterGpu materialClusters_;
     PolyteTessellateGpu tessellation_;
+    PolytePatchSplitGpu patchSplitter_;
     PolyteExportGpu exporter_;
     PolyteShadingGpu shading_;
     PolyteVisualizeGpu visualizer_;

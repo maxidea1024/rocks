@@ -176,6 +176,12 @@ TEST(PolyteCullCounters_DecodesThePlaces) {
               0x01000000u + polyte_layout::PolyteStatePatchSizes + size);
     }
 
+    CHECK(counters.queuedPatches == 0x01000000u + polyte_layout::PolyteStateQueuedPatches);
+    CHECK(counters.finishedPatches == 0x01000000u + polyte_layout::PolyteStateFinishedPatches);
+    CHECK(counters.immediateTriangles ==
+          0x01000000u + polyte_layout::PolyteStateImmediateTriangles);
+    CHECK(counters.droppedTriangles == 0x01000000u + polyte_layout::PolyteStateDroppedTriangles);
+    CHECK(counters.unfinishedPatches == 0x01000000u + polyte_layout::PolyteStateUnfinishedPatches);
     CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);
     CHECK(counters.postInstances == 0x01000000u + polyte_layout::PolyteStatePostInstances);
 }

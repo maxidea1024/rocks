@@ -140,7 +140,11 @@ struct BundleSet {
                                type.hash == render::RenderTargetQuadPixelType.hash ||
                                type.hash == render::UiMaterialPixelType.hash ||
                                type.hash == render::RuntimeVirtualTexturePixelType.hash;
-            const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
+            const bool compute = type.hash == render::PolyteMaterialRasterClusterComputeType.hash ||
+                                 type.hash == render::PolyteMaterialRasterPatchComputeType.hash;
+            const uint32 stage = compute ? shader::ShaderStageCompute
+                                 : pixel ? shader::ShaderStagePixel
+                                         : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
             layout.stage = stage;
             (void)layouts.TryPushBack(Array<uint8>(Allocator_()));
@@ -440,6 +444,27 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, responsive));
     CHECK(!render::MaterialHasPolytePasses(*raster.set, Bundle, offset));
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
+
+    // 표면을 미는 머티리얼은 wave 32를 고정하는 형식에서만 compute 둘도 있어야 한다(13.4절).
+    Array<shader::ShaderTypeName> withCompute(Allocator_());
+    for (const shader::ShaderTypeName& type : withVelocity) {
+        REQUIRE(withCompute.TryPushBack(type));
+    }
+
+    REQUIRE(withCompute.TryPushBack(render::PolyteMaterialRasterClusterComputeType));
+    REQUIRE(withCompute.TryPushBack(render::PolyteMaterialRasterPatchComputeType));
+    const uint32 waves = shader::ShaderFeaturePixelStorage | shader::ShaderFeatureCompute |
+                         shader::ShaderFeatureWaveOperations | shader::ShaderFeatureWaveSize32;
+    BundleSet compute(withCompute.View(), deferred, 5, waves, polyte);
+    BundleSet patchesMissing(withCompute.View().Slice(0, withCompute.Size() - 1), deferred, 5,
+                             waves, polyte);
+    REQUIRE(compute.ready && patchesMissing.ready);
+    material::MaterialShaderTraitsFixed displaced = UnlitTraits();
+    displaced.usesDisplacement = true;
+    CHECK(render::MaterialHasPolytePasses(*compute.set, Bundle, displaced));
+    CHECK(!render::MaterialHasPolytePasses(*patchesMissing.set, Bundle, displaced));
+    CHECK(render::MaterialHasPolytePasses(*patchesMissing.set, Bundle, offset));
+    CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, displaced));
 }
 
 // 가상 텍스처에 그리는 머티리얼은 VS와, 내는 출력을 적는 PS마다 있어야 한다(VirtualTexture 6.3절).

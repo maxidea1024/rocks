@@ -112,17 +112,17 @@ bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resou
            resource.structId ==
                shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>().structId ||
            resource.structId ==
+               shader::ShaderParameterLayoutOf<PolyteMaterialComputeParameters>().structId ||
+           resource.structId ==
                shader::ShaderParameterLayoutOf<PolyteClusterListParameters>().structId;
 }
 
-Result<UniquePtr<ShaderResourceMap>>
-BuildPassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& layout,
-                     Span<const shader::ShaderBindingLayout* const> stages,
-                     const graphics::PipelineBindingNames& names, const char** reason) noexcept {
+namespace {
+
+// 셰이더가 하나도 쓰지 않는 지도는 null로 바꾼다.
+Result<UniquePtr<ShaderResourceMap>> KeepUsedMap(Allocator& allocator,
+                                                 Result<ShaderResourceMap>&& map) noexcept {
     using Out = Result<UniquePtr<ShaderResourceMap>>;
-    auto map = ShaderResourceMap::Build(
-        allocator, layout, stages, names, reason,
-        [](const shader::ShaderBindingResource&) noexcept { return true; });
     if (!map) {
         return Out::Failure(map.Error());
     }
@@ -137,6 +137,28 @@ BuildPassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& 
     }
 
     return UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(map.Value()));
+}
+
+bool IsAnyResource(const shader::ShaderBindingResource&) noexcept {
+    return true;
+}
+
+} // namespace
+
+Result<UniquePtr<ShaderResourceMap>>
+BuildPassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& layout,
+                     Span<const shader::ShaderBindingLayout* const> stages,
+                     const graphics::PipelineBindingNames& names, const char** reason) noexcept {
+    return KeepUsedMap(allocator, ShaderResourceMap::Build(allocator, layout, stages, names, reason,
+                                                           &IsAnyResource));
+}
+
+Result<UniquePtr<ShaderResourceMap>>
+BuildComputePassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& layout,
+                            const shader::ShaderBindingLayout& stage,
+                            const char** reason) noexcept {
+    return KeepUsedMap(allocator, ShaderResourceMap::BuildCompute(allocator, layout, &stage, reason,
+                                                                  &IsAnyResource));
 }
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept {

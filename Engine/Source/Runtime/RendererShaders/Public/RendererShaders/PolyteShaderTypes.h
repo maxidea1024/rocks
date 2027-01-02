@@ -33,8 +33,17 @@ ROCKS_SHADER_TYPE_NAME(PolyteTessellateRowsComputeType, "PolyteTessellateRowsCom
 ROCKS_SHADER_TYPE_NAME(PolyteTessellateListComputeType, "PolyteTessellateListCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteTessellateStatisticsComputeType, "PolyteTessellateStatisticsCompute");
 // 머티리얼이 깊이를 정하는 섹션을 그리는 머티리얼 셰이더 타입이다(정점 입력 Polyte만 — 5.7절).
+ROCKS_SHADER_TYPE_NAME(PolytePatchSplitArgsComputeType, "PolytePatchSplitArgsCompute");
+ROCKS_SHADER_TYPE_NAME(PolytePatchSplitComputeType, "PolytePatchSplitCompute");
+ROCKS_SHADER_TYPE_NAME(PolytePatchBinCountComputeType, "PolytePatchBinCountCompute");
+ROCKS_SHADER_TYPE_NAME(PolytePatchBinRowsComputeType, "PolytePatchBinRowsCompute");
+ROCKS_SHADER_TYPE_NAME(PolytePatchBinListComputeType, "PolytePatchBinListCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterVertexType, "PolyteMaterialRasterVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterPixelType, "PolyteMaterialRasterPixel");
+// 표면을 미는 머티리얼을 compute로 그리는 둘이다(13.4절).
+ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterClusterComputeType,
+                       "PolyteMaterialRasterClusterCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterPatchComputeType, "PolyteMaterialRasterPatchCompute");
 // 그림자의 고정 기능 칸과 머티리얼 칸이다(5.8.2절). 뒤의 둘은 정점 입력 Polyte의 머티리얼 셰이더다.
 ROCKS_SHADER_TYPE_NAME(PolyteShadowDepthVertexType, "PolyteShadowDepthVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowDepthPixelType, "PolyteShadowDepthPixel");

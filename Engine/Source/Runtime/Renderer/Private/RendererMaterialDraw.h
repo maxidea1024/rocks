@@ -288,6 +288,10 @@ Result<UniquePtr<ShaderResourceMap>>
 BuildPassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& layout,
                      Span<const shader::ShaderBindingLayout* const> stages,
                      const graphics::PipelineBindingNames& names, const char** reason) noexcept;
+// 위와 같고 compute 단계 하나의 것이다.
+Result<UniquePtr<ShaderResourceMap>>
+BuildComputePassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& layout,
+                            const shader::ShaderBindingLayout& stage, const char** reason) noexcept;
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept;
 

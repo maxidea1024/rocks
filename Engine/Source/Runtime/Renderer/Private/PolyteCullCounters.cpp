@@ -49,6 +49,11 @@ PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept {
         counters.patchSizes[size] = read(layout::PolyteStatePatchSizes + size);
     }
 
+    counters.queuedPatches = read(layout::PolyteStateQueuedPatches);
+    counters.finishedPatches = read(layout::PolyteStateFinishedPatches);
+    counters.immediateTriangles = read(layout::PolyteStateImmediateTriangles);
+    counters.droppedTriangles = read(layout::PolyteStateDroppedTriangles);
+    counters.unfinishedPatches = read(layout::PolyteStateUnfinishedPatches);
     return counters;
 }
 

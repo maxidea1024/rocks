@@ -25,6 +25,9 @@ inline constexpr shader::ShaderParameterLayout MaterialClusterLayouts[] = {
 inline constexpr shader::ShaderParameterLayout TessellateLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteTessellateParameters>(),
     shader::ShaderParameterLayoutOf<PolyteTessellateConstants>()};
+inline constexpr shader::ShaderParameterLayout PatchSplitLayouts[] = {
+    shader::ShaderParameterLayoutOf<PolytePatchSplitParameters>(),
+    shader::ShaderParameterLayoutOf<PolytePatchSplitConstants>()};
 // 상수는 보통 메시의 그림자 pass와 같은 공유 slot에서 읽는다.
 inline constexpr shader::ShaderParameterLayout ShadowDepthLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -106,6 +109,15 @@ MakeComputeType(const shader::ShaderTypeName& type, const char* path,
     desc.parameterLayouts = layouts;
     desc.shouldCompile = &ShouldCompile;
     desc.requiredFeatures = shader::ShaderFeatureCompute;
+    return desc;
+}
+
+// wave 32에 일을 나누는 CS다(Common/WorkDistribution.rsh). wave 크기를 정할 수 없는 형식에는 없다.
+constexpr shader::ShaderTypeDesc
+MakeWaveComputeType(const shader::ShaderTypeName& type, const char* path,
+                    Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = MakeComputeType(type, path, layouts);
+    desc.requiredFeatures |= shader::ShaderFeatureWaveOperations | shader::ShaderFeatureWaveSize32;
     return desc;
 }
 
@@ -237,6 +249,20 @@ inline constexpr shader::ShaderTypeDesc TessellateListComputeDesc =
 inline constexpr shader::ShaderTypeDesc TessellateStatisticsComputeDesc =
     MakeComputeType(PolyteTessellateStatisticsComputeType,
                     "/Engine/Private/Polyte/PolyteTessellate.rsf", TessellateLayouts);
+inline constexpr shader::ShaderTypeDesc PatchSplitArgsComputeDesc =
+    MakeComputeType(PolytePatchSplitArgsComputeType, "/Engine/Private/Polyte/PolytePatchSplit.rsf",
+                    PatchSplitLayouts);
+inline constexpr shader::ShaderTypeDesc PatchSplitComputeDesc = MakeWaveComputeType(
+    PolytePatchSplitComputeType, "/Engine/Private/Polyte/PolytePatchSplit.rsf", PatchSplitLayouts);
+inline constexpr shader::ShaderTypeDesc PatchBinCountComputeDesc =
+    MakeComputeType(PolytePatchBinCountComputeType, "/Engine/Private/Polyte/PolytePatchSplit.rsf",
+                    PatchSplitLayouts);
+inline constexpr shader::ShaderTypeDesc PatchBinRowsComputeDesc =
+    MakeComputeType(PolytePatchBinRowsComputeType, "/Engine/Private/Polyte/PolytePatchSplit.rsf",
+                    PatchSplitLayouts);
+inline constexpr shader::ShaderTypeDesc PatchBinListComputeDesc =
+    MakeComputeType(PolytePatchBinListComputeType, "/Engine/Private/Polyte/PolytePatchSplit.rsf",
+                    PatchSplitLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowDepthVertexDesc =
     MakeShadowDepthType(PolyteShadowDepthVertexType, shader::ShaderStageVertex);
 inline constexpr shader::ShaderTypeDesc ShadowDepthPixelDesc =

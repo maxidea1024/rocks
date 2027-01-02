@@ -29,10 +29,10 @@ TraceScopeName CountPassName("Renderer.PolyteMaterialClusterCount");
 TraceScopeName ArgumentsPassName("Renderer.PolyteMaterialClusterArgs");
 TraceScopeName ListPassName("Renderer.PolyteMaterialClusterList");
 
-// 셰이더가 받는 칸 수와 플래그다. 메인 view는 0이다.
+// 셰이더가 받는 칸 수와 플래그다. 메인 view는 칸이 0이다.
 uint32 ColumnWordOf(const PolyteMaterialClusterInputs& inputs) noexcept {
     return inputs.columns == 0
-               ? 0u
+               ? (inputs.computeDisplaced ? layout::PolyteListComputeRows : 0u)
                : inputs.columns | (inputs.everyBin ? layout::PolyteListEveryBin : 0u) |
                      (inputs.voxels ? layout::PolyteListVoxels : 0u) |
                      (inputs.sharedRows ? layout::PolyteListSharedRows : 0u);
@@ -40,7 +40,8 @@ uint32 ColumnWordOf(const PolyteMaterialClusterInputs& inputs) noexcept {
 
 uint64 RowCountOf(const PolyteMaterialClusterInputs& inputs) noexcept {
     const uint64 viewRows = inputs.sharedRows ? 1 : inputs.viewCount;
-    return inputs.columns != 0 ? viewRows * inputs.columns : inputs.binLimit;
+    return inputs.columns != 0 ? viewRows * inputs.columns
+                               : uint64{inputs.binLimit} * (inputs.computeDisplaced ? 2u : 1u);
 }
 
 // 메인 view의 셰이더도 이름을 묶으므로 빈 표를 준다.
@@ -99,7 +100,8 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
 
     if (inputs.meshes == nullptr || inputs.sections.IsNull() || inputs.rasterArguments.IsNull() ||
         (inputs.columns != 0 && inputs.binRemap.IsNull()) ||
-        inputs.columns >= polyte_layout::PolyteListSharedRows ||
+        inputs.columns >= polyte_layout::PolyteListComputeRows ||
+        (inputs.columns != 0 && inputs.computeDisplaced) ||
         (inputs.columns == 0 && inputs.sharedRows) ||
         (inputs.columns == 1 && inputs.voxels && !inputs.everyBin) ||
         rowCount >= NumericLimits<uint32>::Max() / polyte_layout::PolyteBinArgumentWords) {
@@ -187,8 +189,15 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
                           polyte_material_cluster::ListPassName, added);
     }
 
-    return status ? Out::Success(PolyteMaterialClusterOutput{bins.Value(), arguments.Value(), {}})
-                  : Out::Failure(status.Error());
+    if (!status) {
+        return Out::Failure(status.Error());
+    }
+
+    PolyteMaterialClusterOutput out;
+    out.bins = bins.Value();
+    out.arguments = arguments.Value();
+    out.computeRows = inputs.computeDisplaced ? inputs.binLimit : 0u;
+    return Out::Success(out);
 }
 
 } // namespace rocks::render

@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2027-01-03, 개정 109. 상태: **PY1–PY12, PY14, PY15a–PY15f 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a–PY14e는 voxel의 빌드, 인코딩, 래스터, 셰이딩, 깊이만 그리는 view와 카드다. PY14f는 시각화, 쿠킹 연결, 편집기, 장면 PY까지 했고 측정이 남았다, [10장](10-Voxel.ko.md). PY15a–PY15f는 조립 메시의 CPU 빌드와 인코딩, 스트리밍 표, culling부터 셰이딩까지의 그리기, 정적 메시와 스킨 메시 쿠킹이다, [11장](11-Assembly.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2027-01-03, 개정 110. 상태: **PY1–PY12, PY14, PY15a–PY15f 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a–PY14e는 voxel의 빌드, 인코딩, 래스터, 셰이딩, 깊이만 그리는 view와 카드다. PY14f는 시각화, 쿠킹 연결, 편집기, 장면 PY까지 했고 측정이 남았다, [10장](10-Voxel.ko.md). PY15a–PY15f는 조립 메시의 CPU 빌드와 인코딩, 스트리밍 표, culling부터 셰이딩까지의 그리기, 정적 메시와 스킨 메시 쿠킹이다, [11장](11-Assembly.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -123,3 +123,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 107 | 2027-01-03 | MR1b: 하드웨어 길의 변위 patch도 나누기 표로 나눔(9.3.2절, 13.5절). 넓이 0인 삼각형이 생기던 N² 격자의 식은 지웠다 |
 | 108 | 2027-01-03 | MR1b의 리뷰를 반영함: 나누기 표를 65,536 word 아래로 줄이고(13.5절) 다시 나누는 배율을 0.45부터로 낮춤(9.4.1절). MR1c의 앞부분: `Common/WorkDistribution.rsh`, 형식 기능 `waveSize32`, `VULKAN_SM5`의 wave 연산(13.6절). Vulkan 셰이더를 모두 다시 쿠킹한다 |
 | 109 | 2027-01-03 | MR1c의 나머지: page에 삼각형 묶음을 적음(13.4.1절, 3.2절). cluster 머리는 112 byte다. `PolyteLayoutVersion` 5, `PolyteBuildVersion` 10이라 Polyte 메시를 모두 다시 쿠킹한다 |
+| 110 | 2027-01-03 | MR2의 코드: 화면의 변위를 compute로 그림(13.7.1절). cluster 래스터, 여섯 단계의 patch 나누기, patch 래스터와 카운터 다섯. HZB 시험과 Post의 대기열은 MR3이다. 변위 머티리얼마다 셰이더 둘이 늘어 다시 쿠킹한다 |

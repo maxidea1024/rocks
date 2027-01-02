@@ -93,6 +93,12 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(const SceneGpuFrame& frame,
     DeclaredTextures declared(*allocator_);
     usize drawCount = 0;
     for (const PolyteShadingBin& bin : inputs.bins) {
+        // 변위는 AddPolyteMaterialCompute가 그린다.
+        const bool displaced = IsPolyteDisplaced(bin.key.material);
+        if (displaced && clusters.computeRows != 0) {
+            continue;
+        }
+
         // 준비 실패는 PrepareMaterial이 revision마다 한 번 알린다.
         MaterialGpu* const material = PrepareMaterial(frame.device, bin.key.material);
         if (material == nullptr || material->polyte.Get() == nullptr ||
@@ -102,7 +108,7 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(const SceneGpuFrame& frame,
 
         if (RecordPolyteBinDraw(frame, bin, *material, material->polyte->depth, state, accesses,
                                 importedTextures, declared, draws.Value()[drawCount])) {
-            draws.Value()[drawCount].displaced = IsPolyteDisplaced(bin.key.material);
+            draws.Value()[drawCount].displaced = displaced;
             ++drawCount;
         }
     }

@@ -173,7 +173,15 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateFlatMicroTriangles = 32u;
 // 가장 큰 factor가 1, 2, 3–4, 5–8인 patch의 수가 차례로 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStatePatchSizes = 33u;
 ROCKS_POLYTE_CULL_CONSTANT PolytePatchSizeCount = 4u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 37u;
+// compute로 그린 변위 표면의 수다(Main과 Post 가운데 큰 값 — 13.4절): 대기열에 넣으려 한 patch,
+// 완성한 patch, cluster 래스터가 바로 그린 작은 삼각형, 너무 커서 픽셀을 잃은 작은 삼각형, 여섯 번
+// 나눠도 커서 버린 patch다. 대기열에 넣으려 한 수는 용량(PolytePatchQueueCapacity)을 넘을 수 있다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateQueuedPatches = 37u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateFinishedPatches = 38u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateImmediateTriangles = 39u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateDroppedTriangles = 40u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateUnfinishedPatches = 41u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 42u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -191,7 +199,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteMaxCullViews == 1u << PolyteItemAttachmentShift
 ROCKS_SHADER_STATIC_ASSERT(((PolyteItemAttachmentMask << PolyteItemAttachmentShift) &
                             PolyteItemHardware) == 0u,
                            "the attachment must not reach the item flags");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStatePatchSizes + PolytePatchSizeCount == PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStatePatchSizes + PolytePatchSizeCount == PolyteStateQueuedPatches,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

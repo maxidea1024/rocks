@@ -696,6 +696,51 @@ constexpr shader::ShaderTypeDesc PolyteMaterialRasterPixelDesc =
     MakePolyteMaterialRaster(PolyteMaterialRasterPixelType, "PolyteMaterialRasterPixel",
                              shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
 
+// 표면을 미는 머티리얼을 compute로 그리는 타입의 자원이다(Docs/Design/Polyte 13.4절).
+constexpr shader::ShaderParameterLayout PolyteMaterialComputeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteMaterialComputeParameters>()};
+
+// 표면을 미는 머티리얼만이다. 나머지는 PolyteMaterialRasterPass가 그린다.
+bool PolyteMaterialComputeShouldCompile(Span<const uint8> traitsBytes,
+                                        shader::VertexInputTypeId vertexInputType,
+                                        uint32 permutationId,
+                                        const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    return PolyteMaterialRasterShouldCompile(traitsBytes, vertexInputType, permutationId, format) &&
+           ReadTraits(traitsBytes, traits) &&
+           MaterialTraitsForVertexInput(traits, vertexInputType).usesDisplacement;
+}
+
+constexpr shader::ShaderTypeDesc MakePolyteMaterialCompute(shader::ShaderTypeName name,
+                                                           const char* path, StringView entry,
+                                                           uint32 waveFeatures) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, path, entry, shader::ShaderStageCompute, &PolyteMaterialComputeShouldCompile,
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | waveFeatures;
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    desc.parameterLayouts = PolyteMaterialComputeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PolyteMaterialRasterClusterComputeDesc = MakePolyteMaterialCompute(
+    PolyteMaterialRasterClusterComputeType,
+    "/Engine/Private/BasePass/PolyteMaterialRasterCluster.rsf",
+    "PolyteMaterialRasterClusterCompute",
+    shader::ShaderFeatureWaveOperations | shader::ShaderFeatureWaveSize32);
+// wave 연산을 쓰지 않지만 cluster 셰이더가 만든 patch만 그리므로 함께 있거나 함께 없다.
+constexpr shader::ShaderTypeDesc PolyteMaterialRasterPatchComputeDesc = MakePolyteMaterialCompute(
+    PolyteMaterialRasterPatchComputeType, "/Engine/Private/BasePass/PolyteMaterialRasterPatch.rsf",
+    "PolyteMaterialRasterPatchCompute",
+    shader::ShaderFeatureWaveOperations | shader::ShaderFeatureWaveSize32);
+
 // 정점 입력 Polyte의 그림자 타입이다(Docs/Design/Polyte 5.8.2절).
 constexpr shader::ShaderParameterLayout PolyteShadowMaterialLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -4047,6 +4092,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LayeredGBufferPixelDesc,
     &PolyteMaterialRasterVertexDesc,
     &PolyteMaterialRasterPixelDesc,
+    &PolyteMaterialRasterClusterComputeDesc,
+    &PolyteMaterialRasterPatchComputeDesc,
     &PolyteShadowMaterialVertexDesc,
     &PolyteShadowMaterialPixelDesc,
     &PolyteViewDepthMaterialVertexDesc,
@@ -4386,6 +4433,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::TessellateRowsComputeDesc,
     &polyte::TessellateListComputeDesc,
     &polyte::TessellateStatisticsComputeDesc,
+    &polyte::PatchSplitArgsComputeDesc,
+    &polyte::PatchSplitComputeDesc,
+    &polyte::PatchBinCountComputeDesc,
+    &polyte::PatchBinRowsComputeDesc,
+    &polyte::PatchBinListComputeDesc,
     &polyte::DepthExportPixelDesc,
     &polyte::VelocityExportPixelDesc,
     &polyte::MaterialDepthPixelDesc,
@@ -4658,6 +4710,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
 bool IsPolyteOnlyMaterialType(const shader::ShaderTypeDesc& type) noexcept {
     return type.nameHash == PolyteMaterialRasterVertexType.hash ||
            type.nameHash == PolyteMaterialRasterPixelType.hash ||
+           type.nameHash == PolyteMaterialRasterClusterComputeType.hash ||
+           type.nameHash == PolyteMaterialRasterPatchComputeType.hash ||
            type.nameHash == PolyteShadowMaterialVertexType.hash ||
            type.nameHash == PolyteShadowMaterialPixelType.hash ||
            type.nameHash == PolyteViewDepthMaterialVertexType.hash ||
@@ -5404,6 +5458,10 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
              found(PolyteViewDepthMaterialVertexDesc) && found(PolyteViewDepthMaterialPixelDesc) &&
              found(PolyteHitProxyMaterialPixelDesc) &&
              found(PolyteEditorSelectionMaterialPixelDesc))) &&
+           (!traits.usesDisplacement ||
+            !shader::ShaderTypeAvailableInFormat(PolyteMaterialRasterClusterComputeDesc, facts) ||
+            (found(PolyteMaterialRasterClusterComputeDesc) &&
+             found(PolyteMaterialRasterPatchComputeDesc))) &&
            (!PolyteMaterialVelocityNeeded(traits) ||
             (found(VelocityMaterialVertexDesc) && found(VelocityMaterialPixelDesc))) &&
            (!PolyteMaterialShadowNeeded(traits) ||

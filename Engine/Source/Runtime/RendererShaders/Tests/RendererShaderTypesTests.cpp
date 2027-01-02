@@ -204,7 +204,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 그림자의 HZB를 만들 페이지를 고르는 CS와 만드는 CS(VirtualShadows 11장)가 더해졌다.
     // Polyte의 작은 삼각형을 가상 그림자에 채우는 CS(VirtualShadows 12장)가 더해졌다.
     // 가상 그림자의 상태를 화면에 보이는 CS(VirtualShadows 13.6절)가 더해졌다.
-    REQUIRE(types.Size() == 596);
+    // 표면을 미는 머티리얼을 compute로 그리는 CS 둘(머티리얼)과 patch를 나누고 모으는 CS 다섯
+    // (Polyte 13.4절)이 더해졌다.
+    REQUIRE(types.Size() == 603);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -771,7 +773,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         usize rayTracingCombinations;
         usize distanceFieldCombinations;
         // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절). voxel을 그리는
-        // 타입은 열이다(10.6절).
+        // 타입은 열이고(10.6절), patch를 나누는 CS 다섯은 wave 32를 고정하는 형식에만 있다(13.4절).
         usize polyteCombinations;
         // 가상 그림자의 CS 열아홉, Polyte를 풀에 그리는 VS·PS 넷과 CS 하나, Polyte culling CS 셋의
         // 가상 그림자 판, 보통 메시의 CS 셋, 메시 정점 입력 다섯과 지형의 VS·PS다(VirtualShadows
@@ -791,7 +793,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 47, 42, 18, 13, 2, 19, 6, 11},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 52, 42, 18, 13, 2, 19, 6, 11},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
@@ -1827,9 +1829,9 @@ TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
     }
 }
 
-// Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘, 머티리얼 그림자 둘,
-// custom depth·집기·선택 넷, Radia 카드 둘만, 64 bit 이미지가 있는 형식의 Deferred 경로에서만
-// 컴파일한다(Polyte 6.2.3절).
+// Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘과 그 compute 둘, 머티리얼 velocity 둘,
+// 머티리얼 그림자 둘, custom depth·집기·선택 넷, Radia 카드 둘만, 64 bit 이미지가 있는 형식의
+// Deferred 경로에서만 컴파일한다(Polyte 6.2.3절).
 TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
     const shader::ShaderVertexInputType& polyte = render::RendererVertexInputTypes()[8];
     REQUIRE(polyte.id == render::PolyteVertexInputName.hash && polyte.shouldCompile != nullptr);
@@ -1856,10 +1858,14 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
                     type->nameHash == render::PolyteEditorSelectionMaterialPixelType.hash ||
                     type->nameHash == render::PolyteRadiaCardVertexType.hash ||
                     type->nameHash == render::PolyteRadiaCardPixelType.hash;
-                const StringView resources = raster ? StringView("PolyteMaterialRasterResources")
-                                             : shadow || view
-                                                 ? StringView("PolyteClusterListResources")
-                                                 : StringView("PolyteSurfaceResources");
+                const bool compute =
+                    type->nameHash == render::PolyteMaterialRasterClusterComputeType.hash ||
+                    type->nameHash == render::PolyteMaterialRasterPatchComputeType.hash;
+                const StringView resources =
+                    raster           ? StringView("PolyteMaterialRasterResources")
+                    : compute        ? StringView("PolyteMaterialComputeResources")
+                    : shadow || view ? StringView("PolyteClusterListResources")
+                                     : StringView("PolyteSurfaceResources");
                 usize found = 0;
                 for (const shader::ShaderParameterLayout& layout : type->parameterLayouts) {
                     found += layout.name == resources ? 1u : 0u;
@@ -1869,7 +1875,7 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
             }
         }
 
-        CHECK(compiled == (supported ? 16u : 0u));
+        CHECK(compiled == (supported ? 18u : 0u));
         facts.renderPaths = shader::ShaderRenderPathForwardPlus;
         CHECK(!polyte.shouldCompile(*FindType("GBufferPixel"), 0, facts));
     }
@@ -1883,17 +1889,27 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
         bool mask = false;
         bool responsive = false;
         bool motionOffset = false;
+        bool displacement = false;
         usize raster = 0;
         usize velocity = 0;
         usize shadow = 0;
+        usize compute = 0;
     };
 
-    const Case cases[] = {{},
-                          {.wpo = true, .raster = 2, .velocity = 2, .shadow = 2},
-                          {.pdo = true, .raster = 2, .velocity = 2},
-                          {.mask = true, .raster = 2, .shadow = 2},
-                          {.responsive = true, .velocity = 2},
-                          {.motionOffset = true, .velocity = 2}};
+    const Case cases[] = {
+        {},
+        {.wpo = true, .raster = 2, .velocity = 2, .shadow = 2},
+        {.pdo = true, .raster = 2, .velocity = 2},
+        {.mask = true, .raster = 2, .shadow = 2},
+        {.responsive = true, .velocity = 2},
+        {.motionOffset = true, .velocity = 2},
+        {.displacement = true, .raster = 2, .velocity = 2, .shadow = 2, .compute = 2},
+        {.mask = true,
+         .displacement = true,
+         .raster = 2,
+         .velocity = 2,
+         .shadow = 2,
+         .compute = 2}};
     for (const bool engineDefault : {false, true}) {
         for (const Case& value : cases) {
             MaterialShaderTraits traits(manager_test::TestAllocator());
@@ -1905,6 +1921,7 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
             traits.blendMode = value.mask ? BlendMode::Masked : BlendMode::Opaque;
             traits.usesTemporalResponsiveness = value.responsive;
             traits.usesMotionVectorOffset = value.motionOffset;
+            traits.usesDisplacement = value.displacement;
             const Array<uint8> bytes = TraitsBytes(traits);
             for (const uint32 paths :
                  {shader::ShaderRenderPathForwardPlus, shader::ShaderRenderPathDeferred}) {
@@ -1918,6 +1935,7 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
                 usize velocity = 0;
                 usize shadow = 0;
                 usize viewDepth = 0;
+                usize compute = 0;
                 for (const shader::ShaderLibraryCombination& plan : plans) {
                     if (plan.vertexInputType != render::PolyteVertexInputName.hash) {
                         continue;
@@ -1928,6 +1946,10 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
                                       type == render::PolyteMaterialRasterPixelType.hash
                                   ? 1u
                                   : 0u;
+                    compute += type == render::PolyteMaterialRasterClusterComputeType.hash ||
+                                       type == render::PolyteMaterialRasterPatchComputeType.hash
+                                   ? 1u
+                                   : 0u;
                     velocity += type == render::VelocityMaterialVertexType.hash ||
                                         type == render::VelocityMaterialPixelType.hash
                                     ? 1u
@@ -1946,6 +1968,8 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
 
                 const bool deferred = paths == shader::ShaderRenderPathDeferred;
                 CHECK(raster == (deferred ? value.raster : 0u));
+                // 표면을 미는 머티리얼만 compute로도 그린다(13.4절).
+                CHECK(compute == (deferred ? value.compute : 0u));
                 // 엔진 기본 머티리얼은 velocity를 늘 컴파일한다(Polyte 6.2.5절).
                 CHECK(velocity == (deferred ? (engineDefault ? 2u : value.velocity) : 0u));
                 CHECK(shadow == (deferred ? value.shadow : 0u));
