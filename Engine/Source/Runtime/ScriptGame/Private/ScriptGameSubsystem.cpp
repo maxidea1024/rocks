@@ -10,9 +10,11 @@
 #include <Engine/EngineBlockingSection.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
 #include <SaveGame/SaveGameSubsystem.h>
+#include <ScriptGame/ScriptBridgeCatalog.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
 #include "ScriptGameLog.h"
 #include "ScriptGameSettings.h"
@@ -151,6 +153,11 @@ Result<void> ScriptGameSubsystem::Initialize(Engine& engine) noexcept {
     bridges.saves = engine.GetSubsystem<SaveGameSubsystem>();
     bridges.worldSaves = engine.GetSubsystem<WorldSaveEngineSubsystem>();
     bridges.windowActions = true;
+    // 플러그인 모듈의 bridge다(59장). 로더 없는 Engine(시험)은 엔진 bridge만 쓴다.
+    if (ModuleLoader* modules = engine.Modules()) {
+        bridges.catalog = modules->Services().Find<ScriptBridgeCatalog>();
+    }
+
     query.list = resolved.Value().View();
     query.configured = !configured.IsEmpty();
     query.release = IsReleaseBuild;

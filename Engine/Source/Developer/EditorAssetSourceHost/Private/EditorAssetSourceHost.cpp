@@ -24,6 +24,7 @@
 #include <ProductAssetHooks/ProductAssetHooks.h>
 #include <ProductCookProcessors/ProductCookProcessors.h>
 #include <ReflectionText/TextDiagnostics.h>
+#include <ScriptGame/ScriptBridgeCatalog.h>
 #include <Task/WorkerScheduler.h>
 #include <TargetProfiles/TargetProfile.h>
 
@@ -545,6 +546,7 @@ Result<void> HostPrepareScripts(EditorAssetSourceHost::Impl& impl) noexcept {
     scripts.layout = desc.layout;
     scripts.plugins = desc.plugins;
     scripts.settings = desc.settings;
+    scripts.catalog = desc.modules->Services().Find<ScriptBridgeCatalog>();
     scripts.setClassSource =
         product ? &HostSetProductScriptClasses : desc.cookProcessors.scriptClasses;
     scripts.state = product ? impl.product.Get() : desc.cookProcessors.state;

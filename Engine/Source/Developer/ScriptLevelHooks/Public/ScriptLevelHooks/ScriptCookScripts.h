@@ -68,6 +68,13 @@ public:
     ScriptCookScripts(const ScriptCookScripts&) = delete;
     ScriptCookScripts& operator=(const ScriptCookScripts&) = delete;
 
+    // 플러그인 모듈이 올린 bridge 목록을 준다(ScriptRuntime 59장 — 모듈 로더의 호스트 서비스).
+    // Start 전에 부르고, catalog는 이 객체보다 오래 산다. 주지 않으면 플러그인의 host 정의 함수를
+    // 쓰는 프로그램의 링크가 거부된다.
+    void SetBridgeCatalog(const ScriptBridgeCatalog* catalog) noexcept {
+        catalog_ = catalog;
+    }
+
     // 사전 → host Open(programFile, 목록 없음은 실패) → anchor 묶기 → binder 걸기 → 키 공급
     // 순이다. 사전 실패는 Error이고 그 사전 없이 잇는다(그 리터럴을 쓰는 모듈은 링크가 거부된다).
     // 에셋 리터럴의 경로와 타입은 index가 답한다. host 열기·anchor 묶기 실패는 원인 Error이고
@@ -172,6 +179,7 @@ private:
     UniquePtr<tags::TagDictionary> tags_;
     UniquePtr<input::ActionNameDictionary> actions_;
     UniquePtr<ObjectRegistry> anchor_;
+    const ScriptBridgeCatalog* catalog_ = nullptr;
     UniquePtr<ScriptProgramHost> host_;
     // host_가 anchor에 묶여 링크됐는지다(거짓이면 묶기 실패를 되돌리지 못해 쥐고만 있는 host —
     // binder·키에 주지 않는다).

@@ -29,7 +29,7 @@ constexpr usize HostReasonInlineBytes = 256;
 } // namespace
 
 ScriptProgramHost::ScriptProgramHost(Allocator& allocator, ScriptTypeShare* share) noexcept
-    : allocator_(allocator), programs_(allocator), session_(allocator, share),
+    : allocator_(allocator), programs_(allocator), plugins_(allocator), session_(allocator, share),
       programFile_(allocator) {
 }
 
@@ -92,6 +92,41 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
         prefab_->Extension(), saves_->Extension(), streaming_->Extension(), terrain_->Extension()};
     for (const ScriptSessionExtension& extension : extensions) {
         if (auto added = session_.AddExtension(extension); !added) {
+            return added;
+        }
+    }
+
+    return bridges.catalog != nullptr ? InstallPluginBridges(*bridges.catalog)
+                                      : Result<void>::Success();
+}
+
+Result<void> ScriptProgramHost::InstallPluginBridges(const ScriptBridgeCatalog& catalog) noexcept {
+    const ScriptEngineBridges engine{
+        .assets = assets_.Get(), .input = input_.Get(), .rendering = rendering_.Get()};
+    for (const ScriptBridgeCatalog::Entry& entry : catalog.Entries()) {
+        auto made = entry.create(allocator_, engine);
+        // null을 준 만들기도 실패다.
+        const ErrorCode error = !made           ? made.Error()
+                                : !made.Value() ? ErrorCode::InvalidArgument
+                                                : ErrorCode::None;
+        if (error != ErrorCode::None) {
+            Log::Error(LogScriptGame,
+                       "The script bridge of module {Owner} could not be created ({Error})",
+                       entry.owner.View(), ErrorCodeName(error));
+            return Result<void>::Failure(error);
+        }
+
+        // 확장의 context가 이 객체이므로 먼저 쥔다.
+        if (auto kept = plugins_.TryPushBack(Move(made.Value())); !kept) {
+            return kept;
+        }
+
+        if (auto added = session_.AddExtension(plugins_[plugins_.Size() - 1]->Extension());
+            !added) {
+            Log::Error(LogScriptGame,
+                       "The script bridge of module {Owner} could not be added to the script "
+                       "session ({Error})",
+                       entry.owner.View(), ErrorCodeName(added.Error()));
             return added;
         }
     }

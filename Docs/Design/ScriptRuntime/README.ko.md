@@ -66,4 +66,5 @@
 - [복제 필드 등록과 표준 복제 타입(EI7b)](56-EI7b.ko.md)
 - [필드 목록을 복사하지 않고 고치기](57-FieldInPlace.ko.md)
 - [자기 기기에서 도는 RPC(EI7d1)](58-Rpc.ko.md)
+- [플러그인이 등록하는 bridge](59-PluginBridges.ko.md)
 - [struct의 이름 멤버](52-StructNames.ko.md)
