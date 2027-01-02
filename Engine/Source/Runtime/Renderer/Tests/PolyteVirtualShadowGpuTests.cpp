@@ -55,7 +55,7 @@ constexpr StringView OverflowPass = "Renderer.VirtualShadowNoteOverflow";
 constexpr StringView CountersPass = "Renderer.PolyteCullCounters";
 
 // 해의 맵 다섯 개를 나눠 갖는 물체 셋이다.
-constexpr VirtualShadowCaster Casters[] = {{1, 0b1}, {2, 0b101}, {3, 0b11}};
+constexpr VirtualShadowPolyteChunk Chunks[] = {{1, 0, 0b1, 1}, {2, 0, 0b101, 1}, {3, 0, 0b11, 1}};
 constexpr uint32 CasterMaps = 5;
 
 // compute로 채우는 간접 dispatch 하나다.
@@ -72,7 +72,8 @@ struct DrawBench {
                ConstantBlockLifetime::PerFrame),
           bindings(owner.slots), lights(owner.graphs.allocator), retired(owner.graphs.allocator),
           passes(owner.graphs.allocator), culls(owner.graphs.allocator),
-          lasts(owner.graphs.allocator), rasters(owner.graphs.allocator) {
+          instanceGroups(owner.graphs.allocator), lasts(owner.graphs.allocator),
+          rasters(owner.graphs.allocator) {
         opened = PrepareLightGridPipelines(bench.shaders.set, bench.cache, scans) &&
                  pages.Open(bench.shaders.set) && shadows.Open(bench.shaders.set, bench.slots) &&
                  view.Initialize() && bindings.Bind("View", &view);
@@ -84,18 +85,20 @@ struct DrawBench {
         view.Release(bench.graphs.device);
     }
 
-    // 해를 count번 그리는 목록을 만든다. empties면 사이마다 그릴 것이 없는 광원을 끼운다.
-    bool SetLights(uint32 count, bool empties = false) noexcept {
+    // 해를 count번 그리는 목록을 만든다. empties면 사이마다 그릴 것이 없는 광원을 끼운다. chunks는
+    // 프레임이 끝날 때까지 살아 있어야 한다.
+    bool SetLights(uint32 count, bool empties = false,
+                   Span<const VirtualShadowPolyteChunk> chunks = Chunks) noexcept {
         lights.Clear();
         for (uint32 index = 0; index < count; ++index) {
             PolyteVirtualShadowLight light;
             light.light = bench.renderer.VirtualShadows().LightOf(0, 0);
-            light.casters = Casters;
+            light.chunks = chunks;
             if (!lights.TryPushBack(light)) {
                 return false;
             }
 
-            light.casters = {};
+            light.chunks = {};
             if (empties && !lights.TryPushBack(light)) {
                 return false;
             }
@@ -143,6 +146,7 @@ struct DrawBench {
     bool Frame(bool occlusion, bool givesManager = true) noexcept {
         passes.Clear();
         culls.Clear();
+        instanceGroups.Clear();
         lasts.Clear();
         rasters.Clear();
         RenderGraph graph(bench.graphs.Next());
@@ -223,6 +227,11 @@ struct DrawBench {
                 platform::MemoryCopy(&constants, dispatch.constants, sizeof(constants));
                 if (constants.polyteShadowPool.x == VirtualShadowPoolRowPages(PoolPages)) {
                     (void)culls.TryPushBack(constants);
+                    // Post의 같은 값은 그 단계의 간접 인자를 만드는 pass다.
+                    if (constants.polyteControl.z == 0 &&
+                        constants.polyteControl.x != polyte_layout::PolyteCullPost) {
+                        (void)instanceGroups.TryPushBack(dispatch.groups[0] * dispatch.groups[1]);
+                    }
                 }
             } else if (dispatch.constantBytes == sizeof(VirtualShadowHzbConstants)) {
                 VirtualShadowHzbConstants constants{};
@@ -310,6 +319,8 @@ struct DrawBench {
     Array<RenderHandle> retired;
     Array<StringView> passes;
     Array<PolyteCullConstants> culls;
+    // 앞 단계의 인스턴스 pass마다의 group 수다.
+    Array<uint32> instanceGroups;
     Array<uint32> lasts;
     Array<RasterDispatch> rasters;
     Result<void> drawn = Result<void>::Success();
@@ -361,6 +372,36 @@ TEST(PolyteVirtualShadowGpu_DrawsInTwoPhasesWithAnHzb) {
     frames.shadows.SetDeferredLimit(2);
     REQUIRE(frames.Frame(true) && frames.drawn);
     CHECK(frames.HasPlaces(2));
+}
+
+// 인스턴스 64개마다 group 하나이고, 보류할 자리는 인스턴스와 맵의 짝마다 하나다.
+TEST(PolyteVirtualShadowGpu_DispatchesOneGroupPerRunBatch) {
+    constexpr uint32 ChunkCount = 130;
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr && heap.bench->opened && heap.bench->Start());
+    DrawBench frames(*heap.bench, heap.allocator);
+    Array<VirtualShadowPolyteChunk> chunks(heap.allocator);
+    // 낱개 하나 뒤에 꽉 찬 chunk가 이어져 구간이 묶음의 경계마다 잘린다.
+    REQUIRE(chunks.TryPushBack(VirtualShadowPolyteChunk{5, 0, 0b1, 1}));
+    for (uint32 index = 0; index < ChunkCount; ++index) {
+        REQUIRE(
+            chunks.TryPushBack(VirtualShadowPolyteChunk{1000 + index * 64, 0, 0b101, ~uint64{0}}));
+    }
+
+    REQUIRE(frames.opened && frames.SetLights(1, false, chunks.View()));
+    REQUIRE(frames.Frame(true) && frames.drawn);
+    CHECK(frames.HasPlaces(1 + ChunkCount * 64 * 2));
+    REQUIRE(frames.instanceGroups.Size() == 1);
+    CHECK(frames.instanceGroups[0] == ChunkCount + 1);
+    CHECK(frames.culls[0].polyteControl.y == ChunkCount + 1);
+
+    // 맵이 없거나 광원의 맵보다 많은 구간은 입력 오류다.
+    const uint32 wrong[] = {0u, 1u << 31};
+    for (const uint32 maps : wrong) {
+        chunks.Last().maps = maps;
+        REQUIRE(frames.SetLights(1, false, chunks.View()) && frames.Frame(true));
+        CHECK(!frames.drawn && frames.drawn.Error() == ErrorCode::InvalidArgument);
+    }
 }
 
 // HZB가 없으면 한 번에 모두 고르고 그린다.
@@ -454,13 +495,15 @@ TEST(PolyteVirtualShadowGpu_SurvivesFailedAllocations) {
     HeapBench heap;
     REQUIRE(heap.bench.Get() != nullptr && heap.bench->opened && heap.bench->Start());
     test::NFailAllocator memory(heap.allocator);
-    DrawBench frames(*heap.bench, memory);
-    REQUIRE(frames.opened && frames.SetLights(1));
-    // HZB 텍스처와 파이프라인을 먼저 만든다.
-    REQUIRE(frames.Frame(true) && frames.drawn);
     uint32 failed = 0;
     bool finished = false;
     for (uint32 attempt = 0; attempt < 256 && !finished; ++attempt) {
+        // 배열은 프레임 사이에 남으므로 매번 새로 만든다. 그릴 것이 없는 프레임이 나머지를 먼저
+        // 만든다.
+        DrawBench frames(*heap.bench, memory);
+        REQUIRE(frames.opened && frames.SetLights(0));
+        REQUIRE(frames.Frame(true) && frames.drawn);
+        REQUIRE(frames.SetLights(1));
         memory.FailOnAttempt(attempt + 1);
         REQUIRE(frames.Frame(true));
         memory.DisableFailure();

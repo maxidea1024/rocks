@@ -128,6 +128,7 @@
 |---|---|
 | `virtual_shadow.frame` | 이 프레임의 번호 |
 | `virtual_shadow.invalidations` | CPU가 낸 무효화 상자의 수. 페이지의 수가 아니다 |
+| `virtual_shadow.casters.still`, `.offset_by_distance`, `.deforming`, `.moving` | 광원마다 그리는 인스턴스를 층을 정하는 까닭별로 더한 수. 지형은 빠진다(14.9절) |
 | `virtual_shadow.stats.frame` | 아래의 수를 센 프레임의 번호. 몇 프레임 늦게 온다 |
 | `virtual_shadow.stats.used_pages`, `.new_pages`, `.initialized_pages`, `.failed_requests` | `VirtualShadowPageStats`. 무효가 되어 다시 그린 페이지는 `initialized_pages`에 든다 |
 

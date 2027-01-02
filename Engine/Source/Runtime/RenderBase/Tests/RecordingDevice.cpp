@@ -1966,8 +1966,15 @@ void RecordingDevice::Dispatch(uint32 groupCountX, uint32 groupCountY,
         return;
     }
 
-    if (keepsDrawInputs_ && !dispatchInputs_.TryPushBack(drawInput_)) {
-        ++validationErrors_;
+    if (keepsDrawInputs_) {
+        DrawInput input = drawInput_;
+        for (uint32 axis = 0; axis < 3; ++axis) {
+            input.groups[axis] = counts[axis];
+        }
+
+        if (!dispatchInputs_.TryPushBack(input)) {
+            ++validationErrors_;
+        }
     }
 
     Record(Op::Dispatch, DispatchValue(groupCountX, groupCountY, groupCountZ));

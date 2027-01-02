@@ -959,6 +959,8 @@ public:
         // 그 pass에서 픽셀 단계의 앞 칸들에 마지막으로 묶은 텍스처다.
         static constexpr uint32 MaxTextures = 4;
         graphics::TextureHandle textures[MaxTextures] = {};
+        // dispatch의 group 수다. 그리기와 간접 dispatch에서는 0이다.
+        uint32 groups[3] = {};
     };
 
     // KeepDrawInputs(true)를 부른 뒤의 그리기들이다(순서대로).
@@ -966,8 +968,8 @@ public:
         return drawInputs_.View();
     }
 
-    // KeepDrawInputs(true)를 부른 뒤의 dispatch(간접이 아닌 것)들이다(순서대로). 상수 칸만 뜻이
-    // 있다.
+    // KeepDrawInputs(true)를 부른 뒤의 dispatch(간접이 아닌 것)들이다(순서대로). 상수와 group 수의
+    // 칸만 뜻이 있다.
     Span<const DrawInput> DispatchInputs() const noexcept {
         return dispatchInputs_.View();
     }

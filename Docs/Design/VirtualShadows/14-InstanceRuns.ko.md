@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-상태: **VS10a는 데모에서 컴파일하고 앞뒤를 쟀다**(14.8절. 엔진 시험은 아직). VS10b와 VS10c는 미룬다.
+상태: **VS10a는 데모에서 컴파일하고 앞뒤를 쟀다**(14.8절. 엔진 시험은 아직). **VS10b는 구현 중이다**(14.9절). VS10c는 미룬다.
 
 ## 14.1 문제
 
@@ -72,7 +72,7 @@ GPU 행은 24 bit라 첫 칸에 든다.
 | `EncodeVirtualShadowMeshInputs` | 칸마다 옮김 | 이미 셰이더의 배치이므로 통째로 복사한다 |
 
 - 자리의 mask는 `RowInstances`에 chunk마다 부르는 함수를 더해 얻는다. 점유, 보이는 chunk, GPU 행을 아직 받지 못한 자리를 보는 규칙이 한 곳에 남는다.
-- 보통 메시의 목록을 만드는 데에 인스턴스마다 도는 반복이 남지 않는다. 비용은 chunk의 수와 구멍의 수를 따른다. Polyte의 후보(VS10b)와, LOD가 섞인 chunk에서 LOD를 고르는 일(`InstanceLodSelection`)은 여전히 인스턴스마다 돈다.
+- 보통 메시의 목록을 만드는 데에 인스턴스마다 도는 반복이 남지 않는다. 비용은 chunk의 수와 구멍의 수를 따른다. LOD가 섞인 chunk에서 LOD를 고르는 일(`InstanceLodSelection`)은 여전히 인스턴스마다 돈다. Polyte의 후보는 14.9절에서 바꾼다.
 - 그릴 자리가 하나도 없는 chunk는 넣지 않는다. `HasDeforming`은 지금처럼 실제로 넣은 것이 있을 때만 켠다. 그러지 않으면 GPU 행을 기다리는 물체만 있는 광원이 작은 광원의 미루기(13.4절)에 걸린다.
 - `Rows()`와 `ViewRows()`(그리지 못한 그리기의 무효화, 5.8절)의 뜻은 그대로다. 행마다의 인스턴스 수는 자리 mask의 bit를 세어 얻는다.
 
@@ -115,7 +115,7 @@ CPU 기준 구현(`VirtualShadowMeshReference`)은 목록을 펴는 함수 하�
 | 단계 | 내용 | 시작하는 조건 |
 |---|---|---|
 | VS10a | 보통 메시의 가상 그림자(이 장) | 14.8절의 측정 |
-| VS10b | Polyte의 후보(`PolyteMapCandidate`, 인스턴스마다 12 byte)도 같은 구간으로 | VS10a 뒤. UE의 Nanite는 장면의 칸을 거르는 다른 방법(`SceneCulling`. 큰 범위는 GPU, 작은 범위는 CPU)이므로 먼저 UE와 견준다 |
+| VS10b | Polyte의 후보(`PolyteMapCandidate`, 인스턴스마다 12 byte)도 같은 구간으로 | 14.9절. UE와 견주었고, CPU 표본이 까닭이다 |
 | VS10c | 화면과 CSM의 인스턴스 목록(그리기마다 인스턴스 번호 4 byte, GPU가 거르면 4 byte 더) | 설계는 [Renderer 55.10절](../Renderer/55-InstancedMeshDesign.ko.md)에 있다. 렌더 스레드가 프레임을 묶는 것을 확인했다(2027-01-02) |
 
 ## 14.8 측정
@@ -143,6 +143,85 @@ CPU 기준 구현(`VirtualShadowMeshReference`)은 목록을 펴는 함수 하�
 | 28–32초 | 37.2/19.8, 36.4/19.7 | 22.8/20.1, 22.1/20.3 |
 
 - CPU가 묶던 9–17 ms가 1–3 ms로 줄어 GPU가 묶는다. 늘어난 pass(`VirtualShadowSortMeshes`)의 중앙값은 0.08 ms다.
-- 그래서 VS10b, VS10c와 이름마다의 양을 재는 기능은 미룬다. CPU가 다시 묶을 때 잰다. 다음에 줄일 것은 그리는 GPU 시간이다(4.1절 VSD30).
+- 그래서 VS10c와 이름마다의 양을 재는 기능은 미룬다. VS10b도 미루었으나, 그 뒤의 CPU 표본에서 큰 몫임이 드러나 거두었다(14.9절). 다음에 줄일 것은 그리는 GPU 시간이다(4.1절 VSD30).
 - 가장 느린 프레임은 앞 270/264, 뒤 362/277 ms로 남아 있다. 이 장이 고치는 것이 아니다.
 - 숲의 그림자는 앞뒤가 같다(960×540, 활공 140–190초). 밝기가 12 넘게 달라진 화소는 프레임마다 많아야 0.01%이고, 같은 exe에서 캐시만 껐다 켠 차이와 같은 크기다. 갑판과 190초 뒤는 보지 않았다.
+
+## 14.9 Polyte의 후보(VS10b)
+
+**먼저 잰 값(2027-01-02, 데모의 활공, Ridge, Development).** render lane은 프레임마다 30.9 ms다. 스택 표본 678개의 비율에 프레임 시간을 곱했다.
+
+| 하는 일 | ms |
+|---|---|
+| `VirtualShadowCasters::AppendPolyte`: 인스턴스마다 8 byte를 적는다. 그 가운데 배열이 자라며 옮기는 것이 2.7 | 4.9 |
+| `PolyteVirtualShadowBatch::Build`: 그것을 12 byte 후보로 다시 적는다 | 2.05 |
+| `PolyteCullGpu::CreateLists`: 후보를 올린다 | 0.77 |
+| `MapInstancesOf`: 후보를 모두 훑어 맞는지 보고 보류할 자리의 수를 센다 | 1.05 |
+| 합 | 8.8 |
+
+넷 모두 인스턴스마다 돈다. 목표는 같은 장면에서 합이 1 ms 아래인 것이다.
+
+**UE와 견준 것.** UE의 Nanite도 그림자에서 인스턴스를 하나씩 올리지 않는다.
+
+| | UE 5.8 | 이 절 |
+|---|---|---|
+| 단위 | 장면을 나눈 칸 안의 chunk. 최대 64개 | 묶음의 chunk. 최대 64개 |
+| group 하나의 일 | `FInstanceCullingGroupWork`: view 묶음, chunk, 볼 view의 mask. 12 byte | 묶음 4 byte와 구간마다 12 byte: 첫 행과 수, 첫 view와 플래그, 맵의 mask |
+| 번호가 이어지지 않은 인스턴스 | 그런 chunk만 번호 64개를 GPU에 늘 둔다(`InstanceIds`). 이어진 chunk는 첫 번호만 든다 | 구간 여럿이 묶음 하나에 든다 |
+| 낱개 물체 | 같은 칸에 함께 든다 | 인스턴스가 하나인 구간 |
+| chunk를 맵과 견주는 곳 | CPU나 GPU(`SceneCulling`) | CPU(worker). 지금과 같다 |
+
+UE의 근거: `SceneCullingDefinitions.h`의 `FInstanceCullingGroupWork`와 `INSTANCE_HIERARCHY_MAX_CHUNK_SIZE`, `SceneCulling.ush`의 `UnpackChunkInstanceId`, `NaniteInstanceCulling.usf`의 `ActiveViewMask` 반복.
+
+장면의 칸을 GPU가 거르는 것은 들이지 않는다. 표본에서 chunk를 고르는 몫은 작고, 줄일 것은 인스턴스마다의 반복이다.
+
+**자료.** `InstanceRun`(14.3절)을 그대로 쓴다. 표가 따로 필요 없다. payload 26 bit에 모두 든다.
+
+| payload의 bit | 값 |
+|---|---|
+| 0–11 | 광원의 첫 view(`PolyteMaxCullViews` 4096) |
+| 12–19 | 행의 플래그 8 bit(`PolyteCullLayout.h`의 24번 bit부터) |
+
+mask는 지금처럼 그릴 맵이다. 버퍼 하나에 묶음, 구간의 차례로 둔다. 구간은 묶음의 수만큼 뒤에서 시작하므로 상수의 칸을 늘리지 않는다. `polyteControl.y`는 Main에서 후보의 수가 아니라 묶음의 수가 된다.
+
+**CPU.**
+
+| 곳 | 지금 | 바뀐 뒤 |
+|---|---|---|
+| `VirtualShadowCasters::Polyte` | 인스턴스마다 `VirtualShadowCaster` | chunk마다 `VirtualShadowPolyteChunk`: 첫 GPU 행, 플래그, 맵 mask, 자리 mask. 컬 방향은 나누지 않는다 |
+| `RendererVirtualShadows` | 광원마다의 목록을 배열 하나에 이어 붙인다 | 같다. chunk를 이어 붙인다 |
+| `PolyteVirtualShadowBatch` | 후보의 배열 | `InstanceRunBatcher`. 광원마다 chunk의 구간을 넣고 끝에서 닫는다 |
+| `PolyteVirtualShadowInputs` | 후보 | 묶음과 구간 |
+| `MapInstancesOf` | 후보마다 | 구간마다. 인스턴스의 수를 곱한다. 맞는지 보는 일은 그대로 둔다 |
+
+`PolyteVirtualShadowBatch`는 `PolyteVirtualShadowGpu`가 들고 있어 배열을 프레임마다 새로 키우지 않는다.
+
+**GPU.** `PolyteInstanceCullCompute`의 가상 그림자 쪽에서 Main과 All만 `ExpandInstanceRuns`로 편다. Post는 지금처럼 보류 목록을 번호로 읽는다. 단계는 root 상수라 group 안에서 갈리지 않는다. 편 뒤의 일은 같다. 머티리얼 셰이더는 바뀌지 않아 엔진 셰이더만 다시 쿠킹한다.
+
+**바뀌지 않는 것.** 그리는 인스턴스와 맵의 집합, 보류할 자리의 수, 그림, GPU 시간. 후보의 차례도 같다(광원, 장면 행, chunk, 자리).
+
+**칸을 넘을 때.** `Build`가 `CapacityExceeded`로 실패한다. 할당에 실패한 때와 같은 길이다. 구간이 2²⁵개(올리는 양 400 MB)를 넘어야 하므로 따로 돌아가는 길을 두지 않는다.
+
+**시험.**
+
+| 시험 | 방법 |
+|---|---|
+| 편 집합이 같음 | 낱개, 묶음, 구멍, 광원 여럿에서 묶음을 펴 (행과 플래그, view, 맵)을 얻고, 장면의 인스턴스를 직접 돌며 구한 것과 차례까지 견준다 |
+| 크기 | 이어진 인스턴스 400개가 chunk마다 하나로 나온다. 인스턴스마다 적는 방식으로 돌아가면 실패한다. 구간의 수는 14.6절의 시험이 본다 |
+| dispatch의 수와 보류할 자리 | 인스턴스 8,321개를 131개의 묶음으로 넣는다. group의 수와 `polyteControl.y`가 131이고, 보류할 자리가 인스턴스와 맵의 짝의 수다 |
+| 잘못된 입력 | mask 0이나 광원의 맵을 넘는 mask면 `InvalidArgument`다 |
+| GPU | 장면 POLYTE의 가상 그림자 검사가 그대로 통과한다. 첫 광원은 낱개와, 메시가 없어 버려지는 행 64개를 넣어 구간 64개짜리 묶음과 둘째 묶음을 지난다. 나머지 광원은 플래그가 같은 이웃 행을 잇는다 |
+| 변이 | 앞의 수를 어긋나게, 플래그를 한 칸 밀리게, 구간의 시작을 어긋나게, 보류할 자리에서 인스턴스의 수를 빼게, group의 수를 64로 나누게 바꿈. 모두 시험이 잡는다 |
+
+**움직이는 층에 무엇이 있는가.** 길가에서는 쓰는 2,313쪽 가운데 1,458쪽을 프레임마다 다시 그린다. 이때 정적 층에 들지 못한 인스턴스의 수를 까닭별로 trace에 남긴다.
+
+| 카운터 | 세는 것 |
+|---|---|
+| `virtual_shadow.casters.still` | 정적 층에 그린다 |
+| `virtual_shadow.casters.offset_by_distance` | 끄는 거리가 있는 WPO. 가까운 맵에서만 움직인다 |
+| `virtual_shadow.casters.deforming` | 늘 변한다 |
+| `virtual_shadow.casters.moving` | 그 밖(움직이는 물체, GPU 행을 일부만 받은 묶음). 행이 하나도 없는 물체는 그리지 않으므로 세지 않는다 |
+
+Polyte와 보통 메시를 함께 세고, 광원마다 더한다. 나무인지 풀인지는 렌더러가 알지 못한다. 까닭별로 큰 것을 찾은 뒤 콘텐츠를 하나씩 꺼 보고 가린다.
+
+**남는 것.** `SelectRows`와 행마다의 일은 낱개 물체의 수를 따른다. VS10b 뒤에 다시 표본을 떠서 크면 나눈다.

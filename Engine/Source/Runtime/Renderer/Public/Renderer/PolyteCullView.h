@@ -35,15 +35,30 @@ struct PolyteCullCandidate {
     uint32 view = 0;
 };
 
-// 가상 그림자의 후보다(Docs/Design/VirtualShadows 5.2절). 광원 하나의 view는 맵마다 mip의 수만큼
-// 이어져 있고, 그 광원의 여러 맵을 후보 하나가 본다.
-struct PolyteMapCandidate {
-    // PolyteCullCandidate::row와 같다. PolyteDrawsStatic이면 정적 층에 그린다.
-    uint32 row = 0;
-    // 광원의 첫 view다.
-    uint32 view = 0;
-    // 그릴 맵(지역 광원은 면, 방향광은 단계)의 bit다.
-    uint32 maps = 0;
+// 가상 그림자에서 인스턴스 구간(InstanceRun)의 payload다(Docs/Design/VirtualShadows 14.9절). 광원
+// 하나의 view는 맵마다 mip의 수만큼 이어져 있고, 구간의 mask는 그 광원에서 그릴 맵(지역 광원은 면,
+// 방향광은 단계)의 bit다. 셰이더가 읽는 배치이고, Shared/PolyteCullLayout.h와 같은지는
+// PolyteCullGpu.cpp가 static_assert로 묶는다.
+struct PolyteMapRun {
+    // PolyteCullCandidate::row에서 플래그가 시작하는 bit다.
+    static constexpr uint32 RowBits = 24;
+    // payload에서 첫 view가 차지하는 아래 bit다. 위는 플래그다.
+    static constexpr uint32 ViewBits = 12;
+    static constexpr uint32 ViewMask = (1u << ViewBits) - 1u;
+
+    // firstView는 광원의 첫 view로 1 << ViewBits보다 작다. flags는 PolyteCullCandidate::row의
+    // 플래그다. PolyteDrawsStatic이면 정적 층에 그린다.
+    static constexpr uint32 Payload(uint32 firstView, uint32 flags) noexcept {
+        return flags >> RowBits << ViewBits | firstView;
+    }
+
+    static constexpr uint32 FirstView(uint32 payload) noexcept {
+        return payload & ViewMask;
+    }
+
+    static constexpr uint32 Flags(uint32 payload) noexcept {
+        return payload >> ViewBits << RowBits;
+    }
 };
 
 // 보이는 cluster를 그리는 방식이다.

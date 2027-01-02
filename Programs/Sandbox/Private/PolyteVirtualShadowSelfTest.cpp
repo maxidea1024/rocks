@@ -81,9 +81,9 @@ public:
                            render::ShaderSet& shaders) noexcept
         : test_(test), renderer_(test, device, allocator, shaders),
           stage_(test, renderer_, allocator), shadows_(allocator), scene_(allocator),
-          casters_{Array<render::VirtualShadowCaster>(allocator),
-                   Array<render::VirtualShadowCaster>(allocator),
-                   Array<render::VirtualShadowCaster>(allocator)},
+          chunks_{Array<render::VirtualShadowPolyteChunk>(allocator),
+                  Array<render::VirtualShadowPolyteChunk>(allocator),
+                  Array<render::VirtualShadowPolyteChunk>(allocator)},
           match_(allocator) {
     }
 
@@ -124,7 +124,7 @@ private:
     Array<ShaderFloat4> scene_;
     Span<const PolyteShadowInstance> instances_;
     PolyteShadowSphere spheres_[MaxShadowInstances];
-    Array<render::VirtualShadowCaster> casters_[VirtualShadowTestLightCount];
+    Array<render::VirtualShadowPolyteChunk> chunks_[VirtualShadowTestLightCount];
     PolyteShadowTally total_;
     // 자원을 묶지 못해 건너뛴 그리기 수다.
     uint32 drawFailures_ = 0;
@@ -209,6 +209,14 @@ bool PolyteVirtualShadowRun::AddScene() noexcept {
     }
 
     renderer_.LinkAttachments(scene_);
+    // 지역 광원의 묶음을 채우는 행이다. Polyte의 메시가 없어 셰이더가 버린다. 그려지면 견줄 때
+    // 드러나게 첫 구의 자리에 둔다.
+    for (uint32 row = 0; row < render::InstanceRun::BatchSize; ++row) {
+        if (!AppendPolyteInstance(scene_, turn, spheres_[0].center, 0)) {
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -216,7 +224,10 @@ bool PolyteVirtualShadowRun::BuildCasters() noexcept {
     bool ok = true;
     for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
         const Span<const render::VirtualShadowMap> maps = stage_.MapsOf(light);
-        casters_[light].Clear();
+        Array<render::VirtualShadowPolyteChunk>& chunks = chunks_[light];
+        chunks.Clear();
+        // 첫 광원은 모두 낱개라 묶음 하나가 구간 64개로 차고, 나머지는 이웃 행을 잇는다.
+        const bool joins = light != VirtualShadowTestLamp;
         for (uint32 row = 0; row < instances_.Size(); ++row) {
             const PolyteShadowSphere& sphere = spheres_[row];
             const uint32 touched =
@@ -231,13 +242,32 @@ bool PolyteVirtualShadowRun::BuildCasters() noexcept {
                 (sphere.offsetDisableDistance != 0.0
                      ? polyte_layout::PolyteDeforms | polyte_layout::PolyteOffsetByDistance
                      : 0u);
-            ok = ok && (touched == 0 ||
-                        casters_[light]
-                            .TryPushBack(render::VirtualShadowCaster{row | flags, touched})
-                            .IsOk());
+            if (touched == 0) {
+                continue;
+            }
+
+            // 플래그가 같은 이웃 행은 chunk 하나로 잇는다. 맵은 닿는 것을 모두 넣는다. 상자는
+            // 셰이더가 인스턴스마다 본다.
+            if (joins && !chunks.IsEmpty() && chunks.Last().flags == flags &&
+                row - chunks.Last().firstGpuRow < render::InstanceRun::BatchSize) {
+                chunks.Last().slots |= uint64{1} << (row - chunks.Last().firstGpuRow);
+                chunks.Last().maps |= touched;
+                continue;
+            }
+
+            ok =
+                ok &&
+                chunks.TryPushBack(render::VirtualShadowPolyteChunk{row, flags, touched, 1}).IsOk();
         }
 
-        ok = ok && casters_[light].IsEmpty() == (skipsSun_ && light == VirtualShadowTestSun);
+        ok = ok && chunks.IsEmpty() == (skipsSun_ && light == VirtualShadowTestSun);
+        for (uint32 row = 0; row < render::InstanceRun::BatchSize && !joins; ++row) {
+            ok = ok && chunks
+                           .TryPushBack(render::VirtualShadowPolyteChunk{
+                               static_cast<uint32>(instances_.Size()) + row,
+                               polyte_layout::PolyteDrawsShadow, 1, 1})
+                           .IsOk();
+        }
     }
 
     return test_.Check(ok, "the casters of each light are listed");
@@ -264,7 +294,7 @@ bool PolyteVirtualShadowRun::AddPasses(const render::SceneGpuFrame& frame) noexc
     render::PolyteVirtualShadowLight lights[VirtualShadowTestLightCount];
     for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
         lights[light].light = stage_.LightNumber(light);
-        lights[light].casters = casters_[light].View();
+        lights[light].chunks = chunks_[light].View();
     }
 
     render::PolyteVirtualShadowDrawInputs draws;

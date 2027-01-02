@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/InstanceRun.h>
 #include <Renderer/PolyteCullCounters.h>
 #include <Renderer/PolyteCullView.h>
 #include <Renderer/PolyteDicingQuality.h>
@@ -32,7 +33,9 @@ struct PolyteVirtualShadowInputs {
     const VirtualShadowPageBuffers* pages = nullptr;
     // 풀의 가로 페이지 수(VirtualShadowPoolRowPages)다.
     uint32 rowPages = 0;
-    Span<const PolyteMapCandidate> candidates;
+    // 그릴 인스턴스의 구간과 그 묶음이다(PolyteVirtualShadowBatch).
+    Span<const InstanceRun> runs;
+    Span<const uint32> runBatches;
 };
 
 // culling 한 번의 입력이다. 모두 이 그래프의 것이다.

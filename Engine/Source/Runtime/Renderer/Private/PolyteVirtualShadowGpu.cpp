@@ -239,7 +239,7 @@ RecordMaterials(const SceneGpuFrame& frame, const PolyteVirtualShadowDrawInputs&
 } // namespace polyte_virtual_shadow_gpu
 
 PolyteVirtualShadowGpu::PolyteVirtualShadowGpu(Allocator& allocator) noexcept
-    : allocator_(&allocator), lists_(allocator),
+    : allocator_(&allocator), lists_(allocator), batch_(allocator),
       poolConstants_(allocator, shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
                      ConstantBlockLifetime::PerFrame) {
 }
@@ -357,20 +357,20 @@ PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSetting
         return Result<void>::Success();
     }
 
-    PolyteVirtualShadowBatch batch(*allocator_);
     for (usize next = 0; next < inputs.lights.Size();) {
-        if (auto built = batch.Build(*inputs.maps, inputs.lights, next); !built) {
+        if (auto built = batch_.Build(*inputs.maps, inputs.lights, next); !built) {
             return built;
         }
 
-        if (batch.Candidates().IsEmpty()) {
+        if (batch_.IsEmpty()) {
             continue;
         }
 
         PolyteVirtualShadowInputs shadows;
         shadows.pages = inputs.pages;
         shadows.rowPages = VirtualShadowPoolRowPages(inputs.poolPages);
-        shadows.candidates = batch.Candidates();
+        shadows.runs = batch_.Runs();
+        shadows.runBatches = batch_.RunBatches();
         PolyteListInputs list;
         list.meshes = inputs.meshes;
         list.scene = inputs.scene;
@@ -378,7 +378,7 @@ PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSetting
         list.instanceGroups = inputs.instanceGroups;
         list.instanceCustomData = inputs.instanceCustomData;
         list.sections = inputs.sections;
-        list.views = batch.Views();
+        list.views = batch_.Views();
         list.isShadow = true;
         list.binColumns = inputs.binColumns;
         list.columns = inputs.columns;

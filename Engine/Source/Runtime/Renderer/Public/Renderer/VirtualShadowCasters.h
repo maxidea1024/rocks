@@ -37,12 +37,25 @@ ROCKS_RENDERER_API uint32 VirtualShadowMapsTouching(Span<const VirtualShadowMap>
 ROCKS_RENDERER_API uint32 VirtualShadowRowInMap(uint32 row, float disableDistanceSquared,
                                                 const VirtualShadowMap& map) noexcept;
 
-// 가상 그림자에 그리는 인스턴스 하나다. 광원마다 이 목록이 하나 있다.
+// 가상 그림자에 그리는 인스턴스 하나다.
 struct VirtualShadowCaster {
     // GPU Scene 행 | culling 후보의 플래그(Shared/PolyteCullLayout.h)다.
     uint32 row = 0;
     // 그 광원의 맵 가운데 닿는 것의 bit다.
     uint32 maps = 0;
+};
+
+// Polyte로 그리는 인스턴스의 chunk 하나다(Docs/Design/VirtualShadows 14.9절). 그릴 자리가 하나는
+// 있다. 낱개 물체는 자리가 하나인 chunk다.
+struct VirtualShadowPolyteChunk {
+    // 자리 0의 GPU Scene 행이다.
+    uint32 firstGpuRow = 0;
+    // 모든 자리가 함께 쓰는 culling 후보의 플래그(Shared/PolyteCullLayout.h)다.
+    uint32 flags = 0;
+    // 그 광원의 맵 가운데 닿는 것의 bit다.
+    uint32 maps = 0;
+    // 그리는 자리의 bit다.
+    uint64 slots = 0;
 };
 
 // 보통 메시로 그리는 인스턴스의 chunk 하나다(Docs/Design/VirtualShadows 14.4절). 그릴 자리가 하나는
@@ -67,6 +80,19 @@ struct VirtualShadowMeshRow {
     // MeshChunks의 범위다.
     uint32 firstChunk = 0;
     uint32 chunkCount = 0;
+};
+
+// 그리는 인스턴스를 어느 층에 두는 까닭별로 센 것이다(Docs/Design/VirtualShadows 14.9절). 지형은
+// 빠진다.
+struct VirtualShadowCasterTally {
+    // 정적 층에 그린다.
+    uint64 still = 0;
+    // 끄는 거리가 있는 WPO만으로 변한다. 맵에 따라 층이 다르다.
+    uint64 offsetByDistance = 0;
+    // 제자리에서 늘 변한다.
+    uint64 deforming = 0;
+    // 그 밖에 동적 층에 그리는 것이다. 움직이는 물체와 GPU 행을 일부만 받은 묶음이 여기에 든다.
+    uint64 moving = 0;
 };
 
 // 그림자를 드리우는 지형 component 하나다. 늘 인스턴스 하나다.
@@ -98,8 +124,8 @@ struct VirtualShadowCasterRules {
 //   VirtualShadowCasters casters(allocator, scene, polyteRows, state);
 //   for (광원마다) {
 //       (void)casters.Collect(maps.Maps().Slice(first, count), rules, casterRows, scheduler);
-//       ... casters.Polyte()를 PolyteMapCandidate로, 보통 메시를 VirtualShadowMeshDraws로 옮긴다
-//       ...
+//       ... casters.PolyteChunks()를 PolyteVirtualShadowBatch로, 보통 메시를
+//       VirtualShadowMeshDraws로 옮긴다 ...
 //   }
 class VirtualShadowCasters {
 public:
@@ -119,9 +145,9 @@ public:
                                             Span<const uint32> rows,
                                             WorkerScheduler& scheduler) noexcept;
 
-    // Polyte로 그리는 인스턴스다.
-    Span<const VirtualShadowCaster> Polyte() const noexcept {
-        return polyteCasters_.View();
+    // Polyte로 그리는 인스턴스다. 장면 행, chunk 번호의 차례다.
+    Span<const VirtualShadowPolyteChunk> PolyteChunks() const noexcept {
+        return polyteChunks_.View();
     }
 
     // 그 인스턴스들의 장면 행이다(오름차순). 인스턴스가 하나도 닿지 않는 행은 없다.
@@ -144,6 +170,9 @@ public:
         return terrainRows_.View();
     }
 
+    // 고른 인스턴스를 센다. chunk의 수만큼 돈다.
+    ROCKS_RENDERER_API VirtualShadowCasterTally Tally() const noexcept;
+
     // 고른 것 가운데 제자리에서 늘 변하는 물체(VirtualShadowSceneState::Deforms)가 있는가다.
     bool HasDeforming() const noexcept {
         return hasDeforming_;
@@ -160,6 +189,10 @@ private:
                             const VirtualShadowCasterRules& rules,
                             Span<const uint32> rows) noexcept;
     Result<void> Append(const Row& entry) noexcept;
+    // 행에서 그릴 chunk마다 body(chunk 번호, 첫 GPU 행, 닿는 맵의 bit, 바로 선 자리, 뒤집힌 자리)를
+    // 부른다.
+    template <typename Body>
+    void ForEachChunk(const Row& entry, const RowInstances& drawn, Body&& body) const noexcept;
     Result<void> AppendPolyte(const Row& entry, const RowInstances& drawn, uint32 flags) noexcept;
     Result<void> AppendMesh(const Row& entry, const RowInstances& drawn, uint32 flags) noexcept;
     Result<void> SelectTerrain(Span<const VirtualShadowMap> maps,
@@ -176,7 +209,7 @@ private:
     // chunks_.chunks와 나란한 맵의 bit다.
     Array<uint32> chunkMaps_;
     Array<uint32> polyteRows_;
-    Array<VirtualShadowCaster> polyteCasters_;
+    Array<VirtualShadowPolyteChunk> polyteChunks_;
     Array<VirtualShadowMeshRow> meshRows_;
     Array<VirtualShadowMeshChunk> meshChunks_;
     Array<VirtualShadowTerrainRow> terrainRows_;

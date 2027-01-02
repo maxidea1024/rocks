@@ -1,12 +1,13 @@
 // Polyte culling CS들이 함께 쓰는 자원과 함수다(Docs/Design/Polyte 5.2–5.4절, UE NaniteCullingCommon.ush). 파라미터
 // 묶음은 PolyteCullParameters이고 버퍼의 배치는 Shared/PolyteCullLayout.h다.
 //
-// root 상수 PolyteCull: polyteControl = (단계 PolyteCullAll·Main·Post, 인스턴스 후보 수, 만들 인자의 종류, 0이면 첫 구간),
+// root 상수 PolyteCull: polyteControl = (단계 PolyteCullAll·Main·Post, 인스턴스 후보 수(가상 그림자는 구간을 묶은
+// 것의 수), 만들 인자의 종류, 0이면 첫 구간),
 // polyteCapacity = (노드 목록, cluster 후보 목록, 보이는 cluster 목록의 항목 수, 적을 수 있는 page 요청 번호의
 // 수)이다.
 //
 // POLYTE_VIRTUAL_SHADOWS면 가상 그림자의 view(맵과 mip의 짝 — Docs/Design/VirtualShadows 5.2절)를 고른다. 후보는
-// PolyteMapCandidateWords이고, 상자는 그릴 페이지와의 겹침까지 본다. 단계가 PolyteCullAll이 아니면 polyteHzb는 페이지마다의
+// 인스턴스의 구간이고(PolyteMapRunViewBits), 상자는 그릴 페이지와의 겹침까지 본다. 단계가 PolyteCullAll이 아니면 polyteHzb는 페이지마다의
 // HZB(11장)다. polyteShadowPool = (풀의 가로 페이지 수, 지금까지 올라온 Polyte page의 번호, 보류할 수 있는 인스턴스의
 // 수, 1이면 변위가 사라진 cluster를 가려낸다)이다. 뒤의 둘은 다른 view에서도 쓴다.
 #pragma once

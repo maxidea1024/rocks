@@ -130,6 +130,8 @@ private:
 
     Allocator* allocator_;
     PolyteListGpu lists_;
+    // 배열을 프레임마다 새로 키우지 않게 들고 있다. AddDraws 안에서만 뜻이 있다.
+    PolyteVirtualShadowBatch batch_;
     ConstantBlock poolConstants_;
     // poolConstants_에 적은 창의 자리다.
     uint32 poolWindowStart_ = 0;

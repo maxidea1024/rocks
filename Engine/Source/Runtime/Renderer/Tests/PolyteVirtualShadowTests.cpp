@@ -1,3 +1,4 @@
+#include "InstanceRunExpansion.h"
 #include "PolyteSceneBench.h"
 #include "VirtualShadowCasterBench.h"
 
@@ -45,6 +46,23 @@ using virtual_shadow_test::LocalLight;
 using virtual_shadow_test::MapBench;
 using virtual_shadow_test::SunLight;
 using virtual_shadow_test::ThreeLevels;
+
+// 고른 Polyte의 인스턴스를 자리마다 하나씩 편 것이다.
+Array<VirtualShadowCaster> PolyteOf(const VirtualShadowCasters& casters,
+                                    Allocator& allocator) noexcept {
+    Array<VirtualShadowCaster> out(allocator);
+    for (const VirtualShadowPolyteChunk& chunk : casters.PolyteChunks()) {
+        CHECK(chunk.slots != 0);
+        for (uint64 left = chunk.slots; left != 0; left &= left - 1) {
+            const uint32 slot =
+                static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(left));
+            CHECK(out.TryPushBack(
+                VirtualShadowCaster{chunk.firstGpuRow + slot | chunk.flags, chunk.maps}));
+        }
+    }
+
+    return out;
+}
 
 Vec3d PointInCube(RandomStream& random, float half) noexcept {
     return Vec3d(random.NextFloatInRange(-half, half), random.NextFloatInRange(-half, half),
@@ -310,7 +328,7 @@ TEST(VirtualShadowCasters_SplitsAndFlags) {
     const uint32 rows[] = {0, 1, 2, 3, 4, 10};
     REQUIRE(bench.Collect(bench.lights.lamp, rows));
     REQUIRE(bench.casters->MeshRows().Size() == 1 && bench.casters->MeshRows()[0].row == 2);
-    const Span<const VirtualShadowCaster> polyte = bench.casters->Polyte();
+    const Array<VirtualShadowCaster> polyte = PolyteOf(*bench.casters, scene.allocator);
     REQUIRE(polyte.Size() == 4);
     const uint32 expected[] = {0, 1, 3, 4};
     const uint32 flags[] = {polyte_layout::PolyteDrawsStatic, 0u,
@@ -332,9 +350,9 @@ TEST(VirtualShadowCasters_SplitsAndFlags) {
     REQUIRE(bench.Collect(bench.lights.sun, one));
     CHECK(bench.casters->MeshRows().IsEmpty());
     const uint32 sunMaps = bench.BoundsMaps(bench.lights.sun, 10);
-    CHECK(bench.casters->Polyte().Size() == (sunMaps != 0 ? 1u : 0u));
+    CHECK(bench.casters->PolyteChunks().Size() == (sunMaps != 0 ? 1u : 0u));
     REQUIRE(bench.Collect(bench.lights.lamp, one));
-    CHECK(bench.casters->Polyte().IsEmpty());
+    CHECK(bench.casters->PolyteChunks().IsEmpty());
 }
 
 // 제외 플래그, 구운 물체, 굽지 않은 물체, 그리기 거리의 규칙이다.
@@ -365,7 +383,8 @@ TEST(VirtualShadowCasters_AppliesTheRules) {
             bits |= 1u << row.row;
         }
 
-        for (const VirtualShadowCaster& caster : bench.casters->Polyte()) {
+        const Array<VirtualShadowCaster> polyte = PolyteOf(*bench.casters, scene.allocator);
+        for (const VirtualShadowCaster& caster : polyte) {
             for (const uint32 row : rows) {
                 const uint32 gpuRow = caster.row & polyte_layout::PolyteRowMask;
                 bits |= gpuRow == scene.gpu.GpuRowOf(row) ? 1u << row : 0u;
@@ -423,8 +442,9 @@ TEST(VirtualShadowCasters_WorldOffsetsStopPerLevel) {
         ++add.id.slot.generation;
         REQUIRE(scene.Apply(changes));
         REQUIRE(bench.Collect(bench.lights.sun, rows));
-        REQUIRE(bench.casters->Polyte().Size() == 1);
-        const uint32 row = bench.casters->Polyte()[0].row;
+        const Array<VirtualShadowCaster> polyte = PolyteOf(*bench.casters, scene.allocator);
+        REQUIRE(polyte.Size() == 1);
+        const uint32 row = polyte[0].row;
         const uint32 plain = row & (PolyteRowMask | PolyteDrawsShadow);
         CHECK((plain & PolyteDrawsShadow) != 0 && row == (plain | both | PolyteOffsetByDistance));
         const float squared = static_cast<float>(scene.scene.WorldOffsetDisableDistanceSquared(0));
@@ -479,7 +499,10 @@ TEST(VirtualShadowCasters_GroupsSelectChunks) {
         REQUIRE(found.TryResize(Slots));
         uint32 instances = 0;
         uint32 previousRow = 0;
-        for (const VirtualShadowCaster& caster : bench.casters->Polyte()) {
+        // chunk마다 하나다. 인스턴스마다 적지 않는다.
+        CHECK(bench.casters->PolyteChunks().Size() <= Slots / InstanceChunkSlots + 2);
+        const Array<VirtualShadowCaster> polyte = PolyteOf(*bench.casters, scene.allocator);
+        for (const VirtualShadowCaster& caster : polyte) {
             const uint32 row = caster.row & polyte_layout::PolyteRowMask;
             CHECK((caster.row & polyte_layout::PolyteDrawsStatic) != 0 && caster.maps != 0);
             if (row == scene.gpu.GpuRowOf(1)) {
@@ -509,6 +532,71 @@ TEST(VirtualShadowCasters_GroupsSelectChunks) {
     }
 }
 
+// 구멍이 있는 묶음과 뒤집힌 자리와 낱개 물체가 섞여도, 구간을 펴면 장면의 인스턴스를 하나씩 돈 것과
+// 차례까지 같다.
+TEST(VirtualShadowCasters_RunsMatchTheInstances) {
+    constexpr uint32 Slots = 300;
+    CasterBench bench(GpuSceneGrowthRows, 9000.0);
+    PolyteSceneBench& scene = bench.scene;
+    REQUIRE(scene.ready && bench.lights.ready);
+    REQUIRE(scene.Add(0, DrawMaterialId, PlainInstanceFlags | RenderInstanceMovable));
+    REQUIRE(scene.AddGroup(1, DrawMaterialId, Slots, 20.0) && scene.Add(2, DrawMaterialId));
+    renderer_test::GroupUpdate holes(scene.allocator, renderer_test::GroupId(1),
+                                     renderer_test::GroupValues(Slots));
+    RandomStream random(2027);
+    Array<bool> occupied(scene.allocator);
+    REQUIRE(occupied.TryResize(Slots));
+    for (uint32 slot = 0; slot < Slots; ++slot) {
+        // 둘째 chunk는 비우고, 셋째는 모두 채우고, 나머지는 드문드문 비운다.
+        const uint32 chunk = slot / InstanceChunkSlots;
+        occupied[slot] = chunk == 2 || (chunk != 1 && random.NextUInt32() % 4 != 0);
+        if (!occupied[slot]) {
+            renderer_test::GroupUpdate::Push(holes.emptied, slot);
+        } else if (slot % 5 == 0) {
+            render::RenderInstanceMatrix local = renderer_test::GroupLocalAt(20.0 * slot, 0.0, 0.0);
+            local.columns[0][0] = -local.columns[0][0];
+            holes.Spawn(slot, local);
+        }
+    }
+
+    REQUIRE(scene.Apply(renderer_test::GroupChanges(holes.View())) && scene.Apply());
+    const uint32 rows[] = {0, 1, 2};
+    const uint32 still = polyte_layout::PolyteDrawsShadow | polyte_layout::PolyteDrawsStatic;
+    Array<instance_run_test::Drawn> expected(scene.allocator);
+    const auto add = [&](uint32 gpuRow, uint32 flags) noexcept {
+        return expected.TryPushBack(instance_run_test::Drawn{gpuRow, flags, 0}).IsOk();
+    };
+    REQUIRE(add(scene.gpu.GpuRowOf(0), polyte_layout::PolyteDrawsShadow));
+    for (uint32 slot = 0; slot < Slots; ++slot) {
+        REQUIRE(!occupied[slot] || add(scene.SlotRow(1, slot), still));
+    }
+
+    REQUIRE(add(scene.gpu.GpuRowOf(2), still));
+    REQUIRE(bench.Collect(bench.lights.lamp, rows));
+    const VirtualShadowCasterTally tally = bench.casters->Tally();
+    CHECK(tally.moving == 1 && tally.still == expected.Size() - 1);
+    CHECK(tally.deforming == 0 && tally.offsetByDistance == 0);
+
+    PolyteVirtualShadowLight light;
+    light.light = bench.lights.lamp;
+    light.chunks = bench.casters->PolyteChunks();
+    PolyteVirtualShadowBatch batch(scene.allocator);
+    usize next = 0;
+    REQUIRE(batch.Build(bench.lights.maps, Span<const PolyteVirtualShadowLight>(&light, 1), next));
+    Array<instance_run_test::Drawn> found(scene.allocator);
+    REQUIRE(instance_run_test::Expand(batch.RunBatches(), batch.Runs(), found));
+    REQUIRE(found.Size() == expected.Size());
+    for (usize index = 0; index < found.Size(); ++index) {
+        CHECK(found[index].row == expected[index].row);
+        CHECK(PolyteMapRun::Flags(found[index].payload) == expected[index].payload);
+        CHECK(PolyteMapRun::FirstView(found[index].payload) == 0);
+        CHECK(found[index].mask != 0);
+    }
+
+    // 인스턴스마다 적으면 구간의 수가 인스턴스의 수와 같다.
+    CHECK(batch.Runs().Size() < expected.Size() / 2);
+}
+
 // GPU 행을 아직 다 받지 못한 물체는 정적 층에 담지 않는다. 담으면 빠진 채로 캐시에 남는다.
 TEST(VirtualShadowCasters_WaitingRowsAreNotStatic) {
     CasterBench bench(128);
@@ -517,12 +605,17 @@ TEST(VirtualShadowCasters_WaitingRowsAreNotStatic) {
     const uint32 rows[] = {0};
     // 후보가 모두 정적(1)인가, 모두 아닌가(0)다. 섞였거나 수가 틀리면 2다.
     const auto stillness = [&]() noexcept {
-        if (!bench.Collect(bench.lights.lamp, rows) || bench.casters->Polyte().Size() != 8) {
+        if (!bench.Collect(bench.lights.lamp, rows)) {
+            return 2u;
+        }
+
+        const Array<VirtualShadowCaster> polyte = PolyteOf(*bench.casters, scene.allocator);
+        if (polyte.Size() != 8) {
             return 2u;
         }
 
         uint32 still = 0;
-        for (const VirtualShadowCaster& caster : bench.casters->Polyte()) {
+        for (const VirtualShadowCaster& caster : polyte) {
             still += (caster.row & polyte_layout::PolyteDrawsStatic) != 0 ? 1u : 0u;
         }
 
@@ -555,15 +648,18 @@ TEST(PolyteVirtualShadowBatch_SplitsAtLights) {
     }
 
     REQUIRE(maps.Finish());
-    const VirtualShadowCaster casters[] = {{7, 0x3fu}, {9 | polyte_layout::PolyteDrawsStatic, 4u}};
+    const uint32 flags = polyte_layout::PolyteDrawsStatic | polyte_layout::PolyteAlwaysVisible;
+    const VirtualShadowPolyteChunk chunks[] = {{7, 0, 0x3fu, 1}, {64, flags, 4u, 0b1101}};
+    const instance_run_test::Drawn instances[] = {
+        {7, 0, 0x3fu}, {64, flags, 4u}, {66, flags, 4u}, {67, flags, 4u}};
     Array<PolyteVirtualShadowLight> lights(allocator);
     uint32 total = 0;
     for (uint32 index = 0; index < Lights; ++index) {
         PolyteVirtualShadowLight light;
         light.light = index;
         // 다섯마다 하나는 그릴 것이 없다.
-        light.casters = index % 5 == 0 ? Span<const VirtualShadowCaster>()
-                                       : Span<const VirtualShadowCaster>(casters);
+        light.chunks = index % 5 == 0 ? Span<const VirtualShadowPolyteChunk>()
+                                      : Span<const VirtualShadowPolyteChunk>(chunks);
         total += index % 5 == 0 ? 0u : PolyteVirtualShadowViewCount(maps, index);
         REQUIRE(lights.TryPushBack(light));
     }
@@ -573,25 +669,35 @@ TEST(PolyteVirtualShadowBatch_SplitsAtLights) {
     uint32 batches = 0;
     uint32 views = 0;
     usize drawn = 0;
+    Array<instance_run_test::Drawn> found(allocator);
     for (usize next = 0; next < lights.Size(); ++batches) {
         const usize start = next;
         REQUIRE(batch.Build(maps, lights.View(), next) && next > start);
         REQUIRE(batch.Views().Size() <= polyte_layout::PolyteMaxCullViews);
         views += static_cast<uint32>(batch.Views().Size());
+        found.Clear();
+        REQUIRE(instance_run_test::Expand(batch.RunBatches(), batch.Runs(), found));
         usize candidate = 0;
         for (usize index = start; index < next; ++index) {
-            for (const VirtualShadowCaster& caster : lights[index].casters) {
-                REQUIRE(candidate < batch.Candidates().Size());
-                const PolyteMapCandidate& entry = batch.Candidates()[candidate++];
-                CHECK(entry.row == caster.row && entry.maps == caster.maps);
-                REQUIRE(entry.view < batch.Views().Size());
-                const PolyteCullView& view = batch.Views()[entry.view];
+            for (const instance_run_test::Drawn& wanted : instances) {
+                if (lights[index].chunks.IsEmpty()) {
+                    break;
+                }
+
+                REQUIRE(candidate < found.Size());
+                const instance_run_test::Drawn& entry = found[candidate++];
+                CHECK(entry.row == wanted.row && entry.mask == wanted.mask);
+                // 이 시험의 payload 자리에는 플래그를 적어 두었다.
+                CHECK(PolyteMapRun::Flags(entry.payload) == wanted.payload);
+                const uint32 firstView = PolyteMapRun::FirstView(entry.payload);
+                REQUIRE(firstView < batch.Views().Size());
+                const PolyteCullView& view = batch.Views()[firstView];
                 CHECK(view.shadowMap == maps.FirstMap(lights[index].light));
                 CHECK(view.shadowMip == maps.Maps()[view.shadowMap].firstMip);
             }
         }
 
-        CHECK(candidate == batch.Candidates().Size());
+        CHECK(candidate == found.Size());
         drawn += candidate;
         // 다음 광원이 들어갈 자리가 있었다면 나누지 않았다.
         CHECK(next == lights.Size() ||
@@ -602,12 +708,12 @@ TEST(PolyteVirtualShadowBatch_SplitsAtLights) {
     CHECK(batches ==
               (total + polyte_layout::PolyteMaxCullViews - 1) / polyte_layout::PolyteMaxCullViews ||
           batches > 1);
-    CHECK(views == total && drawn == Lights / 5 * 4 * 2);
+    CHECK(views == total && drawn == Lights / 5 * 4 * 4);
     // 모두 비었으면 빈 묶음 하나로 끝난다.
     PolyteVirtualShadowLight empty;
     usize next = 0;
     REQUIRE(batch.Build(maps, Span<const PolyteVirtualShadowLight>(&empty, 1), next));
-    CHECK(next == 1 && batch.Views().IsEmpty() && batch.Candidates().IsEmpty());
+    CHECK(next == 1 && batch.Views().IsEmpty() && batch.IsEmpty());
 }
 
 // 어느 할당이 실패해도 OutOfMemory로 끝나고 목록이 비며, 다음 호출은 온전하다.
@@ -620,7 +726,7 @@ TEST(VirtualShadowCasters_SurvivesFailedAllocations) {
     REQUIRE(scene.Apply() && scene.Apply());
     const uint32 rows[] = {0, 1, 2};
     REQUIRE(bench.Collect(bench.lights.lamp, rows));
-    const usize expected = bench.casters->Polyte().Size();
+    const usize expected = bench.casters->PolyteChunks().Size();
     REQUIRE(expected > 1);
     NFailAllocator allocator(scene.allocator);
     bool finished = false;
@@ -637,7 +743,7 @@ TEST(VirtualShadowCasters_SurvivesFailedAllocations) {
 
             PolyteVirtualShadowLight light;
             light.light = bench.lights.lamp;
-            light.casters = casters.Polyte();
+            light.chunks = casters.PolyteChunks();
             usize next = 0;
             return batch.Build(bench.lights.maps, Span<const PolyteVirtualShadowLight>(&light, 1),
                                next);
@@ -648,11 +754,13 @@ TEST(VirtualShadowCasters_SurvivesFailedAllocations) {
         finished = status.IsOk();
         failures += finished ? 0 : 1;
         CHECK(finished || status.Error() == ErrorCode::OutOfMemory);
-        CHECK(finished || casters.Polyte().Size() == expected ||
-              (casters.Polyte().IsEmpty() && casters.MeshRows().IsEmpty()));
+        CHECK(finished || casters.PolyteChunks().Size() == expected ||
+              (casters.PolyteChunks().IsEmpty() && casters.MeshRows().IsEmpty()));
         REQUIRE(run());
-        CHECK(casters.Polyte().Size() == expected && casters.MeshRows().Size() == 1);
-        CHECK(batch.Candidates().Size() == expected);
+        CHECK(casters.PolyteChunks().Size() == expected && casters.MeshRows().Size() == 1);
+        Array<instance_run_test::Drawn> found(scene.allocator);
+        REQUIRE(instance_run_test::Expand(batch.RunBatches(), batch.Runs(), found));
+        CHECK(found.Size() == PolyteOf(casters, scene.allocator).Size());
     }
 
     CHECK(finished && failures >= 5);
