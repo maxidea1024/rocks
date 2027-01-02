@@ -1,6 +1,7 @@
 using System.IO.Enumeration;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using Rocks.Build;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Tooling.Checks;
@@ -356,6 +357,13 @@ public static partial class PolicyChecks
         foreach (var item in expected.Where(item => !found.Contains(item)).OrderBy(item => item.File, StringComparer.Ordinal).ThenBy(item => item.Line))
         {
             Fail($"{relativeUpstream}/{item.File}", item.Line, "manifest pragmaDirectives entry does not match the source");
+        }
+
+        // 빌드는 서드파티 모듈에서 리플렉션·셰이더 파라미터 표지를 찾지 않는다(Docs/Design/BuildReuse 9.14절). 적으면 조용히 빠지므로 거부한다.
+        foreach (string file in data ? [] : actual.Keys.Where(file => file.EndsWith(".h", StringComparison.OrdinalIgnoreCase) && ReflectionHeaderScan.HasAnyMarkup(actual[file])))
+        {
+            Fail($"{relativeUpstream}/{file}", 0, "third-party headers cannot declare reflected types or shader parameters (the build does not scan them); " +
+                "declare them in an engine module");
         }
 
         // adapter 헤더: 진단 억제는 같은 계열 push/pop 안에서만, 따옴표 include는 adapter 헤더끼리만.
