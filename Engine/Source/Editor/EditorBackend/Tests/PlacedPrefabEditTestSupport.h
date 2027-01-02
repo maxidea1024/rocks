@@ -55,9 +55,9 @@ struct EditScene {
     explicit EditScene(AssetEnv& owner) noexcept : env(owner), expanded(owner) {
     }
 
-    bool Start() noexcept {
-        return expanded.Start(env) && expanded.levels->Open(FixedId(GroupLevelId)).IsOk() &&
-               !expanded.Expanded().IsNull();
+    bool Start(Allocator* levelAllocator = nullptr) noexcept {
+        return expanded.Start(env, true, levelAllocator) &&
+               expanded.levels->Open(FixedId(GroupLevelId)).IsOk() && !expanded.Expanded().IsNull();
     }
 
     World& GetWorld() noexcept {
