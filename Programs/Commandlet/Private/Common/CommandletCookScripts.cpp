@@ -3,9 +3,11 @@
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetDatabase/ToolPlugins.h>
 #include <Core/Move.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Projects/ProjectPluginSet.h>
 #include <ScriptGame/CookedScriptProgram.h>
+#include <ScriptGame/ScriptBridgeCatalog.h>
 
 namespace rocks {
 
@@ -40,6 +42,8 @@ Result<void> BeginCommandletCookScripts(void* state, commandlet_host::EditSessio
         return resolved;
     }
 
+    made.Value()->SetBridgeCatalog(
+        session.context->modules->Services().Find<ScriptBridgeCatalog>());
     if (auto started =
             made.Value()->Start(cookScripts.programs.CookFile(), session.layout.EngineDirectory(),
                                 session.layout.ConfigDirectory(), plugins, session.service->Index(),

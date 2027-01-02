@@ -18,6 +18,7 @@ class AssetManager;
 class ProjectLayout;
 class ProjectPluginSet;
 class ScriptAssetLookup;
+class ScriptBridgeCatalog;
 class ScriptProgramHost;
 class ScriptSession;
 class ScriptRegistryBinder;
@@ -45,10 +46,14 @@ class ShellSparksSave;
 // - lookup: 에셋 리터럴과 필드 값의 경로·타입을 답하는 저작 색인 조회다(셸은
 //   ScriptAssetIndexLookup). 둘 다 null이면 에셋을 쓰는 프로그램의 링크가 거부된다.
 //
+// - catalog: 플러그인 모듈이 올린 bridge 목록이다(ScriptRuntime 59장 — 셸 모듈 로더의 호스트
+//   서비스). null이면 플러그인의 host 정의 함수를 쓰는 프로그램의 링크가 거부된다.
+//
 // 수명: 가리키는 것은 받는 ShellSparksEditScripts보다 오래 산다.
 struct ShellSparksEditAssets {
     AssetManager* manager = nullptr;
     const ScriptAssetLookup* lookup = nullptr;
+    const ScriptBridgeCatalog* catalog = nullptr;
 };
 
 // 레벨 편집 World의 Sparks session 소유자다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 —

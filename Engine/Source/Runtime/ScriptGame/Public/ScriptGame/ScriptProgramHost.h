@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Core/TypeKey.h>
+#include <ScriptGame/ScriptBridgeCatalog.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptWorld/ScriptSession.h>
 
@@ -52,6 +53,9 @@ struct ScriptProgramBridges {
     SaveGameSubsystem* saves = nullptr;
     // `Saves.RestoreWorld`가 쓰는 subsystem이다. null이면 그 요청이 실패한다(SaveGame SV-D38).
     WorldSaveEngineSubsystem* worldSaves = nullptr;
+    // 플러그인 모듈이 올린 bridge 목록이다(모듈 로더의 호스트 서비스). host보다 오래 산다. null이면
+    // 엔진 bridge만 넣고, 플러그인의 host 정의 함수를 쓰는 모듈은 링크가 거부된다.
+    const ScriptBridgeCatalog* catalog = nullptr;
 };
 
 // ScriptProgramHost::Open이 목록 없음을 어떻게 다룰지다.
@@ -233,8 +237,9 @@ private:
     Result<void> Begin(StringView source, const ScriptProgramBridges& bridges) noexcept;
     Result<void> Adopt(UniquePtr<ScriptProgram> program,
                        const ScriptProgramBridges& bridges) noexcept;
-    // bridge들을 만들어 session 확장으로 넣는다.
+    // bridge들을 만들어 session 확장으로 넣는다. 엔진 것 뒤에 플러그인 것이다.
     Result<void> InstallBridges(const ScriptProgramBridges& bridges) noexcept;
+    Result<void> InstallPluginBridges(const ScriptBridgeCatalog& catalog) noexcept;
 
     Allocator& allocator_;
     // 선언 순서가 소멸 역순이다: session이 먼저 사라지고(bridge·프로그램보다 짧게 산다) bridge,
@@ -248,6 +253,8 @@ private:
     UniquePtr<ScriptSaveBridge> saves_;
     UniquePtr<ScriptStreamingBridge> streaming_;
     UniquePtr<ScriptTerrainBridge> terrain_;
+    // 플러그인 bridge다. 엔진 bridge를 쓰므로 그보다 먼저 사라진다.
+    Array<UniquePtr<ScriptSessionBridge>> plugins_;
     ScriptSession session_;
     String programFile_;
     // session 목록의 세대와 대기 reload 요청의 세대다(programs_ 안 — 없으면 null).

@@ -15,6 +15,7 @@ namespace rocks {
 class AssetIndex;
 class ProjectLayout;
 class ProjectPluginSet;
+class ScriptBridgeCatalog;
 class ScriptClassCookSource;
 class ScriptProgram;
 class TypeRegistry;
@@ -34,6 +35,8 @@ struct EditorSourceScriptsDesc {
     const ProjectPluginSet* plugins = nullptr;
     // 링크가 보는 설정 문맥이다.
     config::ConfigContext* settings = nullptr;
+    // 플러그인 모듈이 올린 bridge 목록이다(ScriptRuntime 59장). null이면 엔진 bridge만 쓴다.
+    const ScriptBridgeCatalog* catalog = nullptr;
     // 클래스 쿠킹 공급을 처리기에 걸고(null이면) 떼는 함수다.
     void (*setClassSource)(void* state, const ScriptClassCookSource* source) noexcept = nullptr;
     void* state = nullptr;

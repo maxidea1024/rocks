@@ -116,6 +116,7 @@ Result<void> EditorSourceScripts::Replace(UniquePtr<ScriptProgram> program, cons
         return Result<void>::Failure(made.Error());
     }
 
+    made.Value()->SetBridgeCatalog(desc_.catalog);
     if (auto started = made.Value()->StartLoaded(
             Move(program), programFile_.View(), desc_.layout->EngineDirectory(),
             desc_.layout->ConfigDirectory(), *desc_.plugins, index, *desc_.types, desc_.settings);
