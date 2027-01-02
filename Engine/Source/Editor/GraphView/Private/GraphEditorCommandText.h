@@ -48,6 +48,20 @@ inline constexpr TextLiteral GraphSelectUpstreamText =
 inline constexpr TextLiteral GraphAutoArrangeText =
     Loc("GraphView.Commands.AutoArrange", "Auto Arrange");
 
+inline constexpr TextLiteral GraphCollapseNodesText =
+    Loc("GraphView.Commands.CollapseNodes", "Collapse Nodes");
+inline constexpr TextLiteral GraphExpandNodesText =
+    Loc("GraphView.Commands.ExpandNodes", "Expand Node");
+
+// 접기와 펼치기다.
+inline constexpr GraphEditorCommandRow GraphFoldCommandRows[] = {
+    {GraphCollapseNodesCommand, GraphCollapseNodesText,
+     Loc("GraphView.Commands.CollapseNodesToolTip", "Collapses selected nodes into a single node")},
+    {GraphExpandNodesCommand, GraphExpandNodesText,
+     Loc("GraphView.Commands.ExpandNodesToolTip",
+         "Expands the node's internal graph into the current graph and removes this node.")},
+};
+
 inline constexpr GraphEditorCommandRow GraphArrangeCommandRows[] = {
     {GraphAlignTopCommand, GraphAlignTopText,
      Loc("GraphView.Commands.AlignTopToolTip", "Aligns the top edges of the selected nodes"),

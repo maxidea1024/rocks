@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphDisplayName.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphNodeNameText.h>
 #include <Localization/Loc.h>
@@ -42,6 +43,13 @@ Result<bool> GraphCanvas::ReadNodeName(Guid node, String& out) const noexcept {
     if (const nodegraph::Graph* graph = view.FindGraph(graph_)) {
         for (const nodegraph::GraphNode& candidate : graph->nodes) {
             if (candidate.id == node) {
+                // 접힌 노드의 이름은 그 안의 그래프의 이름이다(UE SubgraphName).
+                if (FindCollapsedGraph(view, candidate) != nullptr) {
+                    const auto named = out.TryAssign(
+                        ReadCollapsedGraphTitle(view, read.Value().Layout(), candidate));
+                    return named ? Named::Success(true) : Named::Failure(named.Error());
+                }
+
                 return nodegraph::ReadGraphNodeName(view, candidate, allocator_, out);
             }
         }
@@ -204,6 +212,27 @@ GraphCanvas::BuildNodeRename(Guid node, StringView name,
     auto read = model_->Read();
     if (!read) {
         return Checked::Failure(read.Error());
+    }
+
+    const nodegraph::GraphReadView view = read.Value().View();
+    const nodegraph::Graph* const graph = view.FindGraph(graph_);
+    const nodegraph::GraphNode* const target =
+        graph != nullptr ? view.FindNode(*graph, node) : nullptr;
+    const nodegraph::Graph* const collapsed =
+        target != nullptr ? FindCollapsedGraph(view, *target) : nullptr;
+    if (collapsed != nullptr) {
+        const StringView trimmed = name.TrimAscii();
+        if (trimmed.IsEmpty()) {
+            return Checked::Success({.issue = nodegraph::NodeNameIssue::Empty});
+        }
+
+        // 겹치는 이름도 된다(이름으로 찾지 않는다).
+        if (trimmed == ReadCollapsedGraphTitle(view, read.Value().Layout(), *target)) {
+            return Checked::Success({});
+        }
+
+        const Result<void> renamed = out.RenameGraph(collapsed->id, trimmed);
+        return renamed ? Checked::Success({}) : Checked::Failure(renamed.Error());
     }
 
     return nodegraph::BuildGraphNodeRename(read.Value().View(), graph_, node, name, allocator_,

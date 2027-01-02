@@ -135,6 +135,17 @@ Result<void> DefineGraphEditorCommands(ui::CommandSet& set) noexcept {
         }
     }
 
+    for (const GraphEditorCommandRow& row : GraphFoldCommandRows) {
+        if (set.Find(row.id) != nullptr) {
+            continue;
+        }
+
+        if (auto added = set.Add(row.id, row.label, row.toolTip, {}, GraphEditorCommandCategory);
+            !added) {
+            return added;
+        }
+    }
+
     const struct {
         Guid id;
         TextLiteral label;

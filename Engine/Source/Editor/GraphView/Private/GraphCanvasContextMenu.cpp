@@ -503,6 +503,7 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
     AddSelectConnectedEntries(menu);
     ExtendContextMenu(menu, GraphContextMenuSections::General);
     menu.BeginSection(Text(ContextOrganizationHeading));
+    AddFoldEntries(menu);
     AddArrangeEntries(menu);
     ExtendContextMenu(menu, GraphContextMenuSections::Organization);
     return Result<void>::Success();
@@ -520,6 +521,7 @@ Result<void> GraphCanvas::BuildCommentContextMenu(ui::MenuBuilder& menu) noexcep
     AddSelectionEntries(menu, true);
     ExtendContextMenu(menu, GraphContextMenuSections::General);
     menu.BeginSection(Text(ContextOrganizationHeading));
+    AddFoldEntries(menu);
     AddArrangeEntries(menu);
     ExtendContextMenu(menu, GraphContextMenuSections::Organization);
     return Result<void>::Success();

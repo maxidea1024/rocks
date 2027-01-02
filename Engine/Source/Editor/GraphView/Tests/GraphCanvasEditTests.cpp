@@ -955,8 +955,8 @@ TEST(GraphView_EditNodeMenu) {
         REQUIRE(canvas.OpenNodeContextMenu(SampleParamA, EditPlaceParamA));
         REQUIRE(edit.bench.Paint());
         CHECK(edit.RowsAre({"Break Node Link(s)", "Delete", "Cut", "Copy", "Duplicate",
-                            "Select Downstream Nodes", "Select Upstream Nodes", "Alignment",
-                            "Auto Arrange"}));
+                            "Select Downstream Nodes", "Select Upstream Nodes", "Collapse Nodes",
+                            "Alignment", "Auto Arrange"}));
         CHECK(edit.RowShortcutIs("Delete", ui::KeyChord{.key = input::Key::Delete}));
         CHECK(edit.RowShortcutIs("Cut", EditControl(input::Key::X)));
         CHECK(edit.RowShortcutIs("Copy", EditControl(input::Key::C)));
@@ -970,8 +970,9 @@ TEST(GraphView_EditNodeMenu) {
         canvas.SetClipboard({});
         REQUIRE(canvas.OpenNodeContextMenu(SampleParamA, EditPlaceParamA));
         REQUIRE(edit.bench.Paint());
-        CHECK(edit.RowsAre({"Break Node Link(s)", "Delete", "Select Downstream Nodes",
-                            "Select Upstream Nodes", "Alignment", "Auto Arrange"}));
+        CHECK(
+            edit.RowsAre({"Break Node Link(s)", "Delete", "Select Downstream Nodes",
+                          "Select Upstream Nodes", "Collapse Nodes", "Alignment", "Auto Arrange"}));
         canvas.CloseContextMenu();
     }
 

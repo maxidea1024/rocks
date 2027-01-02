@@ -209,6 +209,12 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
         return arranged;
     }
 
+    // 접기와 펼치기(11.4.27절)다.
+    if (auto folded = MapFoldCommands(*graphEditor, *graphList.Value()); !folded) {
+        commands_ = SharedPtr<ui::CommandList>();
+        return folded;
+    }
+
     // 보기 북마크(11.4.14절 GD-V120)다.
     if (auto jumps = MapQuickJumpCommands(*graphEditor, *graphList.Value()); !jumps) {
         commands_ = SharedPtr<ui::CommandList>();

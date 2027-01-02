@@ -378,6 +378,12 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
         }
     }
 
+    if (!input.graphTitle.IsEmpty()) {
+        if (auto titled = title.name.TryAssign(input.graphTitle); !titled) {
+            return titled;
+        }
+    }
+
     out.title = Text::FromValue(title.name.View());
     out.titleDetails = title.details.IsEmpty() ? Text() : Text::FromValue(title.details.View());
 

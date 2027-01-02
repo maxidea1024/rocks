@@ -45,6 +45,28 @@ Result<void> ReadGraphNodeDisplayName(const nodegraph::GraphReadView& view,
     return out.TryAssign(title.name.View());
 }
 
+const nodegraph::Graph* FindCollapsedGraph(const nodegraph::GraphReadView& view,
+                                           const nodegraph::GraphNode& node) noexcept {
+    if (!view.Registry().IsCollapsed(node.type)) {
+        return nullptr;
+    }
+
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        if (graph.role == nodegraph::GraphRole::Collapsed && graph.ownerNode == node.id) {
+            return &graph;
+        }
+    }
+
+    return nullptr;
+}
+
+StringView ReadCollapsedGraphTitle(const nodegraph::GraphReadView& view,
+                                   const nodegraph::GraphDocumentLayout& layout,
+                                   const nodegraph::GraphNode& node) noexcept {
+    const nodegraph::Graph* const graph = FindCollapsedGraph(view, node);
+    return graph != nullptr ? StoredGraphTitle(layout, graph->id) : StringView();
+}
+
 Result<void> ReadGraphDisplayName(const nodegraph::GraphReadView& view,
                                   const nodegraph::GraphDocumentLayout& layout,
                                   const nodegraph::Graph& graph, const GraphPinPresenter* presenter,

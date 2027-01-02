@@ -330,6 +330,50 @@ TEST(NodeGraph_SubgraphFoldRoundTrip) {
     CHECK(!m.recorder.failed);
 }
 
+// 겹치는 핀 이름에는 번호가 붙고, 차례는 준 노드의 차례다. 주석만도 접고, 없는 주석은 거부한다.
+TEST(NodeGraph_SubgraphCollapseNamesAndComments) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    MutatorEnv m(env);
+    REQUIRE(m.ready);
+    const Guid params[] = {SampleParamB, SampleParamA};
+    GraphCommandList collapse(env.allocator);
+    GraphCollapseResult made;
+    REQUIRE(BuildCollapseCommands(m.mutator.View(), &m.sample.layout, SampleMain,
+                                  Span<const Guid>(params, 2), m.ids, collapse, {}, &made));
+    REQUIRE(m.Run(collapse));
+    const Graph* folded = m.mutator.View().FindGraph(made.graph);
+    REQUIRE(folded != nullptr);
+    CHECK(folded->ownerNode == made.node && folded->inputs.IsEmpty());
+    REQUIRE(folded->outputs.Size() == 2);
+    const auto first = env.names.Acquire(folded->outputs[0].key);
+    const auto second = env.names.Acquire(folded->outputs[1].key);
+    REQUIRE(first && second);
+    CHECK(first.Value().View() == "Value" && second.Value().View() == "Value_1");
+    for (const GraphEdge& edge : folded->edges) {
+        if (edge.toPin == folded->outputs[0].key) {
+            CHECK(edge.fromNode == SampleParamB);
+        }
+    }
+
+    const Guid comments[] = {SampleComment};
+    GraphCommandList onlyComment(env.allocator);
+    REQUIRE(BuildCollapseCommands(m.mutator.View(), &m.sample.layout, SampleMain, {}, m.ids,
+                                  onlyComment, {.comments = comments}, &made));
+    REQUIRE(m.Run(onlyComment));
+    folded = m.mutator.View().FindGraph(made.graph);
+    REQUIRE(folded != nullptr);
+    CHECK(folded->nodes.Size() == 2);
+
+    GraphCommandList bad(env.allocator);
+    auto refused = BuildCollapseCommands(m.mutator.View(), &m.sample.layout, SampleMain, {}, m.ids,
+                                         bad, {.comments = comments});
+    CHECK(!refused && refused.Error() == ErrorCode::NotFound);
+    refused = BuildCollapseCommands(m.mutator.View(), &m.sample.layout, SampleMain, {}, m.ids, bad);
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+    CHECK(!m.recorder.failed);
+}
+
 // 펼치기: 그대로 지나는 경계 간선(Input → Output)은 바깥끼리, Collapsed 입력 기본값은 안쪽 받는
 // 핀으로 옮기고 옮길 곳이 없으면 센다.
 TEST(NodeGraph_SubgraphExpandPassThroughAndDefaults) {

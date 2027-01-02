@@ -334,8 +334,9 @@ TEST(GraphView_ContextNodeMenu) {
     REQUIRE(context.bench.Paint());
     CHECK(context.SelectionIs({SampleAdd}));
     CHECK(canvas.ContextMenuOpen());
-    CHECK(context.RowsAre({"Break Node Link(s)", "Delete", "Select Downstream Nodes",
-                           "Select Upstream Nodes", "Alignment", "Auto Arrange"}));
+    CHECK(
+        context.RowsAre({"Break Node Link(s)", "Delete", "Select Downstream Nodes",
+                         "Select Upstream Nodes", "Collapse Nodes", "Alignment", "Auto Arrange"}));
     CHECK(context.Row("Break Node Link(s)")->IsEnabled());
 
     const Guid pair[] = {SampleAdd, SampleParamA};
@@ -370,8 +371,8 @@ TEST(GraphView_ContextNodeEnableState) {
     REQUIRE(canvas.OpenNodeContextMenu(SampleToggle, {0, 0}));
     REQUIRE(context.bench.Paint());
     CHECK(context.RowsAre({"Break Node Link(s)", "Enable Nodes", "Disable Nodes", "Delete",
-                           "Select Downstream Nodes", "Select Upstream Nodes", "Alignment",
-                           "Auto Arrange"}));
+                           "Select Downstream Nodes", "Select Upstream Nodes", "Collapse Nodes",
+                           "Alignment", "Auto Arrange"}));
     CHECK(context.Row("Enable Nodes")->IsEnabled() && !context.Row("Enable Nodes")->IsChecked());
     CHECK(!context.Row("Disable Nodes")->IsEnabled() && context.Row("Disable Nodes")->IsChecked());
 
@@ -587,8 +588,8 @@ TEST(GraphView_ContextExtension) {
     CHECK(sections[3].View() == GraphContextMenuSections::Organization);
     CHECK(sections[4].View().IsEmpty());
     CHECK(context.RowsAre({"First Command", "Break Node Link(s)", "Host Command", "Delete",
-                           "Select Downstream Nodes", "Select Upstream Nodes", "Alignment",
-                           "Auto Arrange"}));
+                           "Select Downstream Nodes", "Select Upstream Nodes", "Collapse Nodes",
+                           "Alignment", "Auto Arrange"}));
     REQUIRE(context.Choose("Host Command"));
     CHECK(chosen == 1);
 

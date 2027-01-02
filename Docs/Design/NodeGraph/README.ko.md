@@ -1,6 +1,6 @@
 # 노드 그래프(NodeGraph) 설계
 
-기준일: 2027-01-03, 개정 96. 이 문서는 여러 전용 편집기(머티리얼·사운드·애니메이션·VFX·PCG 등)가 함께 쓰는 노드 그래프 체계를 정한다. 범위는 다음과 같다.
+기준일: 2027-01-03, 개정 97. 이 문서는 여러 전용 편집기(머티리얼·사운드·애니메이션·VFX·PCG 등)가 함께 쓰는 노드 그래프 체계를 정한다. 범위는 다음과 같다.
 
 > **콘텐츠 해시 전환(예정, [ContentHash](../ContentHash.ko.md), 2026-11-28).** 이 문서가 콘텐츠 주소·동일성 판정으로 정한 SHA-256 값(그래프 의미 해시와 시드 id)은 `ContentHash`(BLAKE3-256, 32 byte)로 바뀐다. 하위 호환 없이 일괄 B(CH-B3b)에서 한 번에 바뀌고, 그때 본문과 형식 버전을 고친다. 외부 무결성·프로토콜 SHA-256(CH5)은 남는다.
 
@@ -114,6 +114,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`, commit 
     - [AG9e 도는 그래프의 화면](11-ModulesAndView/11.4.24-AG9eLiveGraph.ko.md)
     - [AG9g 노드의 표시](11-ModulesAndView/11.4.25-AG9gNodeMarks.ko.md)
     - [겹쳐 쓰는 글과 세부 모양](11-ModulesAndView/11.4.26-GraphOverlayDetail.ko.md)
+    - [접기와 펼치기 화면(NG7)](11-ModulesAndView/11.4.27-CollapseNodes.ko.md)
 - [12. 도메인 적용](12-DomainUse.ko.md)
 - [13. 검증](13-Verification.ko.md)
 - [14. 단계](14-Stages.ko.md)

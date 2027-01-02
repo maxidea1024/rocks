@@ -787,6 +787,22 @@ public:
     bool CanAutoArrange() const noexcept;
     bool CanSelectConnectedNodes() const noexcept;
 
+    // 접기와 펼치기다(Docs/Design/NodeGraph 11.4.27절 — UE OnCollapseNodes, OnExpandNodes).
+    //
+    // 고른 노드와 주석을 새 하위 그래프로 옮기고 그 자리에 접힌 노드 하나를 둔다(제목 "Collapse
+    // Nodes", undo 하나). 접을 수 없는 노드(nodegraph::CanCollapseGraphNode)는 빼고 접는다.
+    // 성공하면 접힌 노드를 고른다. 접을 것이 없으면 빈 성공이다.
+    //
+    // 사용 예:
+    //   canvas->SetSelection(nodes);
+    //   if (canvas->CanCollapseSelection()) { (void)canvas->CollapseSelection(); }
+    GraphEditResult CollapseSelection() noexcept;
+    // 고른 접힌 노드마다 안의 노드와 주석을 이 그래프로 옮기고 그 노드를 지운다(제목 "Expand Node",
+    // undo 하나). 그 밖에 고른 것은 그대로다. 성공하면 나온 것들을 고른다.
+    GraphEditResult ExpandSelection() noexcept;
+    bool CanCollapseSelection() const noexcept;
+    bool CanExpandSelection() const noexcept;
+
     // 편집 명령 목록 둘을 다시 만든다(Docs/Design/NodeGraph 11.4.8절 GD-V61·GD-V72): generic 셋
     // (셸 Strata.Generic — EditorFramework GenericCommandIds)에 Undo·Redo·Delete·Duplicate·Cut·
     // Copy·Paste·Select All을, graphEditor 셋(Strata.GraphEditor — GraphEditorCommandIds)에 Delete
@@ -1270,6 +1286,8 @@ private:
         bool showAdvanced = false;
         bool collapsed = true;
         bool bubbleVisible = false;
+        // 제목이 접은 그래프의 이름이다(이름이 바뀌면 다시 채운다).
+        bool hasGraphTitle = false;
         String bubble;
         // 거꾸로 흐르는 재경유다(11.4.15절 GD-V123 — 자기나 이웃 노드가 바뀔 때 PlaceReroute가
         // 정한다).
@@ -1823,6 +1841,12 @@ private:
     // 노드 메뉴의 상하류 선택 항목(General)과 Alignment 하위 메뉴·Auto Arrange(Organization)다.
     void AddSelectConnectedEntries(ui::MenuBuilder& menu) noexcept;
     void AddArrangeEntries(ui::MenuBuilder& menu) noexcept;
+    // 접기와 펼치기다(GraphCanvasFold.cpp). 모으는 것은 접을 노드(위에서 아래로, 높이가 같으면
+    // 오른쪽 먼저 — UE)와 고른 접힌 노드다. 오류: 읽기·할당 실패.
+    Result<void> CollectCollapsible(const GraphViewRead& read, Array<Guid>& out) const noexcept;
+    Result<void> CollectCollapsed(Array<Guid>& out) const noexcept;
+    Result<void> MapFoldCommands(const ui::CommandSet& graphEditor, ui::CommandList& list) noexcept;
+    void AddFoldEntries(ui::MenuBuilder& menu) noexcept;
     // 핀 메뉴 "Straighten Connection..." 하위 메뉴다(연결이 있고 편집할 수 있을 때).
     void AddStraightenPinEntries(ui::MenuBuilder& menu) noexcept;
     // 선택을 조각으로 담는다(담을 노드가 없으면 false·로그 없음, 실패는 Warning과 false).
@@ -1882,7 +1906,7 @@ private:
     Result<void> ApplyEdgeOps() noexcept;
     // 노드 하나를 다시 채운다. 내용 계산 실패(할당·NamePool)는 오류로 올려 전부 다시 만들게 하고,
     // 레이블 셰이핑 실패는 Warning 로그만 남긴다(내용·적중 id는 채워진 채다).
-    Result<void> FillNode(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph,
+    Result<void> FillNode(const GraphViewRead& read, const nodegraph::Graph& graph,
                           const nodegraph::GraphNode& node, const nodegraph::NodeLayout* layout,
                           NodeEntry& entry) noexcept;
     // hover 핀이 다시 채운 노드에 아직 보이는지 본다(사라졌으면 지운다).

@@ -105,11 +105,18 @@ MaterialGraphSchema::MaterialGraphSchema(MaterialGraphKind kind, const MaterialN
         kind == MaterialGraphKind::Material ? MaterialDomainName : MaterialFunctionDomainName;
     auto domain = names.TryIntern(domainName);
     auto output = names.TryIntern(MaterialOutputNodeTypeName);
-    if (domain && output) {
+    auto functionOutput = names.TryIntern(MaterialFunctionOutputNodeTypeName);
+    if (domain && output && functionOutput) {
         domain_ = domain.Value();
         outputType_ = output.Value();
+        functionOutputType_ = functionOutput.Value();
         ready_ = kind == MaterialGraphKind::Material || kind == MaterialGraphKind::Function;
     }
+}
+
+bool MaterialGraphSchema::CanCollapseNode(
+    const nodegraph::NodeTypeDescriptor& type) const noexcept {
+    return type.type != functionOutputType_;
 }
 
 const nodegraph::PinTypeTable& MaterialGraphSchema::PinTypes() const noexcept {

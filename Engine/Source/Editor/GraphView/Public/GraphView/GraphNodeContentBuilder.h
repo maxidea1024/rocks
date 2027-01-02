@@ -48,6 +48,8 @@ struct GraphNodeContentInput {
         nodegraph::GraphDiagnosticSeverity::Info;
     // 실행 칸을 주는 편집기 처리기다(없으면 실행 칸도 없다).
     const GraphNodeLiveContentSource* liveContents = nullptr;
+    // 접힌 노드의 제목, 곧 접은 그래프의 이름이다(비면 종류의 이름).
+    StringView graphTitle{};
 };
 
 // node의 실행 칸의 크기다. 쓸 수 없는 크기(비유한 값, 0 이하)나 실행 칸을 둘 수 없는 내용(재경유

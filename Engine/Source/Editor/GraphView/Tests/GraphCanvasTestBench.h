@@ -21,9 +21,9 @@ inline constexpr Vec2 CanvasViewport{800, 600};
 // CanvasBench::AddDisabledGate가 놓는 노드다.
 inline constexpr Guid CanvasGateNode = nodegraph_test::Id(96);
 
-// Strata.GraphEditor 셋의 명령 수다(정리·주석 16개, 그래프 이동 둘, 보기 북마크 — 번호마다 셋,
-// 모두 지우기).
-inline constexpr usize GraphEditorCommandCount = 18 + GraphQuickJumpCount * 3 + 1;
+// Strata.GraphEditor 셋의 명령 수다(정리·주석 16개, 그래프 이동 둘, 접기 둘, 보기 북마크 — 번호마다
+// 셋, 모두 지우기).
+inline constexpr usize GraphEditorCommandCount = 20 + GraphQuickJumpCount * 3 + 1;
 
 struct CanvasBench {
     CanvasBench() noexcept

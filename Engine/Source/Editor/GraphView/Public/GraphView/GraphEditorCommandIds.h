@@ -49,6 +49,10 @@ inline constexpr Guid GraphCreateCommentCommand{GraphEditorCommandDomain, 16};
 inline constexpr Guid GraphGoToParentCommand{GraphEditorCommandDomain, 17};
 // 하위 그래프 목록을 연다(UE NavigateToChild — Page Down).
 inline constexpr Guid GraphGoToChildCommand{GraphEditorCommandDomain, 18};
+// 고른 노드와 주석을 접은 그래프 하나로 옮기고, 고른 접힌 노드를 편다(UE CollapseNodes, ExpandNodes
+// — 단축키 없음, 11.4.27절).
+inline constexpr Guid GraphCollapseNodesCommand{GraphEditorCommandDomain, 19};
+inline constexpr Guid GraphExpandNodesCommand{GraphEditorCommandDomain, 20};
 
 // 보기 북마크다(UE QuickJump·SetQuickJump·ClearQuickJump·ClearAllQuickJumps, 11.4.14절 GD-V120).
 // 번호는 0부터 GraphQuickJumpCount 앞까지다.

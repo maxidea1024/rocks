@@ -1,7 +1,11 @@
 #include <NodeGraph/GraphFold.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
+#include <NodeGraph/GraphClone.h>
 #include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/GraphSchema.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -12,30 +16,85 @@ namespace rocks::nodegraph {
 
 namespace {
 
-// 경계 핀 키 "In<n>"·"Out<n>"이다.
-constexpr usize FoldKeyPrefixMaxBytes = 8;
+// 경계 핀의 키다. text가 이미 쓰였으면 "_1"부터 붙인다.
+Result<Name> FoldKey(NamePool& names, Allocator& allocator, StringView text,
+                     Span<const Name> used) noexcept {
+    const auto isUsed = [used](Name key) noexcept {
+        for (const Name& other : used) {
+            if (other == key) {
+                return true;
+            }
+        }
 
-Result<Name> FoldKey(NamePool& names, StringView prefix, usize number) noexcept {
-    constexpr usize MaxDigits = 20;
-    char digits[MaxDigits];
-    usize count = 0;
-    do {
-        digits[count++] = static_cast<char>('0' + number % 10);
-        number /= 10;
-    } while (number != 0 && count < MaxDigits);
+        return false;
+    };
+    String candidate(allocator);
+    for (usize number = 0;; ++number) {
+        if (auto copied = candidate.TryAssign(text); !copied) {
+            return Result<Name>::Failure(copied.Error());
+        }
 
-    char text[FoldKeyPrefixMaxBytes + MaxDigits];
-    usize length = 0;
-    for (usize index = 0; index < prefix.ByteCount() && length < FoldKeyPrefixMaxBytes; ++index) {
-        text[length++] = prefix.Data()[index];
+        if (number > 0) {
+            constexpr usize MaxDigits = 20;
+            char digits[MaxDigits];
+            usize first = MaxDigits;
+            for (usize rest = number; rest != 0; rest /= 10) {
+                digits[--first] = static_cast<char>('0' + rest % 10);
+            }
+
+            auto added = candidate.TryAppend("_");
+            if (added) {
+                added = candidate.TryAppend(StringView(digits + first, MaxDigits - first));
+            }
+
+            if (!added) {
+                return Result<Name>::Failure(added.Error());
+            }
+        }
+
+        auto key = names.TryIntern(candidate.View());
+        if (!key || !isUsed(key.Value())) {
+            return key;
+        }
     }
-
-    while (count > 0) {
-        text[length++] = digits[--count];
-    }
-
-    return names.TryIntern(StringView(text, length));
 }
+
+// pin의 이름이다. 화면 이름이 없으면 키의 글이다.
+Result<void> FoldPinName(NamePool& names, const PinDescriptor& pin, String& out) noexcept {
+    if (!pin.displayName.IsEmpty()) {
+        return out.TryAssign(pin.displayName);
+    }
+
+    auto text = names.Acquire(pin.key);
+    return text ? out.TryAssign(text.Value().View()) : Result<void>::Failure(text.Error());
+}
+
+float FoldSnap(float value, float grid) noexcept {
+    return grid > 0.0f ? math::Round(value / grid) * grid : value;
+}
+
+Vec2 FoldSnap(Vec2 value, float grid) noexcept {
+    return {FoldSnap(value.x, grid), FoldSnap(value.y, grid)};
+}
+
+// 놓인 것들의 위치 통계다(UE: 크기를 빼고 왼쪽 위의 점만 센다).
+struct FoldPlaces {
+    void Add(Vec2 position) noexcept {
+        minX = count == 0 ? position.x : math::Min(minX, position.x);
+        maxX = count == 0 ? position.x : math::Max(maxX, position.x);
+        sum = sum + position;
+        ++count;
+    }
+
+    Vec2 Average() const noexcept {
+        return count == 0 ? Vec2{} : sum * (1.0f / static_cast<float>(count));
+    }
+
+    float minX = 0.0f;
+    float maxX = 0.0f;
+    Vec2 sum{};
+    usize count = 0;
+};
 
 GraphEdge FoldEdge(Guid from, Name fromPin, Guid to, Name toPin) noexcept {
     GraphEdge edge;
@@ -67,63 +126,65 @@ struct FoldGroup {
     Array<GraphEdge> edges;
 };
 
-const NodeLayout* FoldFindLayout(const GraphDocumentLayout* layout, Guid graph,
-                                 Guid node) noexcept {
-    if (layout == nullptr) {
-        return nullptr;
-    }
-
-    for (const GraphLayout& entry : layout->graphs) {
-        if (entry.graph != graph) {
-            continue;
-        }
-
-        for (const NodeLayout& position : entry.nodes) {
-            if (position.node == node) {
-                return &position;
-            }
+const GraphLayout* FoldFindGraph(const GraphDocumentLayout* layout, Guid graph) noexcept {
+    for (usize index = 0; layout != nullptr && index < layout->graphs.Size(); ++index) {
+        if (layout->graphs[index].graph == graph) {
+            return &layout->graphs[index];
         }
     }
 
     return nullptr;
 }
 
-// 안쪽 핀의 서술로 경계 핀을 채운다(종류·타입 이름·상한).
-Result<void> FoldDescribe(const GraphReadView& view, const Graph& graph, Guid node, Name pin,
-                          Name key, bool input, Allocator& allocator,
+const NodeLayout* FoldFindLayout(const GraphLayout* layout, Guid node) noexcept {
+    for (usize index = 0; layout != nullptr && index < layout->nodes.Size(); ++index) {
+        if (layout->nodes[index].node == node) {
+            return &layout->nodes[index];
+        }
+    }
+
+    return nullptr;
+}
+
+const CommentBox* FoldFindComment(const GraphLayout* layout, Guid comment) noexcept {
+    for (usize index = 0; layout != nullptr && index < layout->comments.Size(); ++index) {
+        if (layout->comments[index].id == comment) {
+            return &layout->comments[index];
+        }
+    }
+
+    return nullptr;
+}
+
+// graph가 접힌 노드를 받는지다(상태 기계는 받지 않는다 — 10.2절).
+bool FoldTakesCollapsed(const GraphReadView& view, const Graph& graph) noexcept {
+    const NodeTypeRegistry& registry = view.Registry();
+    const GraphSchema* schema = registry.FindSchema(view.Document().domain);
+    const Graph* context = FindContextGraph(view.Document(), graph);
+    const RegisteredNodeType* collapsed =
+        registry.FindNodeType(view.Document().domain, registry.CollapsedType());
+    return schema == nullptr || context == nullptr || collapsed == nullptr ||
+           schema->CanPlaceNode(*context, collapsed->descriptor);
+}
+
+// 안쪽 핀의 서술로 경계 핀을 채운다(종류·타입 이름·상한). 구조 핀(상태 기계 전이 등)은 경계 핀
+// 종류가 아니다(GI15).
+Result<void> FoldDescribe(const GraphReadView& view, const PinDescriptor& pin, Name key,
                           GraphBoundaryPin& out) noexcept {
-    const GraphNode* found = view.FindNode(graph, node);
-    if (found == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    PinList pins(allocator);
-    if (auto collected = view.CollectPins(graph, *found, pins); !collected) {
-        return Result<void>::Failure(
-            collected.Error() == ErrorCode::NotFound ? ErrorCode::Unsupported : collected.Error());
-    }
-
-    const PinDescriptor* descriptor = pins.Find(pin);
-    if (descriptor == nullptr) {
-        // 고아 핀에 닿은 간선은 접을 수 없다(경계 핀 서술이 없다).
+    if (pin.kind == PinKind::Structural) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     out.key = key;
-    // 구조 핀(상태 기계 전이 등)은 경계 핀 종류가 아니다(GI15).
-    if (descriptor->kind == PinKind::Structural) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    out.kind = descriptor->kind;
-    out.maxEdges = input && descriptor->maxEdges != 0 ? descriptor->maxEdges : 1;
+    out.kind = pin.kind;
+    out.maxEdges = pin.direction == PinDirection::Input && pin.maxEdges != 0 ? pin.maxEdges : 1;
     out.type = Name();
     const GraphSchema* schema = view.Registry().FindSchema(view.Document().domain);
     if (schema != nullptr) {
         // 저장 이름은 schema hook이 정한다(10장 — 세션마다 같은 이름).
         SystemAllocator scratch;
         String stored(scratch);
-        if (auto named = schema->PinTypeStoredName(descriptor->type, stored); !named) {
+        if (auto named = schema->PinTypeStoredName(pin.type, stored); !named) {
             return named;
         }
 
@@ -142,9 +203,25 @@ Result<void> FoldDescribe(const GraphReadView& view, const Graph& graph, Guid no
 
 } // namespace
 
+bool CanCollapseGraphNode(const GraphReadView& view, const Graph& graph,
+                          const GraphNode& node) noexcept {
+    const NodeTypeRegistry& registry = view.Registry();
+    const Name domain = view.Document().domain;
+    const RegisteredNodeType* type = registry.FindNodeType(domain, node.type);
+    if (type == nullptr || registry.IsBoundary(node.type) ||
+        !HasCapability(type->descriptor.capabilities, NodeCapabilities::CanDelete)) {
+        return false;
+    }
+
+    const GraphSchema* schema = registry.FindSchema(domain);
+    return (schema == nullptr || schema->CanCollapseNode(type->descriptor)) &&
+           FoldTakesCollapsed(view, graph);
+}
+
 Result<void> BuildCollapseCommands(const GraphReadView& view, const GraphDocumentLayout* layout,
                                    Guid graphId, Span<const Guid> nodes, GraphIdSource& ids,
-                                   GraphCommandList& out) noexcept {
+                                   GraphCommandList& out, const GraphCollapseOptions& options,
+                                   GraphCollapseResult* result) noexcept {
     const NodeTypeRegistry& registry = view.Registry();
     NamePool& names = registry.Names();
     Allocator& allocator = registry.GetAllocator();
@@ -153,8 +230,19 @@ Result<void> BuildCollapseCommands(const GraphReadView& view, const GraphDocumen
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (nodes.IsEmpty()) {
+    if (nodes.IsEmpty() && options.comments.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const GraphLayout* const places = FoldFindGraph(layout, graphId);
+    for (usize index = 0; index < options.comments.Size(); ++index) {
+        if (FoldFindComment(places, options.comments[index]) == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (FoldContains(options.comments.Slice(0, index), options.comments[index])) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     for (usize index = 0; index < nodes.Size(); ++index) {
@@ -168,67 +256,95 @@ Result<void> BuildCollapseCommands(const GraphReadView& view, const GraphDocumen
         }
     }
 
-    // 접힌 노드를 받지 않는 그래프다(상태 기계 — 10.2절).
-    const GraphSchema* schema = registry.FindSchema(view.Document().domain);
-    const Graph* context = FindContextGraph(view.Document(), *graph);
-    const RegisteredNodeType* collapsedType =
-        registry.FindNodeType(view.Document().domain, registry.CollapsedType());
-    if (schema != nullptr && context != nullptr && collapsedType != nullptr &&
-        !schema->CanPlaceNode(*context, collapsedType->descriptor)) {
+    if (!FoldTakesCollapsed(view, *graph)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // 건너는 간선을 정규 순서로 안쪽 핀마다 모은다(입력: 바깥 → 안, 출력: 안 → 바깥).
-    Array<FoldGroup> inputs(allocator);
-    Array<FoldGroup> outputs(allocator);
+    // 건너는 간선이다(정규 순서).
     Array<GraphEdge> crossing(allocator);
     for (const GraphEdge& edge : graph->edges) {
-        const bool fromInside = FoldContains(nodes, edge.fromNode);
-        const bool toInside = FoldContains(nodes, edge.toNode);
-        if (fromInside == toInside) {
+        if (FoldContains(nodes, edge.fromNode) == FoldContains(nodes, edge.toNode)) {
             continue;
         }
 
         if (auto pushed = crossing.TryPushBack(edge); !pushed) {
             return pushed;
         }
+    }
 
-        Array<FoldGroup>& groups = toInside ? inputs : outputs;
-        const Guid inner = toInside ? edge.toNode : edge.fromNode;
-        const Name pin = toInside ? edge.toPin : edge.fromPin;
-        FoldGroup* group = nullptr;
-        for (FoldGroup& candidate : groups) {
-            if (candidate.node == inner && candidate.pin == pin) {
-                group = &candidate;
-                break;
-            }
+    // 안쪽 핀마다 모은다(입력: 바깥 → 안, 출력: 안 → 바깥). Graph.Collapsed는 입력과 출력을 모두
+    // 가지므로 키는 둘에 걸쳐 다르다.
+    Array<FoldGroup> inputs(allocator);
+    Array<FoldGroup> outputs(allocator);
+    Array<Name> keys(allocator);
+    usize grouped = 0;
+    for (const Guid& id : nodes) {
+        bool crosses = false;
+        for (const GraphEdge& edge : crossing) {
+            crosses = crosses || edge.fromNode == id || edge.toNode == id;
         }
 
-        if (group == nullptr) {
-            auto added = groups.TryEmplaceBack(allocator);
-            if (!added) {
-                return Result<void>::Failure(added.Error());
+        if (!crosses) {
+            continue;
+        }
+
+        PinList pins(allocator);
+        if (auto collected = view.CollectPins(*graph, *view.FindNode(*graph, id), pins);
+            !collected) {
+            return Result<void>::Failure(collected.Error() == ErrorCode::NotFound
+                                             ? ErrorCode::Unsupported
+                                             : collected.Error());
+        }
+
+        for (const PinDescriptor& pin : pins.View()) {
+            const bool input = pin.direction == PinDirection::Input;
+            FoldGroup group(allocator);
+            for (const GraphEdge& edge : crossing) {
+                const bool touches = input ? edge.toNode == id && edge.toPin == pin.key
+                                           : edge.fromNode == id && edge.fromPin == pin.key;
+                if (!touches) {
+                    continue;
+                }
+
+                if (auto pushed = group.edges.TryPushBack(edge); !pushed) {
+                    return pushed;
+                }
             }
 
-            group = added.Value();
-            group->node = inner;
-            group->pin = pin;
-            auto key =
-                FoldKey(names, toInside ? StringView("In") : StringView("Out"), groups.Size() - 1);
+            if (group.edges.IsEmpty()) {
+                continue;
+            }
+
+            grouped += group.edges.Size();
+            String name(allocator);
+            if (auto read = FoldPinName(names, pin, name); !read) {
+                return read;
+            }
+
+            auto key = FoldKey(names, allocator, name.View(), keys.View());
             if (!key) {
                 return Result<void>::Failure(key.Error());
             }
 
-            if (auto described = FoldDescribe(view, *graph, inner, pin, key.Value(), toInside,
-                                              allocator, group->boundary);
-                !described) {
+            if (auto pushed = keys.TryPushBack(key.Value()); !pushed) {
+                return pushed;
+            }
+
+            group.node = id;
+            group.pin = pin.key;
+            if (auto described = FoldDescribe(view, pin, key.Value(), group.boundary); !described) {
                 return described;
             }
-        }
 
-        if (auto pushed = group->edges.TryPushBack(edge); !pushed) {
-            return pushed;
+            if (auto pushed = (input ? inputs : outputs).TryPushBack(Move(group)); !pushed) {
+                return pushed;
+            }
         }
+    }
+
+    // 고아 핀에 닿은 간선은 접을 수 없다(경계 핀 서술이 없다).
+    if (grouped != crossing.Size()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // 새 id: 하위 그래프·Graph.Collapsed·경계 노드 둘.
@@ -247,28 +363,22 @@ Result<void> BuildCollapseCommands(const GraphReadView& view, const GraphDocumen
     const Guid inputNode = fresh[2];
     const Guid outputNode = fresh[3];
 
-    // 배치: 옮긴 노드 위치의 경계 상자와 중심.
-    float minX = 0.0f;
-    float maxX = 0.0f;
-    float sumX = 0.0f;
-    float sumY = 0.0f;
-    usize placed = 0;
+    FoldPlaces moved;
     for (const Guid& id : nodes) {
-        if (const NodeLayout* position = FoldFindLayout(layout, graphId, id); position != nullptr) {
-            minX = placed == 0 || position->position.x < minX ? position->position.x : minX;
-            maxX = placed == 0 || position->position.x > maxX ? position->position.x : maxX;
-            sumX += position->position.x;
-            sumY += position->position.y;
-            ++placed;
+        if (const NodeLayout* position = FoldFindLayout(places, id); position != nullptr) {
+            moved.Add(position->position);
         }
     }
 
-    const float centerX = placed == 0 ? 0.0f : sumX / static_cast<float>(placed);
-    const float centerY = placed == 0 ? 0.0f : sumY / static_cast<float>(placed);
-    const auto makeLayout = [&allocator](Guid node, float x, float y) noexcept {
+    for (const Guid& id : options.comments) {
+        moved.Add(FoldFindComment(places, id)->position);
+    }
+
+    const Vec2 center = moved.Average();
+    const auto makeLayout = [&allocator, grid = options.gridSize](Guid node, Vec2 place) noexcept {
         NodeLayout position(allocator);
         position.node = node;
-        position.position = Vec2(x, y);
+        position.position = FoldSnap(place, grid);
         return position;
     };
 
@@ -301,7 +411,7 @@ Result<void> BuildCollapseCommands(const GraphReadView& view, const GraphDocumen
         }
     }
 
-    if (auto added = out.AddGraph(subgraph, GraphRole::Collapsed, 0, "Collapsed", collapsed);
+    if (auto added = out.AddGraph(subgraph, GraphRole::Collapsed, 0, FoldedGraphTitle, collapsed);
         !added) {
         return added;
     }
@@ -312,23 +422,36 @@ Result<void> BuildCollapseCommands(const GraphReadView& view, const GraphDocumen
     }
 
     if (auto added = out.AddNode(subgraph, makeNode(inputNode, registry.GraphInputType()),
-                                 makeLayout(inputNode, minX - FoldBoundaryOffset, centerY));
+                                 makeLayout(inputNode, {moved.minX - FoldInputOffset, center.y}));
         !added) {
         return added;
     }
 
     if (auto added = out.AddNode(subgraph, makeNode(outputNode, registry.GraphOutputType()),
-                                 makeLayout(outputNode, maxX + FoldBoundaryOffset, centerY));
+                                 makeLayout(outputNode, {moved.maxX + FoldOutputOffset, center.y}));
         !added) {
         return added;
     }
 
-    if (auto added = out.MoveNodesToGraph(graphId, nodes, subgraph); !added) {
-        return added;
+    if (!nodes.IsEmpty()) {
+        if (auto added = out.MoveNodesToGraph(graphId, nodes, subgraph); !added) {
+            return added;
+        }
+    }
+
+    for (const Guid& id : options.comments) {
+        auto added = out.RemoveComment(graphId, id);
+        if (added) {
+            added = out.AddComment(subgraph, *FoldFindComment(places, id));
+        }
+
+        if (!added) {
+            return added;
+        }
     }
 
     if (auto added = out.AddNode(graphId, makeNode(collapsed, registry.CollapsedType()),
-                                 makeLayout(collapsed, centerX, centerY));
+                                 makeLayout(collapsed, center));
         !added) {
         return added;
     }
@@ -363,11 +486,16 @@ Result<void> BuildCollapseCommands(const GraphReadView& view, const GraphDocumen
         }
     }
 
+    if (result != nullptr) {
+        *result = {.graph = subgraph, .node = collapsed};
+    }
+
     return Result<void>::Success();
 }
 
 Result<void> BuildExpandCommands(const GraphReadView& view, Guid graphId, Guid collapsedNode,
-                                 GraphCommandList& out, GraphFoldReport* report) noexcept {
+                                 GraphCommandList& out, GraphFoldReport* report,
+                                 const GraphExpandOptions& options) noexcept {
     const NodeTypeRegistry& registry = view.Registry();
     Allocator& allocator = registry.GetAllocator();
     const Graph* graph = view.FindGraph(graphId);
@@ -447,6 +575,58 @@ Result<void> BuildExpandCommands(const GraphReadView& view, Guid graphId, Guid c
     if (!inner.IsEmpty()) {
         if (auto added = out.MoveNodesToGraph(subgraph->id, inner.View(), graphId); !added) {
             return added;
+        }
+    }
+
+    // 안의 것들의 평균이 접힌 노드의 자리에 오게 옮긴다.
+    const GraphLayout* const inside = FoldFindGraph(options.layout, subgraph->id);
+    const NodeLayout* const origin =
+        FoldFindLayout(FoldFindGraph(options.layout, graphId), collapsedNode);
+    if (inside != nullptr) {
+        FoldPlaces moved;
+        for (const Guid& id : inner) {
+            if (const NodeLayout* position = FoldFindLayout(inside, id); position != nullptr) {
+                moved.Add(position->position);
+            }
+        }
+
+        for (const CommentBox& comment : inside->comments) {
+            moved.Add(comment.position);
+        }
+
+        const Vec2 shift = origin != nullptr ? origin->position - moved.Average() : Vec2{};
+        for (const Guid& id : inner) {
+            const NodeLayout* const position = FoldFindLayout(inside, id);
+            if (position == nullptr) {
+                continue;
+            }
+
+            NodeLayout next(allocator);
+            if (auto cloned = CloneNodeLayout(*position, next); !cloned) {
+                return cloned;
+            }
+
+            next.position = FoldSnap(position->position + shift, options.gridSize);
+            if (auto added = out.SetLayout(graphId, id, next); !added) {
+                return added;
+            }
+        }
+
+        for (const CommentBox& comment : inside->comments) {
+            CommentBox next(allocator);
+            if (auto cloned = CloneCommentBox(comment, next); !cloned) {
+                return cloned;
+            }
+
+            next.position = FoldSnap(comment.position + shift, options.gridSize);
+            auto added = out.RemoveComment(subgraph->id, comment.id);
+            if (added) {
+                added = out.AddComment(graphId, next);
+            }
+
+            if (!added) {
+                return added;
+            }
         }
     }
 

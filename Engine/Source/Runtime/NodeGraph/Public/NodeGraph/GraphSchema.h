@@ -162,6 +162,15 @@ public:
     //   }
     virtual bool CanPlaceNode(const Graph& context, const NodeTypeDescriptor& type) const noexcept;
 
+    // type 노드를 접은 그래프 안으로 옮길 수 있는지다(UE CanEncapuslateNode). 경계 노드와 지울 수
+    // 없는 노드는 묻지 않는다. 동기·빠름. 기본은 참이다.
+    //
+    // 사용 예(함수의 출력은 함수의 맨 바깥에만 둔다):
+    //   bool CanCollapseNode(const NodeTypeDescriptor& type) const noexcept override {
+    //       return type.type != functionOutputType_;
+    //   }
+    virtual bool CanCollapseNode(const NodeTypeDescriptor& type) const noexcept;
+
     // 붙여넣을 노드(node)의 속성 안에 있는 노드 id를 새 id로 바꾼다(10.2절 — 예: 상태 별칭이
     // 가리키는 상태). ids는 이번에 붙이는 모든 노드의 옛 id와 새 id이고 옛 id 순이다. 표에 없는
     // id를 남길지는 도메인이 view(대상 문서)를 보고 정한다. properties는 node의 속성으로 채워

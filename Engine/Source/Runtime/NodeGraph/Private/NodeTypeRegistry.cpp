@@ -99,6 +99,11 @@ bool GraphSchema::CanPlaceNode(const Graph& context,
     return true;
 }
 
+bool GraphSchema::CanCollapseNode(const NodeTypeDescriptor& type) const noexcept {
+    static_cast<void>(type);
+    return true;
+}
+
 Result<void> GraphSchema::RemapNodeReferences(const GraphReadView& view, const GraphNode& node,
                                               Span<const GraphIdMapping> ids,
                                               PropertyRecord& properties) const noexcept {

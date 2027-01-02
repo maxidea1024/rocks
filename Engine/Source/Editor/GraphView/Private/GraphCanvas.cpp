@@ -17,6 +17,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphDisplayName.h>
 #include <GraphView/GraphFit.h>
 #include <GraphView/GraphNodeContentBuilder.h>
 #include <GraphView/GraphNodeElement.h>
@@ -1010,6 +1011,15 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
             }
 
             break;
+        case Kind::GraphRenamed:
+            // 어느 노드의 그래프인지는 통지 안에서 읽지 않는다. 그런 노드는 몇 개 되지 않는다.
+            nodes_.ForEach([this](const Guid& id, const NodeEntry& entry) noexcept {
+                if (entry.hasGraphTitle) {
+                    MarkNodeDirty(id, GraphNodeDirtyFill);
+                }
+            });
+
+            break;
         case Kind::NodeLayoutChanged:
             if (change.graph == graph_) {
                 MarkNodeDirty(change.node, GraphNodeDirtyLayout);
@@ -1017,7 +1027,7 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
 
             break;
         default:
-            // EdgeOrderChanged·책갈피·그래프 더하기·이름 바꾸기는 노드 모양과 무관하다
+            // EdgeOrderChanged·책갈피·그래프 더하기는 노드 모양과 무관하다
             // (GraphBoundaryChanged는 함께 오는 NodePinsChanged로 처리한다).
             break;
         }
@@ -1972,7 +1982,7 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
             continue;
         }
 
-        if (auto filled = FillNode(view, graph, node, FindNodeLayout(layout, node.id), *entry);
+        if (auto filled = FillNode(read, graph, node, FindNodeLayout(layout, node.id), *entry);
             !filled) {
             return filled;
         }
@@ -2073,7 +2083,7 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
             // 자리만 바뀐 노드는 색이 그대로다.
             MarkLooksStale(id);
             MarkWiresStale(id);
-            failed = FillNode(view, graph, *node, nodeLayout, *entry);
+            failed = FillNode(read, graph, *node, nodeLayout, *entry);
         } else if (nodeLayout != nullptr && entry->element->Content().form != GraphNodeForm::Link) {
             entry->element->SetGraphPosition(nodeLayout->position);
         }
@@ -2219,9 +2229,12 @@ void GraphCanvas::SetHoverNode(const Optional<Guid>& node) noexcept {
     FollowNodeToolTip();
 }
 
-Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
-                                   const nodegraph::Graph& graph, const nodegraph::GraphNode& node,
+Result<void> GraphCanvas::FillNode(const GraphViewRead& read, const nodegraph::Graph& graph,
+                                   const nodegraph::GraphNode& node,
                                    const nodegraph::NodeLayout* layout, NodeEntry& entry) noexcept {
+    const nodegraph::GraphReadView view = read.View();
+    const StringView graphTitle = ReadCollapsedGraphTitle(view, read.Layout(), node);
+    entry.hasGraphTitle = view.Registry().IsCollapsed(node.type);
     entry.element->SetSelected(ShownSelected(node.id));
     entry.element->SetPreviewed(node.id == previewedNode_);
     entry.showAdvanced = layout != nullptr && layout->showAdvanced;
@@ -2255,7 +2268,8 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
         innerPins_.Get(),
         nested != nullptr ? nested->count : 0u,
         nested != nullptr ? nested->severity : nodegraph::GraphDiagnosticSeverity::Info,
-        liveContentSource_.Get()};
+        liveContentSource_.Get(),
+        graphTitle};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.

@@ -62,6 +62,9 @@ public:
                                     nodegraph::GraphIdSource& ids,
                                     nodegraph::GraphCommandList& out) const noexcept override;
 
+    // 함수의 출력은 접은 그래프로 옮기지 않는다(UE UMaterialGraphSchema::CanEncapuslateNode).
+    bool CanCollapseNode(const nodegraph::NodeTypeDescriptor& type) const noexcept override;
+
     // 메뉴로 만드는 새 노드의 속성 Record다(Docs/Design/MaterialEditor 5.8절 ME1e 세부 2 — UE
     // UMaterialEditingLibrary::CreateMaterialExpressionEx). 쓰지 않은 필드는 struct 기본값(UE
     // 생성자 값)이다. 쓰는 것: 정의 textDefaults, 파라미터 노드의 parameterId(ids 새 Guid)와 같은
@@ -136,6 +139,7 @@ private:
     Allocator& scratch_;
     Name domain_;
     Name outputType_;
+    Name functionOutputType_;
     bool ready_ = false;
 };
 

@@ -77,6 +77,12 @@
     "GraphView.Commands.ClearQuickJumpToolTip": {
       "source": "Clears the location and zoom saved as quick jump {Number}"
     },
+    "GraphView.Commands.CollapseNodes": {
+      "source": "Collapse Nodes"
+    },
+    "GraphView.Commands.CollapseNodesToolTip": {
+      "source": "Collapses selected nodes into a single node"
+    },
     "GraphView.Commands.CreateComment": {
       "source": "Create Comment"
     },
@@ -100,6 +106,12 @@
     },
     "GraphView.Commands.DistributeVerticallyToolTip": {
       "source": "Evenly distributes the selected nodes vertically"
+    },
+    "GraphView.Commands.ExpandNodes": {
+      "source": "Expand Node"
+    },
+    "GraphView.Commands.ExpandNodesToolTip": {
+      "source": "Expands the node's internal graph into the current graph and removes this node."
     },
     "GraphView.Commands.GoToChild": {
       "source": "Go to Child Graph"
