@@ -186,9 +186,9 @@ UE의 파일을 가져오지 않는다. 같은 규칙으로 직접 만든다(`To
 | factor 8, 5, 3 | 64 | 14 |
 | factor 14, 10, 1 | 196 | 23 |
 
-옛 격자는 가장 큰 factor로 세 방향을 모두 나눴다. 비스듬히 보는 땅은 factor가 서로 달라, 그 차이만큼 남는 삼각형을 그렸다. 실제 장면의 몫은 factor의 분포에 달렸고 아직 재지 않았다.
+옛 격자는 가장 큰 factor로 세 방향을 모두 나눴다. factor는 변의 길이를 가까운 쪽 깊이로 나눈 값이라(9.3.1절), 변의 길이나 깊이가 서로 다른 삼각형에서 그 차이만큼 남는 삼각형을 그렸다. 실제 장면의 몫은 factor의 분포에 달렸고 아직 재지 않았다.
 
-변 위의 점은 9.3.2절의 정수 규칙을 그대로 쓴다. 이웃과 틈이 없는 조건이 바뀌지 않는다. 결과는 헤더(`Renderer/Private/PolytePatchTableData.h`)에 넣는다. 파란 잡음 표와 같은 방법이고, 시작할 때 읽을 파일이 없다. `Renderer/PolytePatchTable`이 GPU 버퍼 하나(약 260 KiB)로 펴고, `PolyteGpu`가 처음에 한 번 올려 모든 pass가 함께 읽는다(`PolyteBinding::patchTable`). 배치는 `Shared/PolytePatchTableLayout.h`다. 시험이 모든 조합에서 넓이의 합, 뒤집힌 삼각형이 없음, 변 위의 점의 집합, 바로 그리기 표의 32개 창을 본다.
+변 위의 점은 9.3.2절의 정수 규칙을 그대로 쓴다. 이웃과 틈이 없는 조건이 바뀌지 않는다. 결과는 헤더(`Renderer/Private/PolytePatchTableData.h`)에 넣는다. 파란 잡음 표와 같은 방법이고, 시작할 때 읽을 파일이 없다. `Renderer/PolytePatchTable`이 GPU 버퍼 하나(58,459 word, 약 228 KiB)로 펴고, `PolyteGpu`가 처음에 한 번 올려 모든 pass가 함께 읽는다(`PolyteBinding::patchTable`). 배치는 `Shared/PolytePatchTableLayout.h`다. 조합의 시작과 개수를 word 하나에 묶어 65,536 word 아래로 둔다. Vulkan이 보장하는 texel 버퍼의 원소 수가 그만큼이고, 넘으면 그런 장치에서 Polyte 전체가 꺼진다. UE처럼 raw 버퍼로 두지 않는 까닭은 Vulkan이 셰이더마다 넷만 보장해 아끼기 때문이다(6장). 시험이 모든 조합에서 넓이의 합, 뒤집힌 삼각형이 없음, 변 위의 점의 집합, 바로 그리기 표의 32개 창을 본다.
 
 ## 13.6 일 나누기
 

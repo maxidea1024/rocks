@@ -1317,11 +1317,13 @@ void CountPolyteScenePatchSizes(const uint32 (&sizes)[4], PolyteSceneImages& ima
     images.sizedPatches = 0;
     images.fewestTriangles = 0;
     images.mostTriangles = 0;
+    // 가장 큰 factor가 n인 patch는 작은 삼각형이 n개부터 n²개까지다(나머지 두 변이 1일 때와 n일
+    // 때).
     uint64 fewest = 1;
     for (uint32 size = 0; size < 4; ++size) {
         const uint64 most = uint64{1} << size;
         images.sizedPatches += sizes[size];
-        images.fewestTriangles += sizes[size] * fewest * fewest;
+        images.fewestTriangles += sizes[size] * fewest;
         images.mostTriangles += sizes[size] * most * most;
         fewest = most + 1;
     }

@@ -8,8 +8,8 @@
 #include <Renderer/PolyteDisplacement.h>
 
 // 변위 tessellation의 CPU 기준이다(Docs/Design/Polyte 9.2–9.6절 — 셰이더는
-// Polyte/PolyteTessellation.rsh와 PolyteDisplacement.rsh). 격자는 셰이더와 정수까지 같다. 시험과
-// 진단에만 쓴다.
+// Polyte/PolyteTessellation.rsh, PolytePatchTable.rsh, PolyteDisplacement.rsh). 나눈 결과는
+// 셰이더와 정수까지 같다. 시험과 진단에만 쓴다.
 namespace rocks::render::polyte_tessellation {
 
 // 바탕 삼각형 안의 한 점이다. x + y + Z()는 늘 PolytePatchUnit이고, 셋이 차례로 바탕 꼭짓점의

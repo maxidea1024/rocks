@@ -77,7 +77,7 @@ uint32 SplitCount(uint32 factor) noexcept {
 }
 
 float RefitScale(float use) noexcept {
-    return math::Clamp(0.5f / use, 0.125f, 0.5f);
+    return math::Clamp(0.45f / use, 0.125f, 0.45f);
 }
 
 uint32 EdgeFactor(const EdgeFactorView& view, const Vec3& position0, const Vec3& position1,

@@ -50,11 +50,11 @@ PolytePatchPattern FindPolytePatchPattern(Buffer<uint> table, uint3 factors) {
     ordered = flips ? ordered.xzy : ordered;
     const uint number = (ordered.x - 1u) | ((ordered.y - 1u) << PolytePatternFactorBits) |
                         ((ordered.z - 1u) << (PolytePatternFactorBits * 2u));
-    const uint counts = table[number * PolytePatternWords + 1u];
+    const uint word = table[number];
     PolytePatchPattern pattern;
-    pattern.start = table[number * PolytePatternWords];
-    pattern.vertexCount = counts & PolytePatternVertexMask;
-    pattern.triangleCount = counts >> PolytePatternTriangleShift;
+    pattern.start = word & PolytePatternStartMask;
+    pattern.vertexCount = (word >> PolytePatternVertexShift) & PolytePatternVertexMask;
+    pattern.triangleCount = word >> PolytePatternTriangleShift;
     pattern.corners = flips ? corners.yxz : corners;
     pattern.flipsWinding = flips;
     return pattern;

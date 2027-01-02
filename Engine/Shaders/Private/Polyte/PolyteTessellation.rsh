@@ -76,9 +76,9 @@ uint PolyteEdgeFactor(float3 position0, float3 position1, float depth0, float de
 }
 
 // 목록이 넘쳤을 때 다시 나눌 factor의 배율이다. use는 필요한 수 ÷ 용량(1보다 크다)이다. factor를 정수로 올리므로 1에 가까운
-// 배율로는 수가 줄지 않을 수 있어 절반부터 시작한다.
+// 배율로는 수가 줄지 않을 수 있다. 0.45부터 시작하면 모든 조합이 들 만큼 준다(0.5면 6, 3, 3이 들지 않을 때가 있다).
 float PolyteRefitScale(float use) {
-    return clamp(0.5 / use, 0.125, 0.5);
+    return clamp(0.45 / use, 0.125, 0.45);
 }
 
 // 한 단계에서 이 변을 나누는 수다. 한 patch로 그릴 수 있는 변은 나누지 않는다.

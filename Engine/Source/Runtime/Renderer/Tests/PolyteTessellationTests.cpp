@@ -406,23 +406,37 @@ TEST(Renderer_PolyteTessellationSplitCount) {
     CHECK(SplitCount(4096) == 8);
 }
 
-// 조금만 넘쳐도 다시 나눈 수가 용량에 들어야 한다. 배율이 1에 가까우면 factor를 올린 값이 그대로라
-// 줄지 않는다.
+// 모든 patch가 같은 조합이라고 놓으면, 조금만 넘쳐도 다시 나눈 수가 용량에 들어야 한다. 배율이 1에
+// 가까우면 factor를 올린 값이 그대로라 줄지 않는다.
 TEST(Renderer_PolyteTessellationRefitFits) {
-    CHECK(RefitScale(1.0f) == 0.5f);
-    CHECK(RefitScale(2.0f) == 0.25f);
+    CHECK(RefitScale(1.0f) == 0.45f);
+    CHECK(RefitScale(2.0f) == 0.225f);
     CHECK(RefitScale(100.0f) == 0.125f);
-    EdgeFactorView view;
-    view.nearDepth = 1.0f;
-    const Vec3 from(0.0f, 0.0f, 0.0f);
-    const Vec3 to(1.0f, 0.0f, 0.0f);
-    // 한 토막보다 긴 변은 길이가 얼마든 작은 삼각형이 절반 아래로 준다.
-    for (uint32 tenth = 11; tenth <= 400; ++tenth) {
-        view.scale = static_cast<float>(tenth) * 0.1f;
-        const uint32 before = EdgeFactor(view, from, to, 1.0f, 1.0f);
-        view.scale *= RefitScale(1.0f);
-        const uint32 after = EdgeFactor(view, from, to, 1.0f, 1.0f);
-        CHECK(after * after * 2 <= before * before);
+    SystemAllocator allocator;
+    Array<uint32> table(allocator);
+    REQUIRE(BuildPolytePatchTable(table));
+    for (uint32 hundredth = 101; hundredth <= 360; ++hundredth) {
+        const float use = static_cast<float>(hundredth) * 0.01f;
+        const float scale = RefitScale(use);
+        const auto refitted = [scale](uint32 factor) noexcept {
+            const float pieces = platform::PlatformMath::Ceil(static_cast<float>(factor) * scale);
+            return math::Max(static_cast<uint32>(pieces), 1u);
+        };
+        uint32 late = 0;
+        for (uint32 number = 0; number < 512; ++number) {
+            const PatchFactors before{(number & 7) + 1, (number >> 3 & 7) + 1, (number >> 6) + 1};
+            const PatchFactors after{refitted(before.edge01), refitted(before.edge12),
+                                     refitted(before.edge20)};
+            const uint32 triangles = MicroTriangleCount(table.View(), after);
+            // 한 번도 나누지 않은 patch는 더 줄일 수 없다.
+            late +=
+                triangles > 1 && static_cast<float>(triangles) * use >
+                                     static_cast<float>(MicroTriangleCount(table.View(), before))
+                    ? 1
+                    : 0;
+        }
+
+        CHECK(late == 0);
     }
 }
 

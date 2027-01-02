@@ -15,20 +15,24 @@ uint32 PatternNumber(uint32 x, uint32 y, uint32 z) noexcept {
     return (x - 1) | (y - 1) << PolytePatternFactorBits | (z - 1) << (PolytePatternFactorBits * 2);
 }
 
-// 표 하나의 조합마다 자리를 적는다. countsOf(n)은 n번째 조합의 꼭짓점 수 | 삼각형 수 << 16이다.
-template <typename CountsOf>
+struct PatternShape {
+    uint32 vertices = 0;
+    uint32 triangles = 0;
+};
+
+// 표 하나의 조합마다 자리를 적는다. shapeOf(n)은 n번째 조합의 크기다.
+template <typename ShapeOf>
 void WritePatterns(Span<uint32> patterns, uint32 limit, uint32 start,
-                   const CountsOf& countsOf) noexcept {
+                   const ShapeOf& shapeOf) noexcept {
     usize set = 0;
     for (uint32 z = 1; z <= limit; ++z) {
         for (uint32 y = z; y <= limit; ++y) {
             for (uint32 x = y; x <= limit; ++x) {
-                const uint32 counts = countsOf(set++);
-                const usize at = usize{PatternNumber(x, y, z)} * PolytePatternWords;
-                patterns[at] = start;
-                patterns[at + 1] = counts;
-                start +=
-                    (counts & PolytePatternVertexMask) + (counts >> PolytePatternTriangleShift);
+                const PatternShape shape = shapeOf(set++);
+                patterns[PatternNumber(x, y, z)] = start |
+                                                   shape.vertices << PolytePatternVertexShift |
+                                                   shape.triangles << PolytePatternTriangleShift;
+                start += shape.vertices + shape.triangles;
             }
         }
     }
@@ -40,6 +44,7 @@ Result<void> BuildPolytePatchTable(Array<uint32>& words) noexcept {
     words.Clear();
     constexpr usize patchWords = sizeof(detail::PolytePatchWords) / sizeof(uint32);
     constexpr usize immediateWords = sizeof(detail::PolyteImmediatePatchWords) / sizeof(uint32);
+    static_assert(PolytePatternDataStart + patchWords + immediateWords <= PolytePatchTableMaxWords);
     if (auto sized = words.TryResize(PolytePatternDataStart + patchWords + immediateWords);
         !sized) {
         return sized;
@@ -60,14 +65,14 @@ Result<void> BuildPolytePatchTable(Array<uint32>& words) noexcept {
     const Span<uint32> patterns(words.Data(), PolyteImmediatePatternStart);
     WritePatterns(patterns, PolytePatchTableFactor, PolytePatternDataStart, [](usize set) noexcept {
         const uint32 shape = detail::PolytePatchShapes[set];
-        return (shape & 0xffu) | (shape >> 8) << PolytePatternTriangleShift;
+        return PatternShape{shape & 0xffu, shape >> 8};
     });
     const Span<uint32> immediate(words.Data() + PolyteImmediatePatternStart,
                                  PolyteImmediatePatternStart);
     WritePatterns(immediate, PolyteImmediatePatchFactor,
                   PolytePatternDataStart + static_cast<uint32>(patchWords), [](usize set) noexcept {
                       const uint32 count = detail::PolyteImmediatePatchShapes[set];
-                      return count | count << PolytePatternTriangleShift;
+                      return PatternShape{count, count};
                   });
     return Result<void>::Success();
 }
@@ -103,10 +108,10 @@ PolytePatchPattern FindPolytePatchPattern(Span<const uint32> words, const PatchF
     }
 
     const uint32 table = kind == PolytePatchTableKind::Immediate ? PolyteImmediatePatternStart : 0;
-    const usize at = table + usize{PatternNumber(x, y, z)} * PolytePatternWords;
-    pattern.start = words[at];
-    pattern.vertexCount = words[at + 1] & PolytePatternVertexMask;
-    pattern.triangleCount = words[at + 1] >> PolytePatternTriangleShift;
+    const uint32 word = words[usize{table} + PatternNumber(x, y, z)];
+    pattern.start = word & PolytePatternStartMask;
+    pattern.vertexCount = word >> PolytePatternVertexShift & PolytePatternVertexMask;
+    pattern.triangleCount = word >> PolytePatternTriangleShift;
     return pattern;
 }
 

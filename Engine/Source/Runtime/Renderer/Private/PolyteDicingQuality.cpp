@@ -43,7 +43,8 @@ void PolyteDicingQuality::Measure(float use, float usedScale) noexcept {
 }
 
 bool PolyteDicingQuality::Update(const PolyteDicingDemand& demand, float usedScale) noexcept {
-    // 작은 삼각형의 수는 배율의 제곱을 따른다. patch는 그보다 덜 줄어 몇 번에 나눠 맞춰진다.
+    // 작은 삼각형의 수는 많아야 배율의 제곱을 따른다. 길쭉한 patch와 patch의 수는 그보다 덜 줄어 몇
+    // 번에 나눠 맞춰진다.
     const float use = math::Max(DicingUseOf(demand.patches, demand.maxPatches),
                                 DicingUseOf(demand.microTriangles, demand.maxMicroTriangles));
     Measure(use, usedScale);
