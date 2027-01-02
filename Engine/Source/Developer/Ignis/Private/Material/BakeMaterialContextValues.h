@@ -27,6 +27,9 @@ struct BakeContextRule {
     // 표본점마다 다른 값이다. IR 빈도는 view 값을 Instance로 두므로(MaterialSystem 6.9절) 평가기가
     // 이 표시로 칸을 넓힌다(격자 위치 값 — PixelPosition 등).
     bool perLane = false;
+    // 같은 메시와 재질을 쓰는 인스턴스끼리도 값이 다르다: world 공간 값, 변환, 거울 부호,
+    // PerInstance*. 표면을 나눠 쓰는 인스턴스는 대표의 값으로 굳는다(14.8.11절).
+    bool dependsOnTransform = false;
 };
 
 // 문맥 값 index의 규칙이다. 테이블 밖 번호는 Contract다.

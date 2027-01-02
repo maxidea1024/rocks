@@ -247,8 +247,9 @@ Result<void> FoliageWorldSubsystem::State::SelectInstances(const Placement& at) 
 
 Result<void> FoliageWorldSubsystem::State::PlacePart(const Placement& at, usize index, uint32 piece,
                                                      Span<const uint32> plants) noexcept {
-    const Array<Transform>& offsets = at.block.values->pieces[piece].transforms;
-    const usize count = plants.Size() * offsets.Size();
+    const FoliageMeshPiece& shape = at.block.values->pieces[piece];
+    const usize perPlant = shape.transforms.Size();
+    const usize count = plants.Size() * perPlant;
     Array<InstancedStaticMeshInstanceData> placed(FoliageAllocator());
     Array<float> randoms(FoliageAllocator());
     Array<uint32> sources(FoliageAllocator());
@@ -256,26 +257,17 @@ Result<void> FoliageWorldSubsystem::State::PlacePart(const Placement& at, usize 
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const bool hasOffsets = at.block.values->pieces[piece].hasOffsets;
     usize slot = 0;
     for (const uint32 source : plants) {
         const FoliagePlacedInstance& plant = scratchPlaced[source];
-        // float로 단위 길이인 회전도 double로 보면 어긋난다.
-        const Quaternion<float>& turn = plant.rotation;
-        auto rotation = Quatd(turn.x, turn.y, turn.z, turn.w).TryNormalize();
-        if (!rotation) {
-            return Result<void>::Failure(rotation.Error());
+        auto pose = plant.ToTransform();
+        if (!pose) {
+            return Result<void>::Failure(pose.Error());
         }
 
-        const Transform pose(rotation.Value(),
-                             Vec3d(plant.position.x, plant.position.y, plant.position.z),
-                             Vec3d(plant.scale.x, plant.scale.y, plant.scale.z));
         const float random = FoliageVariation::Random(plant.variation);
-        for (const Transform& offset : offsets) {
-            placed[slot].transform = hasOffsets ? Transform3d::MultiplyDiscardShear(
-                                                      offset.ToTransform3d(), pose.ToTransform3d())
-                                                      .ToTransform()
-                                                : pose;
+        for (usize offset = 0; offset < perPlant; ++offset) {
+            placed[slot].transform = shape.Place(pose.Value(), offset);
             randoms[slot] = random;
             sources[slot] = source;
             ++slot;

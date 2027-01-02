@@ -97,6 +97,19 @@ Result<void> BakeTraceScene::BuildSurfaces() noexcept {
         surfaces_[first + surface.section].instance = &surface;
     }
 
+    for (const BakeInstance& instance : scene_->instances) {
+        if (instance.surfaceInstance == BakeOwnSurface) {
+            continue;
+        }
+
+        const uint32 lender = scene_->instances[instance.surfaceInstance].firstMaterial;
+        const usize sections = scene_->meshes[instance.mesh].sections.Size();
+        for (usize section = 0; section < sections; ++section) {
+            surfaces_[instance.firstMaterial + section].instance =
+                surfaces_[lender + section].instance;
+        }
+    }
+
     return Result<void>::Success();
 }
 

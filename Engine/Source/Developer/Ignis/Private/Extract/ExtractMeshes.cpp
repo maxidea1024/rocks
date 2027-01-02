@@ -220,8 +220,8 @@ Result<void> AddAssemblyDiagnostics(ExtractState& state) noexcept {
 
 // 하늘 capture가 찍는 인스턴스의 플래그다(아니면 0). 하늘은 LOD 0만 찍는다.
 uint32 SkyCaptureFlag(const ExtractState& state, const MeshComponent& component,
-                      uint32 subIndex) noexcept {
-    return IsSkyCaptureTarget(state, component, subIndex)
+                      uint32 element) noexcept {
+    return IsSkyCaptureTarget(state, component, element)
                ? BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)
                : 0u;
 }
@@ -241,7 +241,8 @@ Result<void> DecideSkyOnly(ExtractState& state, uint32 componentNumber) noexcept
 
         InstanceRecord record;
         record.key = component.key;
-        record.subIndex = instance;
+        record.subIndex = InstanceIdOf(component, instance);
+        record.element = instance;
         record.component = componentNumber;
         record.flags = base | sky;
         if (InstanceWorld(component, instance).Determinant() < 0.0) {
@@ -268,7 +269,8 @@ Result<void> DecideInstanced(ExtractState& state, uint32 componentNumber) noexce
         const bool mirrored = component.instanceWorlds[instance].Determinant() < 0.0;
         InstanceRecord record;
         record.key = component.key;
-        record.subIndex = instance;
+        record.subIndex = InstanceIdOf(component, instance);
+        record.element = instance;
         record.component = componentNumber;
         record.lod = 0;
         record.flags =
@@ -278,8 +280,9 @@ Result<void> DecideInstanced(ExtractState& state, uint32 componentNumber) noexce
         }
     }
 
-    // 굽기 집합 밖 컴포넌트는 어차피 가림 전용이라 IGN010을 내지 않는다.
-    if (!component.inBuildSet) {
+    // 굽기 집합 밖 컴포넌트는 어차피 가림 전용이라 IGN010을 내지 않는다. 저장한 묶음은 칸마다 쌓여
+    // 쓸모가 없다.
+    if (!component.inBuildSet || component.isSaved) {
         return Result<void>::Success();
     }
 
@@ -296,8 +299,10 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
     const MeshComponent& component = state.meshComponents[componentNumber];
     const MeshAsset& mesh = state.meshes[component.mesh];
     if (!mesh.usable) {
-        // 굽는 사용자도 있으면 메시의 Error가 이미 있다.
-        return mesh.skyOnly && !mesh.empty
+        // 굽는 사용자도 있으면 메시의 Error가 이미 있다. 저장한 묶음은 칸마다 있으므로 메시마다 한
+        // 번만 낸다.
+        const bool isReported = component.isSaved && !(component.key == mesh.firstUserKey);
+        return mesh.skyOnly && !mesh.empty && !isReported
                    ? AddDiagnostic(state, IgnisDiagnosticCode::SkyCapturePrimitiveSkipped,
                                    IgnisDiagnosticSeverity::Warning, component.component,
                                    component.key, SkyMeshUnavailable)
