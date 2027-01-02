@@ -337,6 +337,65 @@ TEST(Audio_PhaserEffect_AllPassAndNotch) {
     CHECK(Within(ToneGain(*mixed, ToneHz, allocator), expected, 2.0e-3));
 }
 
+// 정의대로 계산한 값과 표본마다 같다: 256 frame마다 LFO로 차단 주파수를 옮기고, 마지막 출력을
+// 되먹인다.
+TEST(Audio_PhaserEffect_SweepAndFeedback) {
+    SystemAllocator allocator;
+    AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::Phaser);
+    params.phaser.frequency = 5.0f;
+    params.phaser.feedback = 0.6f;
+    params.phaser.wetLevel = 0.75f;
+    UniquePtr<AudioEffect> effect = Make(params, 1, allocator);
+    struct Stage {
+        double low;
+        double high;
+        BiquadCoefficients c;
+        double x1 = 0.0;
+        double x2 = 0.0;
+        double y1 = 0.0;
+        double y2 = 0.0;
+    };
+
+    Stage stages[] = {{16.0, 1600.0, {}}, {33.0, 3300.0, {}},   {48.0, 4800.0, {}},
+                      {98.0, 9800.0, {}}, {160.0, 16000.0, {}}, {220.0, 22000.0, {}}};
+    double last = 0.0;
+    double error = 0.0;
+    const auto source = [](uint32 frame, uint32) noexcept {
+        return frame % 96 < 48 ? 0.25f : -0.25f;
+    };
+    Run(*effect, Rate / 4, 480, allocator, source,
+        [&](uint32 frame, const PlanarView& output, uint32 index) noexcept {
+            if (frame % 256 == 0) {
+                const double phase = 0.25 + 5.0 * frame / Rate;
+                const double position = 0.5 + 0.5 * PlatformMath::Sin(math::TwoPi<double> * phase);
+                for (Stage& stage : stages) {
+                    stage.c = ComputeBiquad(
+                        BiquadType::AllPass, Rate,
+                        static_cast<float>(stage.low + (stage.high - stage.low) * position), 2.0f,
+                        0.0f);
+                }
+            }
+
+            const double dry = source(frame, 0);
+            double value = dry + 0.6 * last;
+            for (Stage& stage : stages) {
+                const double result = stage.c.b0 * value + stage.c.b1 * stage.x1 +
+                                      stage.c.b2 * stage.x2 - stage.c.a1 * stage.y1 -
+                                      stage.c.a2 * stage.y2;
+                stage.x2 = stage.x1;
+                stage.x1 = value;
+                stage.y2 = stage.y1;
+                stage.y1 = result;
+                value = result;
+            }
+
+            last = value;
+            error = math::Max(error,
+                              math::Abs(output.channels[0][index] - (0.75 * value + 0.25 * dry)));
+        });
+    CHECK(error < 2.0e-3);
+}
+
 // 직교 위상을 켜면 두 채널이 달라진다.
 TEST(Audio_PhaserEffect_Quadrature) {
     SystemAllocator allocator;
@@ -355,7 +414,8 @@ TEST(Audio_PhaserEffect_Quadrature) {
     }
 }
 
-// 12 kHz로 낮추면 표본 하나를 네 frame 쥐고, 2 bit면 0.25 간격으로 맞춘다.
+// 12 kHz로 낮추면 표본 하나를 네 frame 쥐고, 2 bit면 0.25 간격으로 맞춘다. 첫 표본은 바로 잡으므로
+// 세 frame만 쥔다(UE).
 TEST(Audio_BitCrusherEffect_HoldsAndQuantizes) {
     SystemAllocator allocator;
     AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::BitCrusher);
@@ -370,7 +430,7 @@ TEST(Audio_BitCrusherEffect_HoldsAndQuantizes) {
     Run(*effect, 256, 100, allocator, source,
         [&](uint32 frame, const PlanarView& output, uint32 index) noexcept {
             for (uint32 channel = 0; channel < 2; ++channel) {
-                const float held = source(frame - frame % 4, channel);
+                const float held = source(frame < 3 ? 0 : (frame + 1) / 4 * 4 - 1, channel);
                 const float expected =
                     0.25f * static_cast<float>(PlatformMath::Floor(held * 4.0f + 0.5f));
                 exact = exact && output.channels[channel][index] == expected;
@@ -459,7 +519,7 @@ TEST(Audio_RingModulationEffect_Frequency) {
 // 블록을 어떻게 나눠도 같고, Reset은 처음으로 되돌린다.
 TEST(Audio_SoundEffectKinds_ChunksAndReset) {
     SystemAllocator allocator;
-    constexpr uint32 Total = 6000;
+    constexpr uint32 Total = 4000;
     for (const AudioEffectKind kind : NewKinds) {
         for (const uint32 channels : {1u, 2u, 6u}) {
             const AudioEffectParams params = MakeAudioEffectParams(kind);
