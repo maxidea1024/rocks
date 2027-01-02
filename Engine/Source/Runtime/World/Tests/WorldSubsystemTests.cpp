@@ -656,10 +656,32 @@ TEST(WorldSubsystem_FrameBeginSkipsEditorFrames) {
 namespace {
 
 // 12.14.3절(Plume PUD568) 단계 시작·끝 hook을 기록한다. 사건은 'b'·'e'와 단계 번호다.
+// 훅을 하나도 고치지 않는 Subsystem이다(기본 훅은 아무것도 하지 않는다 — 호출은 빈 가상 함수
+// 하나씩이다).
+class QuietSubsystem final : public WorldSubsystem {
+public:
+    void OnFrameEnd(World&, const TickContext&) noexcept override {
+        ++frames;
+    }
+
+    static inline uint32 frames = 0;
+};
+
 class PhaseRecorder final : public WorldSubsystem {
 public:
+    void OnFrameBegin(World& world, const TickContext&) noexcept override {
+        if (probeShutdown) {
+            frameShutdown = world.Shutdown().Error();
+        }
+    }
+
     void OnPhaseBegin(World& world, const TickContext& context) noexcept override {
         Record('b', context);
+        if (probeShutdown && context.phase == TickPhase::PostPhysics) {
+            beginShutdown = world.Shutdown().Error();
+            // 훅 안에서도 다른 Subsystem을 찾는다(목록은 Initialize 뒤 바뀌지 않는다).
+            sawQuiet = world.GetSubsystem<QuietSubsystem>() != nullptr;
+        }
         if (context.phase == spawnPhase) {
             auto actor = world.SpawnActor<LateActor>();
             spawned = actor ? actor.Value() : ObjectHandle{};
@@ -671,6 +693,10 @@ public:
         if (context.phase == spawnPhase && !spawned.IsNull()) {
             destroyed = world.DestroyActor(spawned).IsOk();
         }
+
+        if (probeShutdown && context.phase == TickPhase::PreRender) {
+            endShutdown = world.Shutdown().Error();
+        }
     }
 
     static void Reset() noexcept {
@@ -679,6 +705,11 @@ public:
         spawnPhase = TickPhase::Count;
         spawned = {};
         destroyed = false;
+        probeShutdown = false;
+        frameShutdown = ErrorCode::None;
+        beginShutdown = ErrorCode::None;
+        endShutdown = ErrorCode::None;
+        sawQuiet = false;
     }
 
     // pause 문맥으로 불린 수와 모든 부름 수다.
@@ -688,6 +719,12 @@ public:
     static inline TickPhase spawnPhase = TickPhase::Count;
     static inline ObjectHandle spawned{};
     static inline bool destroyed = false;
+    // 참이면 프레임 시작·PostPhysics 시작·PreRender 끝에서 World를 끝내려 하고 그 오류를 남긴다.
+    static inline bool probeShutdown = false;
+    static inline ErrorCode frameShutdown = ErrorCode::None;
+    static inline ErrorCode beginShutdown = ErrorCode::None;
+    static inline ErrorCode endShutdown = ErrorCode::None;
+    static inline bool sawQuiet = false;
 
 private:
     void Record(char event, const TickContext& context) noexcept;
@@ -759,6 +796,34 @@ TEST(WorldSubsystem_PhaseHooksMaySpawnAndDestroy) {
     CHECK(PhaseRecorder::destroyed);
     CHECK(!world.HasActor(first));
     PhaseRecorder::spawnPhase = TickPhase::Count;
+    REQUIRE(world.Shutdown());
+}
+
+// 12.14.3절: Subsystem 목록은 Initialize 뒤 바뀌지 않으므로 훅 안에서 더하거나 뺄 수 없다. 훅 안의
+// World 끝내기는 Busy로 미뤄지고(요청은 남는다), 훅 안에서도 다른 Subsystem을 찾는다. 훅을 고치지
+// 않은 Subsystem은 영향이 없고 프레임은 그대로 돈다.
+TEST(WorldSubsystem_PhaseHooksRejectShutdownAndKeepSubsystems) {
+    PhaseRecorder::Reset();
+    QuietSubsystem::frames = 0;
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, PhaseRecorder>("PhaseRecorder"),
+        MakeSubsystemType<WorldSubsystem, QuietSubsystem>("Quiet")};
+    Fixture fixture(types);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    PhaseRecorder::probeShutdown = true;
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(PhaseRecorder::frameShutdown == ErrorCode::Busy);
+    CHECK(PhaseRecorder::beginShutdown == ErrorCode::Busy);
+    CHECK(PhaseRecorder::endShutdown == ErrorCode::Busy);
+    CHECK(PhaseRecorder::sawQuiet);
+    CHECK(world.ShutdownRequested());
+    CHECK(QuietSubsystem::frames == 1);
+    CHECK(world.GetSubsystem<QuietSubsystem>() != nullptr);
+    CHECK(world.GetSubsystem<PhaseRecorder>() != nullptr);
+    PhaseRecorder::probeShutdown = false;
     REQUIRE(world.Shutdown());
 }
 
