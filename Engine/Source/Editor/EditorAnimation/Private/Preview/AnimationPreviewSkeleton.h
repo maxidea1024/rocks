@@ -33,9 +33,16 @@ class SkeletalMeshComponent;
 
 } // namespace rocks
 
+namespace rocks::ui {
+
+class Overlay;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 class AnimationPreview;
+class AnimationPreviewLayer;
 class AnimationSkeletonPreferences;
 class EditorAssetSession;
 class EditorViewportProjection;
@@ -44,10 +51,10 @@ class TransactionHistory;
 struct EditorPreviewPick;
 
 // 애니메이션 미리 보기의 뼈대, 소켓, 이름이다(Docs/Design/AnimationGraph 23.8.1–23.8.2절).
-// viewport의 도구지만 누름과 키는 받지 않는다. 클릭과 사각형으로 본과 소켓을 고르고, Skeleton Tree
-// 탭도 이것을 읽는다. 그릴 때마다 화면에 보이는 캐릭터의 자세를 읽으므로 다른 캐릭터를 따라 하는
-// 동안에는 그 캐릭터의 뼈대다. 소켓과 본 크기는 저장하지 않은 편집도 보이게 연 에셋에서 읽는다.
-// AnimationPreviewPanel이 하나를 갖는다. UI 스레드 전용이다.
+// viewport의 도구지만 누름과 키는 얹은 층(SetLayer)에만 넘긴다. 클릭과 사각형으로 본과 소켓을
+// 고르고, Skeleton Tree 탭도 이것을 읽는다. 그릴 때마다 화면에 보이는 캐릭터의 자세를 읽으므로 다른
+// 캐릭터를 따라 하는 동안에는 그 캐릭터의 뼈대다. 소켓과 본 크기는 저장하지 않은 편집도 보이게 연
+// 에셋에서 읽는다. AnimationPreviewPanel이 하나를 갖는다. UI 스레드 전용이다.
 //
 // 사용 예(패널):
 //   (void)skeleton_.Start({.preview = preview_.Get(), .assets = assets_,
@@ -90,6 +97,11 @@ public:
 
     // 비우면 더 그리지 않는다. 부르는 대상이 부서지기 전에 비운다. 놓으면 함께 비운다.
     void SetExtra(Extra&& extra) noexcept;
+
+    // 창이 얹는 도구다. null이면 뗀다. 층이 부서지기 전에 떼고, 놓으면 함께 뗀다. 더 그리는 함수는
+    // 쓴 선의 수를 알리지 않으므로 SetExtra와 함께 쓰지 않는다. 오류: Start 전 NotReady, 할당
+    // 실패(아무 층도 걸리지 않는다).
+    Result<void> SetLayer(AnimationPreviewLayer* layer) noexcept;
 
     // 화면에 보이는 캐릭터의 메시다. 없거나 놓은 뒤면 빈 id다.
     AssetId ShownMesh() const noexcept;
@@ -169,12 +181,22 @@ public:
     Result<void> DrawElements(const render::ViewDesc& view,
                               SceneViewElements& out) noexcept override;
 
-    // --- EditorViewportInteraction --- (누름과 끌기는 카메라의 것이다)
+    bool OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    EditorViewportGizmoModes* GizmoModes() noexcept override;
+
+    // --- EditorViewportInteraction --- (층이 없으면 누름과 끌기는 카메라의 것이다)
+    bool OnKey(const EditorViewportKey& key) noexcept override;
     bool OnPress(const EditorViewportPointer& pointer) noexcept override;
     void OnDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnRelease(const EditorViewportPointer& pointer) noexcept override;
     void OnPressLost() noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
+    void OnOtherButtonDown(EditorViewportButton button) noexcept override;
+    bool OnWheel(const EditorViewportPointer& pointer, float notches) noexcept override;
+    Optional<input::MouseCursor>
+    Cursor(const EditorViewportPointer& pointer) const noexcept override;
+    Optional<EditorViewportGizmoMode> GizmoMode() const noexcept override;
+    void OnViewFocusLost() noexcept override;
     void OnClick(const EditorViewportClick& click) noexcept override;
     void OnMarquee(const EditorViewportMarquee& marquee) noexcept override;
 
@@ -192,6 +214,8 @@ private:
         bool hasSources = false;
     };
 
+    // 이름을 viewport에 얹는다. 층의 요소는 그 위에 온다.
+    Result<void> MountOverlay() noexcept;
     // 다음에 보일 메시다. 다른 캐릭터를 따라가기 시작했거나 Viewport 탭이 가려진 동안에는 새 메시를
     // 아직 모르므로 앞의 것이다.
     AssetId NextMesh() const noexcept;
@@ -212,8 +236,11 @@ private:
     Result<void> ReadPoseOf(const SkeletalMeshComponent& mesh) noexcept;
     // 지금 자세로 그릴 뼈대다. options는 돌려준 값보다 오래 산다.
     SkeletonViewFrame FrameOf(const SkeletonViewSettings& options) const noexcept;
+    // 그릴 뼈대가 없는 프레임이다.
+    void HideAll() noexcept;
     // 그리고, 너무 많아 그리지 않은 것을 돌려준다.
-    Result<uint32> Draw(const SkeletonViewFrame& frame, SceneViewElements& out) noexcept;
+    Result<uint32> Draw(const SkeletonViewFrame& frame, const EditorViewportProjection& projection,
+                        SceneViewElements& out) noexcept;
     uint32 ShowNames(const SkeletonViewFrame& frame,
                      const EditorViewportProjection& projection) noexcept;
     void Redraw() noexcept;
@@ -226,6 +253,9 @@ private:
     Allocator& allocator_;
     StartArgs args_{};
     Extra extra_;
+    AnimationPreviewLayer* layer_ = nullptr;
+    SharedPtr<ui::Element> layerOverlay_;
+    SharedPtr<ui::Overlay> overlays_;
     SharedPtr<SkeletonViewOverlay> overlay_;
     AnimationBoneDrawSize boneSize_;
     SkeletonSelection selection_;

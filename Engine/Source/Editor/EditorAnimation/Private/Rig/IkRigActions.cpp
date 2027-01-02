@@ -6,6 +6,8 @@
 
 #include "../EditorAnimationLog.h"
 #include "IkRigEdits.h"
+#include "IkRigRequests.h"
+#include "IkRigSelection.h"
 #include "IkRigState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -89,6 +91,35 @@ void IkRigActions::Reset() noexcept {
     if (CanEdit()) {
         (void)args_.edits->ResetGoalOffsets();
     }
+}
+
+bool IkRigActions::CanRemoveSelected() const noexcept {
+    if (!CanEdit()) {
+        return false;
+    }
+
+    for (const IkRigItem& item : args_.state->Selection().Items()) {
+        if (item.kind != IkRigItemKind::Bone) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void IkRigActions::RemoveSelected() noexcept {
+    if (!CanRemoveSelected()) {
+        return;
+    }
+
+    const IkRigSelection& selection = args_.state->Selection();
+    const Array<Name> goals = selection.Names(IkRigItemKind::Goal);
+    const Array<IkRigSettingKey> goalSettings = selection.Settings(IkRigItemKind::GoalSettings);
+    const Array<IkRigSettingKey> boneSettings = selection.Settings(IkRigItemKind::BoneSettings);
+    // 실패는 IkRigEdits가 알린다.
+    (void)args_.edits->Remove({.goals = goals.View(),
+                               .goalSettings = goalSettings.View(),
+                               .boneSettings = boneSettings.View()});
 }
 
 void IkRigActions::CreateChains() noexcept {

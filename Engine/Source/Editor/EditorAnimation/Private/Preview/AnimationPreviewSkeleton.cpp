@@ -7,6 +7,7 @@
 #include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
 #include "AnimationPreview.h"
+#include "AnimationPreviewLayer.h"
 #include "AnimationSkeletonPreferences.h"
 
 #include <Animation/Skeleton.generated.h>
@@ -31,6 +32,7 @@
 #include <SkeletonView/SkeletonViewOverlay.h>
 #include <SkeletonView/SkeletonViewPick.h>
 #include <SkeletonView/SkinnedBoneNames.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
@@ -94,15 +96,16 @@ Result<void> AnimationPreviewSkeleton::Start(StartArgs&& args) noexcept {
         return Result<void>::Failure(heard.Error());
     }
 
-    if (auto placed = args.preview->Viewport()->SetOverlay(SharedPtr<ui::Element>(overlay.Value()));
-        !placed) {
-        (void)selection_.OnChanged().Remove(heard.Value());
-        return placed;
-    }
-
     selectionChanged_ = heard.Value();
     args_ = Move(args);
     overlay_ = Move(overlay.Value());
+    if (auto placed = MountOverlay(); !placed) {
+        (void)selection_.OnChanged().Remove(selectionChanged_);
+        args_ = {};
+        overlay_.Reset();
+        return placed;
+    }
+
     boneSize_.Start(
         {.packages = &args_.assets->Packages(),
          .history = args_.history,
@@ -117,16 +120,64 @@ Result<void> AnimationPreviewSkeleton::Start(StartArgs&& args) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> AnimationPreviewSkeleton::MountOverlay() noexcept {
+    auto stack = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    if (!stack) {
+        return Result<void>::Failure(stack.Error());
+    }
+
+    stack.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    Result<void> added = stack.Value()->TryAddSlot(SharedPtr<ui::Element>(overlay_), 0);
+    added = added ? args_.preview->Viewport()->SetOverlay(SharedPtr<ui::Element>(stack.Value()))
+                  : Move(added);
+    if (added) {
+        overlays_ = Move(stack.Value());
+    }
+
+    return added;
+}
+
+Result<void> AnimationPreviewSkeleton::SetLayer(AnimationPreviewLayer* layer) noexcept {
+    if (args_.preview == nullptr) {
+        return layer == nullptr ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    layer_ = nullptr;
+    if (layerOverlay_) {
+        (void)overlays_->RemoveChild(*layerOverlay_);
+        layerOverlay_.Reset();
+    }
+
+    // 앞 층이 기다리던 답이다.
+    picker_.Forget();
+    Redraw();
+    const SharedPtr<ui::Element> element =
+        layer != nullptr ? layer->Overlay() : SharedPtr<ui::Element>();
+    if (element) {
+        if (auto added = overlays_->TryAddSlot(element, 1); !added) {
+            return added;
+        }
+    }
+
+    layerOverlay_ = element;
+    layer_ = layer;
+    return Result<void>::Success();
+}
+
 void AnimationPreviewSkeleton::Release() noexcept {
     if (args_.preview == nullptr) {
         return;
     }
+
+    (void)SetLayer(nullptr);
 
     EditorPreviewViewport& viewport = *args_.preview->Viewport();
     viewport.SetOnPick({});
     viewport.SetOnFocus({});
     viewport.SetTool(nullptr);
     (void)viewport.SetOverlay({});
+    overlays_.Reset();
     overlay_->ClearAll();
     extra_ = {};
     boneSize_.Release();
@@ -503,20 +554,31 @@ Result<void> AnimationPreviewSkeleton::DrawElements(const render::ViewDesc& view
     const Optional<EditorViewportProjection> projection =
         EditorViewportProjection::Make(shown.Navigation().Camera(), shown.PixelSize());
     if (!pose_.Key().HasValue() || !projection.HasValue()) {
-        overlay_->ClearAll();
+        HideAll();
         return Result<void>::Success();
     }
 
     const SkeletonViewSettings options = Options();
-    const SkeletonViewFrame frame = FrameOf(options);
-    const auto skipped = Draw(frame, out);
+    SkeletonViewFrame frame = FrameOf(options);
+    if (layer_ != nullptr) {
+        frame.accents = layer_->Accents(pose_);
+    }
+
+    const auto skipped = Draw(frame, projection.Value(), out);
     if (!skipped) {
-        overlay_->ClearAll();
+        HideAll();
         return Result<void>::Failure(skipped.Error());
     }
 
     overlay_->SetSkipped(skipped.Value() | ShowNames(frame, projection.Value()));
     return Result<void>::Success();
+}
+
+void AnimationPreviewSkeleton::HideAll() noexcept {
+    overlay_->ClearAll();
+    if (layer_ != nullptr) {
+        layer_->Hide();
+    }
 }
 
 SkeletonViewFrame
@@ -532,13 +594,18 @@ AnimationPreviewSkeleton::FrameOf(const SkeletonViewSettings& options) const noe
 }
 
 Result<uint32> AnimationPreviewSkeleton::Draw(const SkeletonViewFrame& frame,
+                                              const EditorViewportProjection& projection,
                                               SceneViewElements& out) noexcept {
     auto skipped = painter_.Draw(frame, out);
-    if (!skipped || !extra_.IsBound()) {
-        return skipped;
+    Result<void> drawn = Result<void>::Success();
+    if (skipped && extra_.IsBound()) {
+        drawn = extra_.Execute(pose_, painter_.LinesLeft(), out);
     }
 
-    const Result<void> drawn = extra_.Execute(pose_, painter_.LinesLeft(), out);
+    if (skipped && drawn && layer_ != nullptr) {
+        drawn = layer_->Draw(pose_, projection, painter_.LinesLeft(), out);
+    }
+
     return drawn ? Move(skipped) : Result<uint32>::Failure(drawn.Error());
 }
 
@@ -562,12 +629,19 @@ uint32 AnimationPreviewSkeleton::ShowNames(const SkeletonViewFrame& frame,
 // --- 고르기 ---
 
 void AnimationPreviewSkeleton::OnClick(const EditorViewportClick& click) noexcept {
-    (void)click;
     picker_.Remember(pose_);
+    if (layer_ != nullptr) {
+        layer_->OnClick(click);
+    }
 }
 
 void AnimationPreviewSkeleton::HandlePick(const EditorPreviewPick& pick) noexcept {
     const SkeletonViewPick answer = picker_.Answer(pick, pose_, model_);
+    if (layer_ != nullptr) {
+        layer_->OnPicked(pick, answer);
+        return;
+    }
+
     if (auto picked = SkeletonViewPicker::Apply(answer, selection_); !picked) {
         WarnPick(picked.Error());
     }
@@ -586,7 +660,11 @@ void AnimationPreviewSkeleton::OnMarquee(const EditorViewportMarquee& marquee) n
         SkeletonViewPicker::JointsIn(allocator_, marquee, FrameOf(options), projection.Value());
     if (!picked) {
         WarnPick(picked.Error());
-    } else if (!picked.Value().IsEmpty()) {
+    } else if (picked.Value().IsEmpty()) {
+        return;
+    } else if (layer_ != nullptr) {
+        layer_->OnJointsPicked(picked.Value().View(), marquee.modifiers);
+    } else {
         selection_.Select(Move(picked.Value()));
     }
 }
@@ -597,14 +675,15 @@ void AnimationPreviewSkeleton::WarnPick(ErrorCode error) const noexcept {
 }
 
 bool AnimationPreviewSkeleton::FocusSelected() noexcept {
-    if (args_.preview == nullptr || selection_.Items().IsEmpty()) {
+    if (args_.preview == nullptr || (layer_ == nullptr && selection_.Items().IsEmpty())) {
         return false;
     }
 
     // 숨은 탭에서는 마지막에 그린 자세가 오래되었을 수 있다.
     ReadPose();
     const SkeletonViewSettings options = Options();
-    const Optional<Box<double>> bounds = SelectedSkeletonBounds(FrameOf(options));
+    const Optional<Box<double>> bounds =
+        layer_ != nullptr ? layer_->FocusBounds(pose_) : SelectedSkeletonBounds(FrameOf(options));
     if (!bounds.HasValue()) {
         return false;
     }
@@ -612,7 +691,7 @@ bool AnimationPreviewSkeleton::FocusSelected() noexcept {
     if (auto framed = args_.preview->Viewport()->View().FrameBox(bounds.Value().Center(),
                                                                  bounds.Value().HalfExtents());
         !framed) {
-        Log::Warning(LogEditorAnimation, "The preview could not frame the selected bones ({Error})",
+        Log::Warning(LogEditorAnimation, "The preview could not frame the selection ({Error})",
                      ErrorCodeName(framed.Error()));
     }
 
@@ -628,23 +707,69 @@ void AnimationPreviewSkeleton::FrameSelected() noexcept {
 // --- 입력 ---
 
 bool AnimationPreviewSkeleton::OnPress(const EditorViewportPointer& pointer) noexcept {
-    (void)pointer;
-    return false;
+    return layer_ != nullptr && layer_->OnPress(pointer);
 }
 
 void AnimationPreviewSkeleton::OnDrag(const EditorViewportPointer& pointer) noexcept {
-    (void)pointer;
+    if (layer_ != nullptr) {
+        layer_->OnDrag(pointer);
+    }
 }
 
 void AnimationPreviewSkeleton::OnRelease(const EditorViewportPointer& pointer) noexcept {
-    (void)pointer;
+    if (layer_ != nullptr) {
+        layer_->OnRelease(pointer);
+    }
 }
 
 void AnimationPreviewSkeleton::OnPressLost() noexcept {
+    if (layer_ != nullptr) {
+        layer_->OnPressLost();
+    }
 }
 
 void AnimationPreviewSkeleton::OnHover(const Optional<EditorViewportPointer>& pointer) noexcept {
-    (void)pointer;
+    if (layer_ != nullptr) {
+        layer_->OnHover(pointer);
+    }
+}
+
+bool AnimationPreviewSkeleton::OnKey(const EditorViewportKey& key) noexcept {
+    return layer_ != nullptr && layer_->OnKey(key);
+}
+
+bool AnimationPreviewSkeleton::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    return layer_ != nullptr && layer_->OnKeyEvent(key);
+}
+
+EditorViewportGizmoModes* AnimationPreviewSkeleton::GizmoModes() noexcept {
+    return layer_ != nullptr ? layer_->GizmoModes() : nullptr;
+}
+
+void AnimationPreviewSkeleton::OnOtherButtonDown(EditorViewportButton button) noexcept {
+    if (layer_ != nullptr) {
+        layer_->OnOtherButtonDown(button);
+    }
+}
+
+bool AnimationPreviewSkeleton::OnWheel(const EditorViewportPointer& pointer,
+                                       float notches) noexcept {
+    return layer_ != nullptr && layer_->OnWheel(pointer, notches);
+}
+
+Optional<input::MouseCursor>
+AnimationPreviewSkeleton::Cursor(const EditorViewportPointer& pointer) const noexcept {
+    return layer_ != nullptr ? layer_->Cursor(pointer) : Optional<input::MouseCursor>();
+}
+
+Optional<EditorViewportGizmoMode> AnimationPreviewSkeleton::GizmoMode() const noexcept {
+    return layer_ != nullptr ? layer_->GizmoMode() : Optional<EditorViewportGizmoMode>();
+}
+
+void AnimationPreviewSkeleton::OnViewFocusLost() noexcept {
+    if (layer_ != nullptr) {
+        layer_->OnViewFocusLost();
+    }
 }
 
 } // namespace rocks::editor

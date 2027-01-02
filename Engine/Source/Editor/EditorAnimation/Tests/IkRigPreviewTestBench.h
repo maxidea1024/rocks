@@ -64,7 +64,35 @@ struct RigPreviewBench : PreviewWindowBench<EditorShellBench<RigBench, RigId>> {
     // mesh를 미리 보기 메시로 고르고 로드까지 끝낸다.
     bool UseMesh(uint64 mesh) noexcept {
         Preview().Panel()->ChooseMesh(FixedId(mesh));
-        return Settle() && LoadMesh();
+        return Settle() && LoadMesh() && LoadShown() && Step(0.0);
+    }
+
+    // 푼 자세를 보이는 캐릭터다. 재생하는 캐릭터의 메시가 로드된 다음 프레임에 메시를 받는다.
+    template <class Body>
+    bool WithShown(Body&& body) noexcept {
+        bool passed = false;
+        const auto entered = Shown().Scene()->GetWorld().template With<SkeletalMeshComponent>(
+            Shown().ShownCharacter(),
+            [&](SkeletalMeshComponent& mesh) noexcept { passed = body(mesh); });
+        return entered && passed;
+    }
+
+    bool LoadShown() noexcept {
+        const auto shared = MakeLoadedMesh();
+        return shared && WithShown([&](SkeletalMeshComponent& mesh) noexcept {
+                   return mesh.ApplyLoadedSkinnedMesh(mesh.GetSkinnedAsset().asset, shared).IsOk();
+               });
+    }
+
+    // 푼 arm의 자리다. 자세가 없으면 -1이다.
+    double SolvedArm() noexcept {
+        double arm = -1.0;
+        CHECK(WithShown([&](SkeletalMeshComponent& mesh) noexcept {
+            const Span<const Transform3f> pose = mesh.ComponentSpaceTransforms();
+            arm = pose.Size() > ArmBone ? pose[ArmBone].translation.x : arm;
+            return true;
+        }));
+        return arm;
     }
 
     // 목표 arm_goal이 arm 본을 옮기는 솔버가 있는 rig다.

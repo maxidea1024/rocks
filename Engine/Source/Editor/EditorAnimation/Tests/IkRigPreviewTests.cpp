@@ -88,20 +88,20 @@ TEST(EditorAnimation_IkRigPreview_WritesTheChosenMesh) {
 TEST(EditorAnimation_IkRigPreview_SolvesInTheSameFrame) {
     RigPreviewBench bench;
     REQUIRE(bench.OpenSolving());
-    const double start = bench.Arm();
+    const double start = bench.SolvedArm();
     const IkRigPreviewGoal* const goal =
         bench.Preview().Solver().FindGoal(bench.assets.Intern("arm_goal"));
     REQUIRE(goal != nullptr);
     CHECK(goal->bone == ArmBone && IsNear(goal->place.translation.x, start));
 
     REQUIRE(bench.HoldArm(Vec3d(7.0, 0.0, 0.0)));
-    CHECK(IsNear(bench.Arm(), start + 7.0));
+    CHECK(IsNear(bench.SolvedArm(), start + 7.0));
     // 에셋은 그대로다.
     CHECK(bench.assets.Rig().goals[0].preview.positionOffset == Vec3d::Zero());
 
     bench.Preview().Solver().ReleaseGoals();
     REQUIRE(bench.Step(0.0));
-    CHECK(IsNear(bench.Arm(), start));
+    CHECK(IsNear(bench.SolvedArm(), start));
 
     // 에셋에 적은 차이도 같은 자리로 옮긴다.
     const Name name = bench.assets.Intern("arm_goal");
@@ -111,7 +111,7 @@ TEST(EditorAnimation_IkRigPreview_SolvesInTheSameFrame) {
                                                return Result<bool>::Success(true);
                                            }));
     REQUIRE(bench.Settle());
-    CHECK(IsNear(bench.Arm(), start + 3.0));
+    CHECK(IsNear(bench.SolvedArm(), start + 3.0));
 }
 
 TEST(EditorAnimation_IkRigPreview_PlaysAClip) {
@@ -139,7 +139,7 @@ TEST(EditorAnimation_IkRigPreview_PlaysAClip) {
     CHECK(bench.IsAt(0.5));
     // 재생하는 자세에 목표의 차이가 얹힌다.
     REQUIRE(bench.HoldArm(Vec3d(5.0, 0.0, 0.0)));
-    CHECK(IsNear(bench.Arm(), ArmStart + ArmSpeed * 0.5 + 5.0));
+    CHECK(IsNear(bench.SolvedArm(), ArmStart + ArmSpeed * 0.5 + 5.0));
     preview.Solver().ReleaseGoals();
 
     REQUIRE(bench.SeekTo(0.25));
@@ -158,13 +158,13 @@ TEST(EditorAnimation_IkRigPreview_PlaysAClip) {
 TEST(EditorAnimation_IkRigPreview_ResetShowsTheReferencePose) {
     RigPreviewBench bench;
     REQUIRE(bench.OpenSolving());
-    const double start = bench.Arm();
+    const double start = bench.SolvedArm();
     REQUIRE(bench.PlayClip() && StepBy(bench, 16));
     REQUIRE(bench.HoldArm(Vec3d(5.0, 0.0, 0.0)));
     REQUIRE(bench.content.commands->Execute(IkRigResetCommand) && bench.Settle());
     CHECK(bench.Preview().PlayedAsset().IsNull() && !bench.Preview().IsPlaying());
     CHECK(bench.Preview().Solver().HeldGoals().IsEmpty());
-    CHECK(IsNear(bench.Arm(), start));
+    CHECK(IsNear(bench.SolvedArm(), start));
 }
 
 TEST(EditorAnimation_IkRigPreview_PlaysABlendAndAComposition) {

@@ -116,6 +116,7 @@ public:
 private:
     Result<void> BuildDetails(const IkRigWindowArgs& args) noexcept;
     Result<void> BuildMessages(const IkRigWindowArgs& args) noexcept;
+    Result<void> BuildActions() noexcept;
     Result<void> BuildCommands(const IkRigWindowArgs& args) noexcept;
     Result<void> BuildDocks(const IkRigWindowArgs& args) noexcept;
     Result<void> RegisterTabs(ui::DockManager& area) noexcept;

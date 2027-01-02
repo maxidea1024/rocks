@@ -83,7 +83,7 @@ ui::StyleBrush BorderBrush(IkRigPreviewHealth health) noexcept {
 } // namespace ik_rig_preview
 
 IkRigPreview::IkRigPreview(Allocator& allocator) noexcept
-    : allocator_(allocator), solver_(allocator), player_(allocator) {
+    : allocator_(allocator), solver_(allocator), player_(allocator), layer_(allocator) {
 }
 
 IkRigPreview::~IkRigPreview() noexcept {
@@ -92,7 +92,8 @@ IkRigPreview::~IkRigPreview() noexcept {
 
 Result<void> IkRigPreview::Build(IkRigPreviewArgs&& args) noexcept {
     using namespace ik_rig_preview;
-    if (args.editor == nullptr || args.state == nullptr || args.asset.IsNull()) {
+    if (args.editor == nullptr || args.state == nullptr || args.edits == nullptr ||
+        args.actions == nullptr || args.asset.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -129,8 +130,16 @@ Result<void> IkRigPreview::Build(IkRigPreviewArgs&& args) noexcept {
     // 캐릭터가 아직 원점에 있어 옮길 것이 없다.
     (void)Preview()->SetRootMotion(AnimationPreviewRootMotion::LoopAndReset);
     Preview()->SetDrive(AnimationPreview::Drive::CreateRaw(this, &IkRigPreview::Advance));
-    return Preview()->SetPoseEdit(
-        AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::Solve));
+    Result<void> ready =
+        Preview()->SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::Solve));
+    return ready ? layer_.Start({.state = args_.state,
+                                 .edits = args_.edits,
+                                 .actions = args_.actions,
+                                 .solver = &solver_,
+                                 .skeleton = panel_->Skeleton(),
+                                 .viewport = Preview()->Viewport().Get(),
+                                 .shaper = shaper_})
+                 : Move(ready);
 }
 
 Result<void> IkRigPreview::Connect(const SharedPtr<ui::CommandList>& commands) noexcept {
@@ -211,6 +220,8 @@ void IkRigPreview::Release() noexcept {
         transport_->Release();
     }
 
+    // 끄는 중이면 지금 값으로 끝난다.
+    layer_.Release();
     if (panel_) {
         panel_->Release();
     }
@@ -283,6 +294,7 @@ void IkRigPreview::Update() noexcept {
         panel_->Update();
     }
 
+    layer_.Update();
     // 메시를 읽지 못한 동안에는 맞는지 모른다.
     if (const AssetId skeleton = Skeleton();
         !PlayedAsset().IsNull() && !skeleton.IsNull() &&

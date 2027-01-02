@@ -6,20 +6,18 @@
 #include "../Private/Preview/AnimationSkeletonTreePanel.h"
 #include "../Private/Preview/AnimationSkeletonTreeTab.h"
 #include "AnimationBlendPreviewTestBench.h"
+#include "AnimationPreviewPickTestSupport.h"
 
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
-#include <Core/Math/IntVector.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
 #include <EditorAnimation/AnimationBlendEditorIds.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
-#include <EditorViewport/EditorViewportProjection.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
-#include <RenderData/EditorPicking.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <RenderData/ViewDesc.h>
 #include <SkeletonView/SkeletonTreeRowView.h>
@@ -36,6 +34,7 @@
 namespace rocks::editor::animation_preview_skeleton_test_support {
 
 using namespace animation_blend_preview_test_support;
+using namespace animation_preview_pick_test_support;
 
 // 메시와 스켈레톤 에셋에도 로드한 메시와 같은 본이 있는 장면이다.
 struct SkeletonBench : BlendPreviewBench {
@@ -132,44 +131,21 @@ struct SkeletonBench : BlendPreviewBench {
 
     // World 자리의 출력 픽셀이다.
     Vec2d PixelOf(const Vec3d& point) noexcept {
-        const auto projection =
-            EditorViewportProjection::Make(View().Navigation().Camera(), View().PixelSize());
-        CHECK(projection.HasValue());
-        return projection.HasValue() ? projection.Value().WorldToPixel(point).ValueOr(Vec2d())
-                                     : Vec2d();
+        return PixelInView(View(), point);
     }
 
     static Vec2 CenterOf(const ui::Element& element) noexcept {
-        const ui::Geometry& geometry = element.GetGeometry();
-        return geometry.render.Apply(geometry.size * 0.5f);
+        return CenterOfElement(element);
     }
 
     // viewport의 가운데를 누른다. 답은 Answer가 준다.
     bool ClickView(bool control = false) noexcept {
-        const bool held = !control || screen.Key(input::Key::LeftControl);
-        const bool clicked = held && screen.Click(CenterOf(View()));
-        return clicked && (!control || screen.Key(input::Key::LeftControl, false));
+        return ClickPreview(*this, control ? input::Key::LeftControl : input::Key::None);
     }
 
     // 기다리는 클릭에 답한다: 누른 칸이 element다. 기다리는 것이 없으면 거짓이다.
     bool Answer(uint32 element) noexcept {
-        Array<render::EditorPickRequest> requests(screen.allocator);
-        if (!Viewport().CollectEditorPicks(render::ViewDesc{}, requests) || requests.Size() != 1u) {
-            return false;
-        }
-
-        Viewport().OnSceneViewDrawn();
-        render::EditorPickResult result(screen.allocator);
-        result.request = requests[0].request;
-        result.origin = requests[0].point;
-        result.size = IntVec2(1, 1);
-        if (!result.instances.TryPushBack(render::RenderInstanceId{}) ||
-            !result.elements.TryPushBack(element)) {
-            return false;
-        }
-
-        Viewport().OnEditorPickResult(result);
-        return true;
+        return AnswerPreviewPick(*this, element);
     }
 
     // 그린 화면을 눌러 element를 받는 클릭 하나다.

@@ -65,6 +65,11 @@ public:
     // 아는 뼈대와 견주어 목표와 전신 솔버를 만든다.
     void CreateIk() noexcept;
 
+    // 고른 목표와 본 설정을 지우고, 고른 목표 설정은 잇기를 푼다. 뷰포트와 Hierarchy 탭의 Delete와
+    // Backspace다. 본은 지울 수 없다. 고른 것이 없으면 아무 일도 하지 않는다.
+    void RemoveSelected() noexcept;
+    bool CanRemoveSelected() const noexcept;
+
     // 세부 창이 에셋을 보이게 한다.
     void ShowAsset() noexcept;
     bool IsAssetShown() const noexcept;

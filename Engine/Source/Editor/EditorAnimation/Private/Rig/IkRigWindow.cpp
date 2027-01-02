@@ -109,6 +109,7 @@ Result<void> IkRigWindow::Build(const IkRigWindowArgs& args) noexcept {
     }
 
     built = built ? BuildMessages(args) : Move(built);
+    built = built ? BuildActions() : Move(built);
     built = built ? BuildPreview(args) : Move(built);
     built = built ? BuildCommands(args) : Move(built);
     built = built ? preview_->Connect(commands_) : Move(built);
@@ -178,7 +179,7 @@ Result<void> IkRigWindow::BuildMessages(const IkRigWindowArgs& args) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> IkRigWindow::BuildCommands(const IkRigWindowArgs& args) noexcept {
+Result<void> IkRigWindow::BuildActions() noexcept {
     auto actions = SharedPtr<IkRigActions>::TryMake(allocator_, allocator_);
     if (!actions) {
         return Result<void>::Failure(actions.Error());
@@ -192,6 +193,10 @@ Result<void> IkRigWindow::BuildCommands(const IkRigWindowArgs& args) noexcept {
                          preview_->ShowReferencePose();
                      }),
                      .notify = IkRigActions::NoticeHandler::CreateRaw(this, &IkRigWindow::Notify)});
+    return Result<void>::Success();
+}
+
+Result<void> IkRigWindow::BuildCommands(const IkRigWindowArgs& args) noexcept {
     auto commands = MakeIkRigCommandList(allocator_, args.commandSet, *args.editor->bindings,
                                          actions_, preview_);
     if (!commands) {

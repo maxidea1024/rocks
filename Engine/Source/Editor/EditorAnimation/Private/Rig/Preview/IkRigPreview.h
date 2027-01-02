@@ -10,6 +10,7 @@
 #include "IkRigPreviewMessage.h"
 #include "IkRigPreviewPlayer.h"
 #include "IkRigPreviewSolver.h"
+#include "IkRigViewLayer.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
@@ -41,6 +42,8 @@ namespace rocks::editor {
 
 class AnimationSkeletonPreferences;
 class EditorViewportModuleApi;
+class IkRigActions;
+class IkRigEdits;
 class IkRigState;
 struct AssetEditorArgs;
 
@@ -53,6 +56,9 @@ struct IkRigPreviewArgs {
     AnimationSkeletonPreferences* skeletons = nullptr;
     // 창의 rig다. 시작한 것이어야 한다.
     IkRigState* state = nullptr;
+    // viewport에서 고른 것을 고치고 지운다.
+    IkRigEdits* edits = nullptr;
+    IkRigActions* actions = nullptr;
     AssetId asset{};
     // 하지 못한 일을 창 알림으로 보인다. 둘째 글은 비어 있을 수 있다.
     Delegate<void(Text&&, Text&&)> notify{};
@@ -64,7 +70,8 @@ struct IkRigPreviewArgs {
 //
 // 사용 예(창):
 //   auto preview = SharedPtr<IkRigPreview>::TryMake(allocator, allocator);
-//   (void)preview.Value()->Build({.editor = &editor, .state = &state, .asset = rig, ...});
+//   (void)preview.Value()->Build({.editor = &editor, .state = &state, .edits = &edits,
+//                                  .actions = &actions, .asset = rig, ...});
 //   (void)preview.Value()->Connect(commands);      // 재생 명령을 넣은 목록
 //   ...preview.Value()->Content()를 Viewport 탭에...
 //   preview.Value()->PlayAsset(walk);              // Asset Browser에서 두 번 누르면
@@ -128,6 +135,11 @@ public:
 
     const IkRigPreviewSolver& Solver() const noexcept {
         return solver_;
+    }
+
+    // 목표와 본을 고르고 끄는 도구다.
+    IkRigViewLayer& Layer() noexcept {
+        return layer_;
     }
 
     IkRigPreviewMessage Message() const noexcept {
@@ -237,6 +249,7 @@ private:
 
     IkRigPreviewSolver solver_;
     IkRigPreviewPlayer player_;
+    IkRigViewLayer layer_;
     AnimationBlendPlayState state_;
     AnimationPreviewSpeed speed_;
 

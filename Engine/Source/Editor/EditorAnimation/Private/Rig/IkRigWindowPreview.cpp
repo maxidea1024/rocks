@@ -61,6 +61,8 @@ Result<void> IkRigWindow::BuildPreview(const IkRigWindowArgs& args) noexcept {
                             .viewports = args.viewports,
                             .skeletons = args.skeletons,
                             .state = &state_,
+                            .edits = edits_.Get(),
+                            .actions = actions_.Get(),
                             .asset = asset.Value(),
                             .notify = Delegate<void(Text&&, Text&&)>::CreateLambda(
                                 [this](Text&& text, Text&& detail) noexcept {
