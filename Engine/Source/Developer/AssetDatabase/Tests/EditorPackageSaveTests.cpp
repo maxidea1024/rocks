@@ -1716,6 +1716,10 @@ TEST(EditorPackageSave_AllocationFailures) {
                 CHECK(warnings.Size() == 1 &&
                       warnings[0].kind == EditorWarningKind::OrphanNotDeleted &&
                       warnings[0].diagnostic.error == ErrorCode::OutOfMemory);
+                // 정리하지 못한 폴더는 다음 저장이 다시 정리한다.
+                REQUIRE(set.MarkDirty(id));
+                REQUIRE(set.Save(id, lock, EditorSaveOptions{}));
+                CHECK(!project.files.Has(orphan));
                 ++orphanKept;
                 continue;
             }
@@ -1731,6 +1735,9 @@ TEST(EditorPackageSave_AllocationFailures) {
                         : SameBytes(project.files.Bytes(name), sources.hero.View()));
             auto entry = index.FindById(FixedId(HeroId));
             CHECK(entry && (fresh || entry.Value()->fingerprint == before));
+            // 실패한 저장이 폴더를 정리한 것으로 남기지 않는다.
+            REQUIRE(set.Save(id, lock, EditorSaveOptions{}));
+            CHECK(!project.files.Has(orphan));
             ++failures;
         }
 

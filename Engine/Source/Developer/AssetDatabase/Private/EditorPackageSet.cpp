@@ -3535,8 +3535,15 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         }
     }
 
-    // 실패하면 임시 파일을 지운다.
-    auto discard = [&]() noexcept { DiscardTemporary(temp.View()); };
+    // 이번 저장이 대상 폴더를 처음 정리하는지다(BeginFolderCleanup).
+    bool cleansFolder = false;
+    // 실패하면 임시 파일을 지우고, 정리하지 않은 폴더를 잊는다.
+    auto discard = [&]() noexcept {
+        DiscardTemporary(temp.View());
+        if (cleansFolder) {
+            ForgetCleanedFolder(target);
+        }
+    };
     PackageWriteOptions write;
     FillWriteOptions(info, plan, write);
     // 제자리 문구 재발급(Docs/Design/Localization 7.3절 LZ5c3e2b1c — 복제가 아닌 쓰기에 목록이
@@ -3772,6 +3779,13 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         return fail(AssetDiagnosticCode::None, prepared.Error());
     }
 
+    if (auto begun = BeginFolderCleanup(target); begun) {
+        cleansFolder = begun.Value();
+    } else {
+        discard();
+        return fail(AssetDiagnosticCode::None, begun.Error());
+    }
+
     // 이 파일이 가리킬 새 패키지는 빠졌더라도 저장할 것으로 굳힌다(7.1절 32의 3.2). 아래에서
     // 패키지를 닫으면 참조도 없어지므로 먼저 한다. 교체가 실패해도 남는 쪽으로 틀린다.
     KeepReferencedUnsaved(info.package);
@@ -3820,7 +3834,10 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
 
         config_.index->CommitRefresh(refresh);
         // 대상 디렉터리의 고아 임시 파일도 저장과 같이 정리한다.
-        DeleteOrphans(hookAsset, target, warnings);
+        if (cleansFolder) {
+            DeleteOrphans(hookAsset, target, warnings);
+        }
+
         return Result<void>::Success();
     }
 
@@ -3875,7 +3892,10 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
 
     info.store->CommitRebind(rebind);
     config_.index->CommitRefresh(refresh);
-    DeleteOrphans(info.id, target, warnings);
+    if (cleansFolder) {
+        DeleteOrphans(info.id, target, warnings);
+    }
+
     return Result<void>::Success();
 }
 
@@ -3892,17 +3912,38 @@ uint64 EditorPackageSet::RetainedBulkBytes(uint64 oldest) const noexcept {
 void EditorPackageSet::DiscardTemporary(StringView temp) noexcept {
     const platform::FileStatus removed = config_.files->Delete(temp.Data(), temp.ByteCount());
     if (!removed && removed.code != platform::FileCode::NotFound) {
-        (void)cleanedFolders_.Erase(
-            StringView(temp.Data(), editor_package_detail::EditorParentBytes(temp)));
+        ForgetCleanedFolder(temp);
     }
+}
+
+Result<bool> EditorPackageSet::BeginFolderCleanup(StringView target) noexcept {
+    const StringView folder(target.Data(), editor_package_detail::EditorParentBytes(target));
+    if (cleanedFolders_.Contains(folder)) {
+        return Result<bool>::Success(false);
+    }
+
+    String name(*allocator_);
+    if (auto assigned = name.TryAssign(folder); !assigned) {
+        return Result<bool>::Failure(assigned.Error());
+    }
+
+    if (auto added = cleanedFolders_.Add(Move(name)); !added) {
+        return Result<bool>::Failure(added.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
+void EditorPackageSet::ForgetCleanedFolder(StringView path) noexcept {
+    (void)cleanedFolders_.Erase(
+        StringView(path.Data(), editor_package_detail::EditorParentBytes(path)));
 }
 
 void EditorPackageSet::DeleteOrphans(AssetId id, StringView target,
                                      Array<EditorWarning>* warnings) noexcept {
     platform::FileSystem& files = *config_.files;
     auto warn = [&](ErrorCode error) noexcept {
-        (void)cleanedFolders_.Erase(
-            StringView(target.Data(), editor_package_detail::EditorParentBytes(target)));
+        ForgetCleanedFolder(target);
         if (warnings != nullptr) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::OrphanNotDeleted;
@@ -3917,23 +3958,6 @@ void EditorPackageSet::DeleteOrphans(AssetId id, StringView target,
     // 자리는 WriteAndReplace가 잡았다), 다음 저장이 다시 정리한다. 지우기 실패 뒤에도 나머지를
     // 지운다.
     const usize parentBytes = editor_package_detail::EditorParentBytes(target);
-    const StringView folder(target.Data(), parentBytes);
-    if (cleanedFolders_.Contains(folder)) {
-        return;
-    }
-
-    String cleaned(*allocator_);
-    Result<void> recorded = cleaned.TryAssign(folder);
-    if (recorded) {
-        auto added = cleanedFolders_.Add(Move(cleaned));
-        recorded = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
-    }
-
-    if (!recorded) {
-        warn(recorded.Error());
-        return;
-    }
-
     Array<String> names(*allocator_);
     EditorOrphanContext context{&names};
     if (auto listed =
