@@ -20,7 +20,6 @@ struct HlodStandInResult {
     Guid sourceCell;
     AssetId layer;
     ContentHash key;
-    ContentHash content;
     // 이 대신을 위해 새로 만든 에셋이다.
     Array<HlodPublishedAsset> assets;
     Array<HlodOutputComponent> components;

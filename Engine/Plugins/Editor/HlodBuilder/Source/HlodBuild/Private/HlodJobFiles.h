@@ -21,9 +21,6 @@ struct JobRecord {
     HlodJobChoice choice;
 };
 
-// component의 모든 값을 같은 차례로 쓴다. 결과 파일과 결과의 내용 해시가 함께 쓴다.
-void WriteComponent(ByteWriter& writer, const HlodOutputComponent& component) noexcept;
-
 // 오류: 할당 실패.
 Result<Array<uint8>> WriteJob(Allocator& allocator, const JobRecord& job) noexcept;
 Result<Array<uint8>> WriteResult(Allocator& allocator, const HlodStandInResult& result) noexcept;

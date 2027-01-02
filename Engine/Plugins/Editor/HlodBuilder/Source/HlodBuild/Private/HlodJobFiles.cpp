@@ -130,8 +130,7 @@ Result<void> ReadComponent(ByteReader& reader, HlodOutputComponent& out) noexcep
     return Result<void>::Success();
 }
 
-} // namespace
-
+// component의 모든 값을 같은 차례로 쓴다.
 void WriteComponent(ByteWriter& writer, const HlodOutputComponent& component) noexcept {
     // 칸을 더하면 여기서 컴파일이 깨진다.
     const auto& [shape, type, batching, mesh, materials, settings, instances, customData,
@@ -164,6 +163,8 @@ void WriteComponent(ByteWriter& writer, const HlodOutputComponent& component) no
     writer.WriteLittleEndian<int32>(forcedLodModel);
     writer.WriteU8(disallowPolyte ? 1 : 0);
 }
+
+} // namespace
 
 Result<Array<uint8>> WriteJob(Allocator& allocator, const JobRecord& job) noexcept {
     Array<uint8> bytes(allocator);
@@ -220,7 +221,6 @@ Result<Array<uint8>> WriteResult(Allocator& allocator, const HlodStandInResult& 
     WriteGuid(writer, result.sourceCell);
     WriteGuid(writer, result.layer.value);
     writer.WriteBytes(Span<const uint8>(result.key.bytes));
-    writer.WriteBytes(Span<const uint8>(result.content.bytes));
     writer.WriteU64LE(result.assets.Size());
     for (const HlodPublishedAsset& asset : result.assets) {
         WriteGuid(writer, asset.id.value);
@@ -242,7 +242,6 @@ Result<HlodStandInResult> ReadResult(Allocator& allocator, Span<const uint8> byt
     result.sourceCell = ReadGuid(reader);
     result.layer.value = ReadGuid(reader);
     (void)reader.ReadInto(Span<uint8>(result.key.bytes));
-    (void)reader.ReadInto(Span<uint8>(result.content.bytes));
     if (auto resized = result.assets.TryResize(ReadCount(reader, 2 * sizeof(Guid))); !resized) {
         return Out::Failure(resized.Error());
     }

@@ -22,6 +22,8 @@ constexpr uint8 Garbage[] = {1, 2, 3, 4};
 
 struct PublishScene : MeshBatchScene {
     explicit PublishScene(const char* name) noexcept : MeshBatchScene(name), data(DataOf(LevelId)) {
+        // 자리는 파일이 있는 레벨에만 정한다.
+        ready = ready && scene.set->Save(FixedId(LevelId), scene.lock, EditorSaveOptions{}).IsOk();
     }
 
     static AssetId DataOf(uint64 level) noexcept {

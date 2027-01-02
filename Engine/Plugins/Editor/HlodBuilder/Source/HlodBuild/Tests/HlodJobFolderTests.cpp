@@ -155,7 +155,6 @@ TEST(HlodJobFolder_ResultsKeepEveryValue) {
     result.sourceCell = Guid{1, 2};
     result.layer.value = Guid{3, 4};
     result.key.bytes[0] = 5;
-    result.content.bytes[31] = 6;
     REQUIRE(result.assets.TryPushBack({AssetId{Guid{7, 8}}, TypeId{9, 10}}));
     HlodOutputComponent component(scene.allocator);
     component.shape = HlodOutputShape::Copy;
@@ -178,7 +177,7 @@ TEST(HlodJobFolder_ResultsKeepEveryValue) {
     REQUIRE(results.Size() == 1 && results[0].components.Size() == 1);
     const HlodStandInResult& read = results[0];
     CHECK(read.sourceCell == result.sourceCell && read.layer == result.layer);
-    CHECK(read.key == result.key && read.content == result.content);
+    CHECK(read.key == result.key);
     REQUIRE(read.assets.Size() == 1);
     CHECK(read.assets[0].id.value.low == 8 && read.assets[0].type.low == 10);
     const HlodOutputComponent& back = read.components[0];

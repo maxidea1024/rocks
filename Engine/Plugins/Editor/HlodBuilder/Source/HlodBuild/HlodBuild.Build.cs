@@ -9,10 +9,10 @@ public sealed class HlodBuild : PluginModuleRules
 
     protected override UnityMode Unity => UnityMode.On;
 
-    // Hlod: the layer kinds and settings. HlodBuildInterface: the contract of source converters. LevelAssetsEditor: reading the size of assets that are not loaded. LevelMeshBatching: the record
+    // AssetDatabase, LevelAssets: the published data and its packages. PrefabEditor: the world of the HLOD level. WorldStreamingEditor: the cells of the baked stages. Hlod: the layer kinds and settings. HlodBuildInterface: the contract of source converters. LevelAssetsEditor: reading the size of assets that are not loaded. LevelMeshBatching: the record
     // of the draw settings that decides which meshes share a batch.
-    protected override string[] PublicDependencies => ["Core", "Hlod", "HlodBuildInterface", "LevelAssetsEditor", "LevelMeshBatching", "ObjectRuntime", "World"];
+    protected override string[] PublicDependencies => ["Core", "AssetDatabase", "Hlod", "HlodBuildInterface", "LevelAssets", "LevelAssetsEditor", "LevelMeshBatching", "ObjectRuntime", "PrefabEditor", "World", "WorldStreamingEditor"];
 
-    // AssetDatabase, Material, Mesh: the material slots of a mesh asset. ContentHashing, LevelAssets: level instances embedded in the cells. ModuleLoader: the module object. AssetNugget, ObjectSerialization, Serialization, TargetProfiles: the key that decides whether to bake again. WorldIntegration: the mesh components.
-    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "ContentHashing", "LevelAssets", "Material", "Mesh", "ModuleLoader", "ObjectSerialization", "Serialization", "TargetProfiles", "WorldIntegration"];
+    // Material, Mesh: the material slots of a mesh asset. ContentHashing: level instances embedded in the cells. EngineAssets: how many material slots a component loads. ModuleLoader: the module object. AssetNugget, ObjectSerialization, Serialization, TargetProfiles: the key that decides whether to bake again. WorldIntegration: the mesh components.
+    protected override string[] PrivateDependencies => ["AssetNugget", "ContentHashing", "EngineAssets", "Material", "Mesh", "ModuleLoader", "ObjectSerialization", "Serialization", "TargetProfiles", "WorldIntegration"];
 }
