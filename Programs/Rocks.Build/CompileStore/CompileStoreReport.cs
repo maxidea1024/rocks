@@ -6,8 +6,6 @@ namespace Rocks.Build;
 /// <summary>빌드 하나가 공유 저장소를 쓴 결과다(Docs/Design/BuildReuse 3.5절).</summary>
 public sealed class CompileStoreReport
 {
-    private int restored;
-
     private int absent;
 
     private int dependencies;
@@ -30,8 +28,13 @@ public sealed class CompileStoreReport
 
     private readonly ConcurrentDictionary<string, string> differences = new(StringComparer.Ordinal);
 
+    private readonly ConcurrentDictionary<string, byte> restored = new(StringComparer.Ordinal);
+
     /// <summary>받아서 컴파일하지 않은 액션 수다.</summary>
-    public int Restored => restored;
+    public int Restored => restored.Count;
+
+    /// <summary>받아서 컴파일하지 않은 액션의 이름이다.</summary>
+    public IReadOnlyList<string> RestoredActions => [.. restored.Keys.Order(StringComparer.Ordinal)];
 
     /// <summary>넣은 액션 수다.</summary>
     public int Published => published;
@@ -56,9 +59,9 @@ public sealed class CompileStoreReport
 
     internal int Damaged => damaged;
 
-    internal void Restore(long size)
+    internal void Restore(string id, long size)
     {
-        Interlocked.Increment(ref restored);
+        restored[id] = 0;
         Interlocked.Add(ref bytes, size);
     }
 
@@ -81,7 +84,7 @@ public sealed class CompileStoreReport
 
     /// <summary>한 줄 요약이다. 받은 것이 없어도 까닭을 센 수가 남는다.</summary>
     public string Summary(CompileStoreMode mode) => string.Create(CultureInfo.InvariantCulture,
-        $"Compile store ({mode.ToString().ToLowerInvariant()}): restored={restored} ({bytes / 1048576.0:0.0} MiB, {milliseconds / 1000.0:0.0} s over all slots); " +
+        $"Compile store ({mode.ToString().ToLowerInvariant()}): restored={Restored} ({bytes / 1048576.0:0.0} MiB, {milliseconds / 1000.0:0.0} s over all slots); " +
         $"missed={absent + dependencies + includes} (no entry {absent}, changed file {dependencies}, changed include {includes}); published={published}") +
         (refused == 0 ? "" : $"; not shared because they name this worktree={refused}") + (damaged == 0 ? "" : $"; damaged entries removed={damaged}") + (errors == 0 ? "" : $"; file errors={errors}") +
         (mode == CompileStoreMode.Verify ? $"; verified={verified}; different={differences.Count}" : "");

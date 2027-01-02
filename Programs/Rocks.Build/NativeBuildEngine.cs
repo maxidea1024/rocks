@@ -176,7 +176,7 @@ public sealed class NativeBuildEngine
         var tasks = new Dictionary<string, Task<NativeActionResult>>(StringComparer.Ordinal);
         var slots = new ActionSlots(request.MaxParallelism);
         // 강제로 꺼진 빌드도 끝낸 액션을 잃지 않게, 확인한 기록을 도는 중에 남긴다(Docs/Design/UnityBuildPch.ko.md 4.5절).
-        var checkpoints = new RecordCheckpoints(store, InputsUnchanged);
+        var checkpoints = new RecordCheckpoints(store, InputsUnchanged, shared?.WithProgress(Console.WriteLine));
         // 공개 헤더 검사는 다른 액션이 기다리지 않을 때만 돈다(Docs/Design/BuildTargets 3.5절 BS1d). 실행 파일이 먼저 나와 시험을 일찍 시작할 수
         // 있다. 검사에 기대는 액션은 없으므로 나머지를 먼저 시작해도 선행 액션이 빠지지 않는다.
         HashSet<string> headerChecks = request.Modules.Where(module => module.PublicHeaderCheckOf is not null).Select(module => module.Name)
@@ -205,10 +205,12 @@ public sealed class NativeBuildEngine
 
         NativeActionResult[] results;
         bool stable = false;
+        bool finished = false;
         try
         {
             results = await Task.WhenAll(tasks.Values);
             await announceTargets;
+            finished = true;
         }
         finally
         {
@@ -240,6 +242,11 @@ public sealed class NativeBuildEngine
             store.DropOrphans(plan.Actions.Select(action => action.Id).ToHashSet(StringComparer.Ordinal));
             store.Save();
             Phase("save-records");
+            if (!finished)
+            {
+                // 멈춘 빌드도 그때까지 견준 수를 남긴다.
+                shared?.Announce();
+            }
         }
 
         includes?.Announce(request.OutputDirectory, stable);
