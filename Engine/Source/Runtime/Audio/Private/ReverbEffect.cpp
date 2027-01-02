@@ -23,6 +23,8 @@ constexpr uint32 MinQuadChannels = 6;
 // mono 출력의 L·R 평균 이득이다.
 constexpr float MonoMixGain = 0.5f;
 constexpr uint32 ScratchBuffers = 4;
+// 지연선을 한 바퀴 도는 시간보다 넉넉한 값(초)이다. 반사와 반사 사이의 틈을 끝으로 보지 않는다.
+constexpr float TailGapSeconds = 0.1f;
 
 } // namespace
 
@@ -34,7 +36,7 @@ ReverbEffect::ReverbEffect(Allocator& allocator, float* memory, uint32 sampleRat
                            uint32 maxFrames, const ReverbEffectParams& params) noexcept
     : allocator_(allocator), memory_(memory),
       plate_(memory, sampleRate, MakePlateReverbSettings(params)), channels_(channels),
-      maxFrames_(maxFrames) {
+      maxFrames_(maxFrames), sampleRate_(sampleRate) {
     float* scratch = memory + PlateReverb::FloatsFor(sampleRate);
     scaledLeft_ = scratch;
     scaledRight_ = scratch + maxFrames;
@@ -54,6 +56,10 @@ void ReverbEffect::Apply(const ReverbEffectParams& params) noexcept {
     wetLevel_ = params.bypass ? 0.0f : params.wetLevel;
     dryLevel_ = params.bypass ? 1.0f : params.dryLevel;
     quad_ = params.quad;
+    const float early = params.bypassEarlyReflections ? 0.0f : params.reflectionsDelay;
+    const float late = params.bypassLateReflections ? 0.0f : params.lateDelay;
+    tailHoldFrames_ = static_cast<uint32>(((early > late ? early : late) + TailGapSeconds) *
+                                          static_cast<float>(sampleRate_));
 }
 
 void ReverbEffect::SetParameters(const AudioEffectParams& params) noexcept {

@@ -209,6 +209,13 @@ public:
     virtual uint32 TailFrames() const noexcept {
         return 0;
     }
+
+    // 입력이 끊긴 뒤 소리와 소리 사이에 올 수 있는 가장 긴 조용한 시간(frame)이다. voice 효과의
+    // 꼬리가 끝났는지 볼 때 쓴다(3.72.2절). delay면 지금 지연 길이다. AudioRT에서 부르며 값이 바뀔
+    // 수 있다.
+    virtual uint32 TailHoldFrames() const noexcept {
+        return TailFrames();
+    }
 };
 
 // 효과를 만든다(제어 쪽 — 할당). sampleRate는 IsValidMixSampleRate, channels는 1–MaxOutputChannels,
