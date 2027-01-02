@@ -640,6 +640,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     frame.frameIndex = lastStep_.frameIndex;
     // 디버그 단일 스텝 프레임은 pause가 아닌 것처럼 실행한다(일반 게임플레이 Tick도 돈다).
     frame.paused = IsFramePaused();
+    // Subsystem 프레임 처음(12.14.3절 — UE OnWorldTickStart): 네트워크 수신보다 앞이다.
+    RunFrameBeginSubsystems(frame);
     // 네트워크 수신(44.2절 ERD171): 입력보다 앞이다.
     if (auto received = RunEngineStage(EngineStage::NetReceive, TickPhase::PrePhysics, frame);
         !received) {
@@ -677,6 +679,9 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     for (uint32 phaseIndex = 0; phaseIndex < TickPhaseCount; ++phaseIndex) {
         const TickPhase phase = static_cast<TickPhase>(phaseIndex);
         const uint64 phaseStart = platform::MonotonicNanoseconds();
+        // Subsystem 단계 시작(12.14.3절): 그 단계의 엔진 단계·tick보다 앞이다. Physics는 프레임에
+        // 한 번, 고정 스텝 앞이다.
+        RunPhaseSubsystems(phase, frame, true);
         if (phase == TickPhase::Physics) {
             TickPhaseFrame fixed = frame;
             fixed.deltaSeconds = lastStep_.fixedStepSeconds;
@@ -809,6 +814,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
             }
         }
 
+        // Subsystem 단계 끝(12.14.3절): 그 단계의 tick(Physics는 단계 끝 엔진 단계) 뒤다.
+        RunPhaseSubsystems(phase, frame, false);
         phaseNanoseconds_[phaseIndex] += platform::MonotonicNanoseconds() - phaseStart;
     }
 

@@ -329,7 +329,9 @@ ObjectHandle ScriptWorldRegeneration::MakerOf(ObjectHandle object) noexcept {
     }
 
     if (world_->HasActor(object)) {
-        return world_->ParentComponentOf(object);
+        // 서버에서 받은 자식은 새 부모가 만들지 않는다. 여기서 만들어 새 부모에 잇는다.
+        return world_->IsReceivedChildActor(object) ? ObjectHandle{}
+                                                    : world_->ParentComponentOf(object);
     }
 
     return world_->GetOwningActor(object);

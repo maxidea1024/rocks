@@ -10,6 +10,7 @@
 #include <AudioAssets/SignalBus/SignalBusData.h>
 #include <AudioAssets/SoundCategoryChain.h>
 #include <AudioAssets/SoundConcurrencyEntry.h>
+#include <AudioAssets/SoundEffectTypes.h>
 #include <AudioAssets/SoundPlaybackSettings.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <EngineAudio/AudioFadeCurve.h>
@@ -222,6 +223,10 @@ struct PlayOptions {
     // 사운드의 감쇠 대신 쓸 감쇠다(UE PlaySoundAtLocation의 AttenuationSettings — 3.63.5절). 감쇠가
     // 없는 사운드도 이 값으로 공간에 놓인다. 2D 재생은 쓰지 않는다. 범위 밖은 InvalidArgument다.
     SoundAttenuationRef attenuation;
+    // 사운드의 효과 체인 대신 걸 체인이다(UE UAudioComponent::SourceEffectChain — 3.72.3절).
+    // 비었으면 사운드 것을 건다. SoundEffectChain::MakeRef로 만든다. 사운드의 효과를 끄려면
+    // entries가 빈 체인을 넣는다. 범위 밖은 InvalidArgument다.
+    SoundEffectChainRef effectChain;
     // 분류 값과 OR한다(UE bAlwaysPlay·bIsUISound — 3.43.4절).
     bool alwaysPlay = false;
     bool isUiSound = false;

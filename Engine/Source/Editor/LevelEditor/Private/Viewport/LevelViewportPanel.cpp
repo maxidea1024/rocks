@@ -15,6 +15,7 @@
 #include "LevelViewportInteraction.h"
 #include "LevelViewportLegendView.h"
 #include "LevelViewportPreferences.h"
+#include "LevelViewportSocketSnap.h"
 #include "LevelViewportToolbar.h"
 #include "LevelViewportTracker.h"
 #include "LevelViewportTransition.h"
@@ -110,6 +111,9 @@ constexpr Guid LevelViewportForwardedCommands[] = {
 
 // Show 메뉴에서 Grid 뒤에 오는 명령이다(37.19절).
 constexpr Guid LevelViewportShowFlags[] = {LevelEditorToggleNavigationCommand};
+
+// 소켓의 마름모에서 이만큼(96 DPI 픽셀) 벗어나 눌러도 누른 것이다(UE HitProxySize).
+constexpr double LevelViewportSocketReach = 5.0;
 
 // 왼쪽 위 원점 배치 변환이다(x, y만큼 옮긴다).
 ui::AffineTransform2D LevelViewportOffset(float x, float y) noexcept {
@@ -318,6 +322,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     legend_ = Move(legend.Value());
     viewport_ = Move(viewport.Value());
+    if (auto set = viewport_->SetInitialOrthoViewMode(render::RenderViewMode::Unlit); !set) {
+        return set;
+    }
+
     auto guide = SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator_, allocator_, shaper_);
     if (!guide) {
         return Result<void>::Failure(guide.Error());
@@ -347,6 +355,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     if (args_.settings != nullptr) {
         (void)snapping_.Attach(*args_.settings, platform::PhysicalFileSystem());
         gizmo_->SetSnapping(&snapping_);
+        gizmo_->SetSnapPointsFading(
+            Delegate<void()>::CreateLambda([this]() noexcept { UpdateModeTimer(); }));
     }
 
     auto interaction =
@@ -484,7 +494,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
                       .shaper = shaper_,
                       .menus = args_.menus,
                       .viewModesMenu = LevelViewportViewModesMenuName,
-                      .snapping = args_.settings != nullptr ? &snapping_ : nullptr};
+                      .snapping = args_.settings != nullptr ? &snapping_ : nullptr,
+                      .cameraMovementMenu = true};
     if (built) {
         built = BuildGenericCommands();
     }
@@ -1178,6 +1189,13 @@ Result<void> LevelViewportPanel::DrawSceneViewElements(const render::ViewDesc&,
     }
 
     DrawMode(out);
+    if (UsesSockets()) {
+        if (auto sockets = AppendLevelSockets(allocator_, *worldSource_->GetWorld(), out);
+            !sockets) {
+            return sockets;
+        }
+    }
+
     // 변환 gizmo는 격자와 모드의 표시 위다(42.8절 3 — Foreground).
     return gizmo_->Append(out);
 }
@@ -1245,12 +1263,16 @@ void LevelViewportPanel::OnCurrentViewportChanged() noexcept {
     UpdateModeTimer();
 }
 
-void LevelViewportPanel::UpdateModeTimer() noexcept {
-    // 조종을 놓은 동안에도 돌린다. 모드는 파일 쓰기처럼 시작한 일을 Tick에서 끝낸다.
+bool LevelViewportPanel::TicksMode() const noexcept {
     const EditorMode* mode = args_.modes != nullptr ? args_.modes->Active() : nullptr;
     const bool isCurrent = args_.tracker == nullptr || args_.tracker->Current() == this;
+    return mode != nullptr && isCurrent && mode->NeedsTick();
+}
+
+void LevelViewportPanel::UpdateModeTimer() noexcept {
+    // 조종을 놓은 동안에도 돌린다. 모드는 파일 쓰기처럼 시작한 일을 Tick에서 끝낸다.
     ui::Application* app = ui::Application::Find(*this);
-    if (mode == nullptr || !isCurrent || app == nullptr || !mode->NeedsTick()) {
+    if (app == nullptr || (!TicksMode() && !gizmo_->HasFadingSnapPoints())) {
         modeTimer_.Reset();
         return;
     }
@@ -1281,7 +1303,11 @@ void LevelViewportPanel::UpdateModeTimer() noexcept {
 }
 
 void LevelViewportPanel::TickMode(double seconds) noexcept {
-    {
+    if (gizmo_->HasFadingSnapPoints()) {
+        gizmo_->AdvanceSnapPoints(seconds);
+    }
+
+    if (TicksMode()) {
         EditorModeCall call(*args_.modes);
         if (EditorMode* mode = call.Mode(); mode != nullptr && mode->NeedsTick()) {
             mode->Tick(*viewport_, seconds);
@@ -1334,9 +1360,57 @@ void LevelViewportPanel::OnEditorPickResultLost() noexcept {
     SettleDropPreview();
 }
 
+bool LevelViewportPanel::UsesSockets() const noexcept {
+    if (args_.tracker == nullptr || !args_.tracker->IsSocketSnapping()) {
+        return false;
+    }
+
+    const EditorMode* mode = ShownMode();
+    return (mode == nullptr || mode->UsesTransformGizmo()) &&
+           MakeOutlinerLevelTarget(allocator_, *worldSource_).AllowsStructure();
+}
+
+bool LevelViewportPanel::AttachToClickedSocket(const EditorViewportClick& click) noexcept {
+    if (click.button != EditorViewportButton::Left || !UsesSockets()) {
+        return false;
+    }
+
+    const Optional<EditorViewportProjection> projection =
+        EditorViewportProjection::Make(viewport_->Navigation().Camera(), viewport_->PixelSize());
+    if (!projection) {
+        return false;
+    }
+
+    auto socket =
+        FindLevelSocket(allocator_, *worldSource_->GetWorld(), *projection, click.pointer.pixel,
+                        LevelViewportSocketReach * click.pointer.dpiScale);
+    if (!socket) {
+        Log::Warning(LogLevelEditor, "The clicked socket could not be looked up ({Error})",
+                     ErrorCodeName(socket.Error()));
+        return false;
+    }
+
+    if (!socket.Value()) {
+        return false;
+    }
+
+    const CommandResult attached = AttachSelectionToSocket(
+        MakeOutlinerLevelTarget(allocator_, *worldSource_), *socket.Value(), args_.notifications);
+    if (!attached.IsSuccess()) {
+        Log::Warning(LogLevelEditor,
+                     "The selection could not be attached to the socket ({Status}, {Issue}, "
+                     "{Error})",
+                     CommandStatusName(attached.status), CommandIssueName(attached.issue),
+                     ErrorCodeName(attached.error));
+    }
+
+    viewport_->RequestRedraw();
+    return true;
+}
+
 void LevelViewportPanel::RequestClickPick(const EditorViewportClick& click) noexcept {
     // 열린 레벨이 없으면 고를 것이 없다(안내 글만 보인다).
-    if (!worldSource_->IsOpen()) {
+    if (!worldSource_->IsOpen() || AttachToClickedSocket(click)) {
         return;
     }
 
@@ -1523,6 +1597,16 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
         mapped = MapEditorViewportSnapCommands(*list.Value(), snapping_);
         if (mapped) {
             mapped = MapEditorViewportLevelSnapCommands(*list.Value(), snapping_);
+        }
+
+        if (LevelViewportTracker* tracker = args_.tracker; mapped && tracker != nullptr) {
+            mapped = list.Value()->Map(
+                EditorViewportSocketSnappingCommand,
+                {.execute = Delegate<void()>::CreateLambda([tracker]() noexcept {
+                     tracker->SetSocketSnapping(!tracker->IsSocketSnapping());
+                 }),
+                 .isChecked = Delegate<bool()>::CreateLambda(
+                     [tracker]() noexcept { return tracker->IsSocketSnapping(); })});
         }
     }
 

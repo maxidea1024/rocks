@@ -84,7 +84,7 @@ public:
     // 계약대로다.
     virtual Result<void> AppendCopyText(usize index, StringBuilderBase& out) const noexcept = 0;
 
-    // 메시지 목록 위 줄의 상태 글이다(compile 중·빠진 메시지 등). 무효 Text면 칸이 없다.
+    // 메시지 목록 아래 줄의 상태 글이다(compile 중·빠진 메시지 등). 무효 Text면 칸이 없다.
     virtual Text StatusText() const noexcept {
         return Text();
     }
@@ -98,6 +98,16 @@ public:
     // StatusText에 적는다).
     virtual bool ShowsEmptyText() const noexcept {
         return true;
+    }
+
+    // 사용자가 비울 수 있는 목록인지다(UE FMessageLogInitializationOptions::bAllowClear). 참이면
+    // 목록 아래에 "CLEAR" 버튼이 있다.
+    virtual bool AllowsClear() const noexcept {
+        return false;
+    }
+
+    // AllowsClear가 참인 목록의 메시지를 모두 지우고 Version을 올린다.
+    virtual void Clear() noexcept {
     }
 
     // index 메시지의 위치를 listing이 여는지다(물체·에셋처럼 파일이 아닌 위치 — Docs/Design/Ignis

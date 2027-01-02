@@ -31,7 +31,7 @@ namespace {
 constexpr TextLiteral CreateFolderText = Loc("Outliner.CreateFolder", "Create Folder");
 constexpr TextLiteral CreateFolderToolTipText =
     Loc("Outliner.CreateFolder.ToolTip", "Create a new folder containing the current selection");
-constexpr TextLiteral CreateSubfolderText = Loc("Outliner.CreateSubfolder", "Create Subfolder");
+constexpr TextLiteral CreateSubfolderText = Loc("Outliner.CreateSubfolder", "Create Sub Folder");
 constexpr TextLiteral DuplicateHierarchyText =
     Loc("Outliner.DuplicateHierarchy", "Duplicate Hierarchy");
 constexpr TextLiteral FolderSelectText = Loc("Outliner.Folder.Select", "Select");
@@ -69,12 +69,12 @@ Result<SharedPtr<ui::Button>> OutlinerView::MakeCreateFolderButton() noexcept {
     }
 
     icon.Value()->SetDesiredSize(CreateFolderIconSize);
-    auto ready = icon.Value()->SetStyleBrush(ui::StyleBrush::Svg(
-        OutlinerCreateFolderIcon, CreateFolderIconSize, ui::ThemeSlot::Foreground));
+    auto ready = icon.Value()->SetStyleBrush(
+        ui::StyleBrush::SvgForeground(OutlinerCreateFolderIcon, CreateFolderIconSize));
     if (ready) {
         ready = button.Value()->Construct({.content = icon.Value(),
                                            .style = ui::SimpleButtonStyle(),
-                                           .contentPadding = OutlinerBarButtonPadding,
+                                           .contentPadding = OutlinerCreateFolderPadding,
                                            .horizontalAlignment = ui::StackAlignment::Center,
                                            .verticalAlignment = ui::StackAlignment::Center});
     }
@@ -271,11 +271,20 @@ void OutlinerView::FillHierarchySection(ui::MenuBuilder& menu) noexcept {
     FillLevelScriptSection(menu);
     OutlinerView* self = this;
     const auto canEdit = [self]() noexcept { return self->AllowsStructure(); };
-    menu.AddEntry(Text(CreateFolderText), {.execute = Delegate<void()>::CreateLambda(
-                                               [self]() noexcept { self->CreateFolder(); }),
-                                           .canExecute = Delegate<bool()>::CreateLambda(canEdit),
-                                           .icon = OutlinerCreateFolderIcon,
-                                           .toolTip = Text(CreateFolderToolTipText)});
+    Array<ObjectHandle> actors(allocator_);
+    Array<Guid> folders(allocator_);
+    const bool listed = FolderCommandItems(actors, folders);
+    const bool worldSelected = tree_->IsSelected(OutlinerWorldItemKey);
+    // 고른 것이 없거나 World 줄만 골랐을 때다(UE). 다른 것을 골랐으면 Move To에 새 폴더가 있다.
+    if (listed && actors.IsEmpty() && folders.IsEmpty()) {
+        menu.AddEntry(
+            Text(CreateFolderText),
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->CreateFolder(); }),
+             .canExecute = Delegate<bool()>::CreateLambda(canEdit),
+             .icon = OutlinerCreateFolderIcon,
+             .toolTip = Text(CreateFolderToolTipText)});
+    }
+
     if (OnlySelectedFolder() != OutlinerNoItem) {
         menu.AddEntry(Text(CreateSubfolderText),
                       {.execute = Delegate<void()>::CreateLambda(
@@ -288,27 +297,37 @@ void OutlinerView::FillHierarchySection(ui::MenuBuilder& menu) noexcept {
                        .canExecute = Delegate<bool()>::CreateLambda(canEdit)});
     }
 
-    Array<ObjectHandle> actors(allocator_);
-    Array<Guid> folders(allocator_);
-    // World 줄이 섞이면 둘 다 없다(UE NumWorldsSelected).
-    if (!FolderCommandItems(actors, folders) || (actors.IsEmpty() && folders.IsEmpty()) ||
-        tree_->IsSelected(OutlinerWorldItemKey)) {
-        return;
-    }
-
-    if (actors.IsEmpty()) {
+    // World 줄이 섞이면 없다(UE NumWorldsSelected).
+    if (listed && actors.IsEmpty() && !folders.IsEmpty() && !worldSelected) {
         menu.AddSubMenu(Text(FolderSelectText),
                         ui::MenuFill::CreateLambda([self](ui::MenuBuilder& sub) noexcept {
                             return self->FillFolderSelect(sub);
                         }),
                         {.toolTip = Text(FolderSelectToolTipText)});
     }
+}
 
+void OutlinerView::FillItemsSection(ui::MenuBuilder& menu) noexcept {
+    Array<ObjectHandle> actors(allocator_);
+    Array<Guid> folders(allocator_);
+    // World 줄이 섞이면 묶음이 없다(UE NumWorldsSelected).
+    if (!worldSource_.IsOpen() || !tree_ || !FolderCommandItems(actors, folders) ||
+        (actors.IsEmpty() && folders.IsEmpty()) || tree_->IsSelected(OutlinerWorldItemKey)) {
+        return;
+    }
+
+    OutlinerView* self = this;
+    const auto canEdit = [self]() noexcept { return self->AllowsStructure(); };
     menu.AddSubMenu(Text(MoveToText),
                     ui::MenuFill::CreateLambda(
                         [self](ui::MenuBuilder& sub) noexcept { return self->FillMoveTo(sub); }),
                     {.canExecute = Delegate<bool()>::CreateLambda(canEdit),
                      .toolTip = Text(MoveToToolTipText)});
+    // Actor를 골랐으면 Edit는 Actor Options에 있다. 폴더만 고른 메뉴에서도 이름을 바꾸고 지울 수
+    // 있게 여기에 둔다(UE는 키로만 된다).
+    if (actors.IsEmpty()) {
+        AddEditMenu(menu);
+    }
 }
 
 Result<void> OutlinerView::FillFolderSelect(ui::MenuBuilder& menu) noexcept {

@@ -1,9 +1,10 @@
+#include "../Texture/CheckBakeTexture.h"
+#include "../Texture/TextureInputDigest.h"
 #include "../Validity/PassingFailure.h"
 #include "Cache/BakeExtractCache.h"
 #include "Cache/NoteRead.h"
 #include "ExtractGameLane.h"
 #include "ExtractState.h"
-#include "TextureInputDigest.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
@@ -32,6 +33,24 @@ struct SlotCheck {
         return MaterialTextureFailureDetail(reason, cause);
     }
 };
+
+uint64 ReasonOf(bake_texture::BakeTextureProblem problem) noexcept {
+    using bake_texture::BakeTextureProblem;
+    switch (problem) {
+    case BakeTextureProblem::None:
+        return 0;
+    case BakeTextureProblem::WrongClass:
+        return MaterialTextureWrongClass;
+    case BakeTextureProblem::RenderTarget:
+        return MaterialTextureRenderTarget;
+    case BakeTextureProblem::NoData:
+        return MaterialTextureNoData;
+    case BakeTextureProblem::CannotBuild:
+        return MaterialTextureCannotBuild;
+    }
+
+    return MaterialTextureCannotBuild;
+}
 
 // 검사 단계의 공유 값이다.
 struct TexturePass {
@@ -115,7 +134,7 @@ Result<void> CheckTexture(ExtractState& state, ExtractGame& game,
         return described;
     }
 
-    auto digest = TextureInputDigest(state.allocator, game.packages, check.source);
+    auto digest = bake_texture::TextureInputDigest(state.allocator, game.packages, check.source);
     if (!digest) {
         return Result<void>::Failure(digest.Error());
     }
@@ -188,13 +207,10 @@ Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
         return Result<SlotCheck>::Success(result);
     }
 
-    if (check.kind == material::IrTextureKind::None || check.kind != slot.kind) {
-        result.reason = MaterialTextureWrongClass;
-        return Result<SlotCheck>::Success(result);
-    }
-
-    if (check.renderTarget) {
-        result.reason = MaterialTextureRenderTarget;
+    const bake_texture::BakeTextureCheck classCheck =
+        bake_texture::CheckBakeTextureClass(slot.kind, check.kind, check.renderTarget);
+    if (!classCheck.IsUsable()) {
+        result.reason = ReasonOf(classCheck.problem);
         return Result<SlotCheck>::Success(result);
     }
 
@@ -204,17 +220,11 @@ Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
         }
     }
 
-    const bake_texture::BakeTextureSource& source = state.materialTextures[check.number];
-    if (source.failure.failed) {
-        result.reason = source.failure.missing ? MaterialTextureNoData : MaterialTextureCannotBuild;
-        result.cause = source.failure.cause;
-        return Result<SlotCheck>::Success(result);
-    }
-
-    // 쿠킹 데이터의 차원이 클래스와 다르면(손상된 에셋) 표본할 수 없다.
-    if (source.kind != slot.kind) {
-        result.reason = MaterialTextureCannotBuild;
-        result.cause = AssetDiagnosticCode::TypeMismatch;
+    const bake_texture::BakeTextureCheck sourceCheck =
+        bake_texture::CheckBakeTextureSource(slot.kind, state.materialTextures[check.number]);
+    if (!sourceCheck.IsUsable()) {
+        result.reason = ReasonOf(sourceCheck.problem);
+        result.cause = sourceCheck.cause;
         return Result<SlotCheck>::Success(result);
     }
 

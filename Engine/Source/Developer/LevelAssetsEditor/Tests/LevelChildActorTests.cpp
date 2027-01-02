@@ -12,7 +12,6 @@
 #include <World/Primitives/TriggerBox.generated.h>
 #include <WorldTestFixtures/ChildTemplateFixture.generated.h>
 #include <WorldTestFixtures/ChildTemplateFixture.h>
-#include <WorldTestFixtures/CommandShapeFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/ExpandedReferenceFixture.generated.h>
 

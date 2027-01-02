@@ -17,7 +17,8 @@ inline constexpr uint64 EditorViewportSnapTapNanoseconds = 200'000'000;
 
 // 누르고 있는 동안만 스냅을 켜는 키다(Docs/Design/RocksStrata 42.11절 4 — UE Toggle Current TRS
 // Snap과 Surface Snapping). 꺼진 스냅은 누르는 순간 켜지고, 짧게 누르면 켠 채로 남고 길게 누르면 뗄
-// 때 꺼진다. 켜진 스냅은 짧게 누를 때만 꺼진다.
+// 때 꺼진다. 켜진 스냅은 짧게 누를 때만 꺼진다. 정점 스냅의 키(V)는 누르는 동안만 켜고, 정점 스냅
+// 명령이 있는 viewport에서만 받는다.
 //
 // 사용 예(viewport의 키 입력):
 //   if (snapKeys.OnKey(key, *commands, mode, platform::MonotonicNanoseconds())) { return true; }
@@ -43,9 +44,10 @@ public:
 private:
     enum class Slot : uint8 {
         Grid,
-        Surface
+        Surface,
+        Vertex
     };
-    static constexpr usize SlotCount = 2;
+    static constexpr usize SlotCount = 3;
 
     struct Held {
         bool isHeld = false;

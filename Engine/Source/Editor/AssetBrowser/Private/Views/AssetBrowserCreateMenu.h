@@ -2,9 +2,11 @@
 
 #include "AssetBrowserCreateItem.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <Localization/TextSort.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 // Add 메뉴의 범주 하위 메뉴 내용이다(Docs/Design/RocksStrata 33.12절 5·9·11).
@@ -35,53 +37,78 @@ inline bool SharesCreateSection(const AssetBrowserCreateItem& left,
            right.section != nullptr && left.section->IsIdentical(*right.section);
 }
 
-// slot 앞에 slot의 항목과 shares인 항목이 있는지다(묶음마다 처음 한 번만 만들려고 본다).
-inline bool HasEarlierCreateItem(const AssetKindRegistry& kinds, usize slot, uint32 bit,
-                                 const AssetBrowserCreateItem& item,
-                                 bool (*shares)(const AssetBrowserCreateItem&,
-                                                const AssetBrowserCreateItem&) noexcept) noexcept {
-    AssetBrowserCreateItem before;
-    for (usize at = 0; at < slot; ++at) {
-        if (ReadCreateItem(kinds, at, before) && before.IsIn(bit) && shares(before, item)) {
-            return true;
+// bit 범주에 만들 수 있는 것을 메뉴 차례로 모은다: 묶지 않은 것, 하위 메뉴에 든 것, 머리글에 든
+// 것이고, 묶음 이름 차례, 그 안은 보이는 이름 차례다(UE NewAssetContextMenu SortSubMenus). 글은
+// 등록부의 것을 가리킨다. 오류: 할당 실패, 문구를 풀지 못함.
+inline Result<void> ListCreateItems(const AssetKindRegistry& kinds, uint32 bit,
+                                    Array<AssetBrowserCreateItem>& out) noexcept {
+    AssetBrowserCreateItem item;
+    for (usize slot = 0; slot < CreateItemSlots(kinds); ++slot) {
+        if (!ReadCreateItem(kinds, slot, item) || !item.IsIn(bit)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(item); !added) {
+            return added;
         }
     }
 
-    return false;
+    return SortByShownText(
+        out.View(), CurrentTextContext(),
+        [](const AssetBrowserCreateItem& row, ShownTextKey& key) noexcept -> Result<void> {
+            const Text* const group = row.menu != nullptr ? row.menu : row.section;
+            auto added =
+                key.AppendNumber(row.menu != nullptr ? 1 : (row.section != nullptr ? 2 : 0));
+            if (added && group != nullptr) {
+                added = key.Append(*group);
+            }
+
+            return added ? key.Append(*row.name) : Move(added);
+        });
 }
 
-// bit 범주의 만들 수 있는 것을 넣는다. 묶지 않은 것, 하위 메뉴(createMenu), 머리글
-// 묶음(createSection) 순서다. 묶음은 같은 문구(같은 Loc 키)끼리다. entry(menu, item)가 항목
-// 하나를 넣는다.
+// bit 범주의 만들 수 있는 것을 ListCreateItems의 차례로 넣는다. 묶음은 같은 문구(같은 Loc
+// 키)끼리다. entry(menu, item)가 항목 하나를 넣는다.
 template <class Entry>
 Result<void> FillCreatableKinds(Allocator& allocator, ui::MenuBuilder& menu,
                                 const AssetKindRegistry& kinds, uint32 bit,
                                 const Entry& entry) noexcept {
-    const usize slots = CreateItemSlots(kinds);
-    AssetBrowserCreateItem item;
-    for (usize slot = 0; slot < slots; ++slot) {
-        if (ReadCreateItem(kinds, slot, item) && item.IsIn(bit) && item.menu == nullptr &&
-            item.section == nullptr) {
-            entry(menu, item);
-        }
+    Array<AssetBrowserCreateItem> items(allocator);
+    if (auto listed = ListCreateItems(kinds, bit, items); !listed) {
+        return listed;
     }
 
     const AssetKindRegistry* source = &kinds;
-    for (usize slot = 0; slot < slots; ++slot) {
-        if (!ReadCreateItem(kinds, slot, item) || !item.IsIn(bit) || item.menu == nullptr ||
-            HasEarlierCreateItem(kinds, slot, bit, item, &SharesCreateMenu)) {
+    Allocator* memory = &allocator;
+    for (usize at = 0; at < items.Size(); ++at) {
+        const AssetBrowserCreateItem& item = items[at];
+        if (item.menu == nullptr) {
+            if (item.section != nullptr && (at == 0 || !SharesCreateSection(items[at - 1], item))) {
+                menu.BeginSection(*item.section);
+            }
+
+            entry(menu, item);
+            continue;
+        }
+
+        if (at != 0 && SharesCreateMenu(items[at - 1], item)) {
             continue;
         }
 
         // 종류는 메뉴가 열린 동안 바뀔 수 있어 열 때 다시 찾는다. 그 사이 없어졌으면 빈 메뉴다.
         const TypeId type = item.type;
         auto fill = ui::MenuFill::TryCreateLambda(
-            allocator, [source, type, bit, entry](ui::MenuBuilder& sub) noexcept -> Result<void> {
-                const AssetKindDesc* first = source->FindExact(type);
-                AssetBrowserCreateItem member;
-                for (usize at = 0; first != nullptr && at < CreateItemSlots(*source); ++at) {
-                    if (ReadCreateItem(*source, at, member) && member.IsIn(bit) &&
-                        member.menu != nullptr && member.menu->IsIdentical(first->createMenu)) {
+            allocator,
+            [source, memory, type, bit, entry](ui::MenuBuilder& sub) noexcept -> Result<void> {
+                const AssetKindDesc* const first = source->FindExact(type);
+                Array<AssetBrowserCreateItem> members(*memory);
+                if (auto listed = ListCreateItems(*source, bit, members); !listed) {
+                    return listed;
+                }
+
+                for (const AssetBrowserCreateItem& member : members) {
+                    if (first != nullptr && member.menu != nullptr &&
+                        member.menu->IsIdentical(first->createMenu)) {
                         entry(sub, member);
                     }
                 }
@@ -93,23 +120,6 @@ Result<void> FillCreatableKinds(Allocator& allocator, ui::MenuBuilder& menu,
         }
 
         menu.AddSubMenu(*item.menu, Move(fill.Value()));
-    }
-
-    for (usize slot = 0; slot < slots; ++slot) {
-        if (!ReadCreateItem(kinds, slot, item) || !item.IsIn(bit) || item.menu != nullptr ||
-            item.section == nullptr ||
-            HasEarlierCreateItem(kinds, slot, bit, item, &SharesCreateSection)) {
-            continue;
-        }
-
-        menu.BeginSection(*item.section);
-        AssetBrowserCreateItem member;
-        for (usize at = slot; at < slots; ++at) {
-            if (ReadCreateItem(kinds, at, member) && member.IsIn(bit) &&
-                SharesCreateSection(member, item)) {
-                entry(menu, member);
-            }
-        }
     }
 
     return Result<void>::Success();

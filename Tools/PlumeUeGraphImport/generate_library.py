@@ -40,7 +40,7 @@ ENGINE = ROOT / "Engine"
 IDS_HEADER = ENGINE / "Source" / "Runtime" / "Plume" / "Public" / "Plume" / "PlumeEngineScriptIds.h"
 sys.path.insert(0, str(HERE))
 from uasset_reader import read_exports  # noqa: E402
-from ue2plume import ConvertError, convert  # noqa: E402
+from ue2plume import NIAGARA_CUSTOM_VERSION_GUID, ConvertError, convert  # noqa: E402
 
 SHAPE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.18-ShapeLocation.ko.md PU4f2e"
 SHAPE_HEADER = "Shape Location library function, converted from the UE graph"
@@ -487,7 +487,8 @@ def import_package(commandlet, project, path, asset_id):
 def convert_script(content, script, ids, ue_luts=None, warnings=None, notices=None):
     path = script["path"]
     asset_id, version_id = ids[path]
-    exports = read_exports(content / (path + ".uasset"))
+    versions = {}
+    exports = read_exports(content / (path + ".uasset"), versions)
     script_props = ue_script_props(exports, path)
     data = ue_converted_version(script_props, path)
     check_metadata(path, exports, script_props, data, notices if notices is not None else [])
@@ -503,6 +504,7 @@ def convert_script(content, script, ids, ue_luts=None, warnings=None, notices=No
             "header": [f"{path.rsplit('/', 1)[-1]}: {script.get('header', SHAPE_HEADER)} "
                        f"({script.get('doc', SHAPE_DOC)})."],
             "ue_luts": ue_luts, "warnings": warnings,
+            "niagara_version": versions.get(NIAGARA_CUSTOM_VERSION_GUID),
         })
     except ConvertError as error:
         raise SystemExit(f"{path}: {error}")

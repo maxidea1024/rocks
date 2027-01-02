@@ -1,6 +1,7 @@
 #include "AssetBrowsingRequest.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Panels/PanelHost.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -8,9 +9,20 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// 모든 브라우저가 잠겼을 때의 알림이다(UE FindContentBrowserToSync — 3초 뒤 사라진다).
+constexpr TextLiteral AllBrowsersLockedText =
+    Loc("Shell.AssetBrowsing.AllLocked",
+        "Unable to browse to the requested asset. All Asset Browsers are locked.");
+constexpr float AllBrowsersLockedSeconds = 3.0f;
+
+} // namespace
 
 ShellAssetBrowsing::ShellAssetBrowsing(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pathChoice_(allocator) {
@@ -89,9 +101,15 @@ Result<void> ShellAssetBrowsing::ShowAssets(Span<const AssetId> assets) noexcept
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    AssetBrowsingProvider* target = RevealPrimary();
+    AssetBrowsingProvider* target = RevealTarget(false);
     if (target == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+        // 걸린 것이 있는데 쓸 것이 없으면 모두 잠긴 것이다.
+        if (entries_.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        NotifyAllLocked();
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     return target->ShowAssets(assets);
@@ -103,7 +121,7 @@ Result<void> ShellAssetBrowsing::ShowAsset(AssetId asset) noexcept {
 }
 
 Result<void> ShellAssetBrowsing::ImportInto(StringView folder) noexcept {
-    AssetBrowsingProvider* target = RevealPrimary();
+    AssetBrowsingProvider* target = RevealTarget(true);
     if (target == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -129,7 +147,8 @@ Result<AssetBrowsingToken> ShellAssetBrowsing::BeginCreate(AssetInlineCreateArgs
         });
     }
 
-    AssetBrowsingProvider* target = RevealPrimary();
+    // 잠기지 않은 것을 먼저 쓰고, 모두 잠겼으면 주 브라우저에서 짓는다(UE CreateNewAsset).
+    AssetBrowsingProvider* target = RevealTarget(FindTarget(false) == nullptr);
     if (target == nullptr) {
         return Begun::Failure(ErrorCode::NotReady);
     }
@@ -145,8 +164,19 @@ Result<AssetBrowsingToken> ShellAssetBrowsing::BeginCreate(AssetInlineCreateArgs
     return Begun::Success(AssetBrowsingToken(request));
 }
 
-AssetBrowsingProvider* ShellAssetBrowsing::RevealPrimary() noexcept {
-    if (entries_.IsEmpty() && fallback_.IsBound()) {
+ShellAssetBrowsing::Entry* ShellAssetBrowsing::FindTarget(bool allowLocked) const noexcept {
+    for (usize at = entries_.Size(); at > 0; --at) {
+        Entry* entry = entries_[at - 1].Get();
+        if (allowLocked || !entry->provider->IsLocked()) {
+            return entry;
+        }
+    }
+
+    return nullptr;
+}
+
+AssetBrowsingProvider* ShellAssetBrowsing::RevealTarget(bool allowLocked) noexcept {
+    if (FindTarget(allowLocked) == nullptr && fallback_.IsBound()) {
         // 대체 보이기가 브라우저를 열면 그 보기가 provider로 걸린다.
         if (auto revealed = fallback_.Execute(); !revealed) {
             Log::Warning(LogEditorFramework, "No Asset Browser could be opened ({Error})",
@@ -154,22 +184,37 @@ AssetBrowsingProvider* ShellAssetBrowsing::RevealPrimary() noexcept {
         }
     }
 
-    if (entries_.IsEmpty()) {
+    const Entry* target = FindTarget(allowLocked);
+    if (target == nullptr) {
         return nullptr;
     }
 
-    Entry& primary = *entries_[entries_.Size() - 1];
-    if (primary.host != nullptr) {
-        if (auto revealed = primary.host->Reveal(primary.panel.View()); !revealed) {
+    if (target->host != nullptr) {
+        if (auto revealed = target->host->Reveal(target->panel.View()); !revealed) {
             Log::Warning(LogEditorFramework,
                          "The Asset Browser panel '{Panel}' could not be brought forward "
                          "({Error})",
-                         primary.panel.View(), ErrorCodeName(revealed.Error()));
+                         target->panel.View(), ErrorCodeName(revealed.Error()));
         }
     }
 
-    // 앞에 내기가 목록을 바꿨을 수 있다(새 보기가 걸림) — 주 provider를 다시 읽는다.
-    return Primary();
+    // 앞에 내기가 목록을 바꿨을 수 있다(새 보기가 걸림) — 다시 고른다.
+    const Entry* revealed = FindTarget(allowLocked);
+    return revealed != nullptr ? revealed->provider : nullptr;
+}
+
+void ShellAssetBrowsing::NotifyAllLocked() noexcept {
+    Log::Info(LogEditorFramework,
+              "Unable to browse to the requested asset. All Asset Browsers are locked");
+    if (notifications_ == nullptr) {
+        return;
+    }
+
+    ui::NotificationInfo info(allocator_);
+    info.text = AllBrowsersLockedText;
+    info.expireDuration = AllBrowsersLockedSeconds;
+    // 알리지 못한 까닭은 알림 서비스가 로그로 남긴다.
+    (void)notifications_->Add(Move(info));
 }
 
 usize ShellAssetBrowsing::IndexOf(const AssetBrowsingProvider& provider) const noexcept {

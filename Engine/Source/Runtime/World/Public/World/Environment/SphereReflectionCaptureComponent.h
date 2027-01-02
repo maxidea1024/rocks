@@ -26,6 +26,9 @@ public:
     AssetId EditorSprite() const noexcept override;
 #endif
 
+    // 영향 구와 가운데의 작은 구다(UE DrawRadius0, DrawRadius1).
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override;
+
     float InfluenceRadius() const noexcept {
         return influenceRadius_;
     }

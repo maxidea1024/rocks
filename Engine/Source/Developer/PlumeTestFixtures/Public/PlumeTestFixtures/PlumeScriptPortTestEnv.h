@@ -108,6 +108,34 @@ inline Guid PortCall(ScriptDoc& doc, PlumeTypeId portType, StringView function,
                       specifiers);
 }
 
+// 서술 핀 뒤에 가변 핀 inputs·outputs를 더한 포트 함수 호출 노드다(Docs/Design/Plume/
+// 12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.3절).
+inline Guid PortCallVariadic(ScriptDoc& doc, PlumeTypeId portType, StringView function,
+                             std::initializer_list<ScriptPin> inputs,
+                             std::initializer_list<ScriptPin> outputs) noexcept {
+    const PlumePortFunction* signature = PlumePortRegistry::FindFunction(portType, function);
+    Need(signature != nullptr, "Plume port test function is missing");
+    PlumeCallNodeProperties properties(doc.env.allocator);
+    properties.name = doc.env.Intern(function);
+    properties.function = doc.env.Intern(function);
+    properties.portType = doc.env.Intern(PlumeTypeRegistry::Name(portType));
+    properties.functionVersion = signature->version;
+    PlumePortCallPins pins(doc.env.allocator);
+    Need(PlumeMakePortCallPins(portType, function, doc.env.objects, pins).IsOk(),
+         "Plume port test call pins failed");
+    properties.inputs = Move(pins.inputs);
+    properties.outputs = Move(pins.outputs);
+    doc.env.Pins(properties.inputs, inputs);
+    doc.env.Pins(properties.outputs, outputs);
+    const Guid id = doc.Add(PlumeNodeKind::Call, properties);
+    for (nodegraph::PinValueEntry& entry : pins.inputDefaults) {
+        Need(doc.Find(id).inputDefaults.TryPushBack(Move(entry)).IsOk(),
+             "Plume port test input default failed");
+    }
+
+    return id;
+}
+
 // 핀 목록을 손으로 준 포트 함수 호출 노드다(핀 대조 음성 시험).
 inline Guid PortCallPins(ScriptDoc& doc, PlumeTypeId portType, StringView function,
                          std::initializer_list<ScriptPin> inputs,

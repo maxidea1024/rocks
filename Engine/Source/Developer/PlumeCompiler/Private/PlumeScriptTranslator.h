@@ -387,12 +387,20 @@ private:
     // 포트 타입 MapGet 출력의 기본값 분류다(9.8.4절 기본값 분류 2–5).
     FrontDefaultUse ClassifyPortDefault(uint32 node, Name key, Name name, StringView text,
                                         uint32 head, bool mapFailed) noexcept;
-    // 포트 함수 호출 노드 핀 대조(9.8.5절 검사 9)다. 어긋나면 메시지를 남기고 거짓이다.
+    // 포트 함수 호출 노드 핀 대조(9.8.5절 검사 9)다. 어긋나면 메시지를 남기고 거짓이다. 가변
+    // flag가 있는 방향의 남은 핀은 가변 핀으로 노드 핀 차례대로 variadicInputs·variadicOutputs와
+    // 그 노드 key(inputKeys·outputKeys)에 담는다(12.15.3절).
     bool PortPinsMatch(uint32 node, const PlumePortClassDesc& desc,
-                       const PlumePortFunction& function, PlumeTypeId portType) noexcept;
-    // 선언 열쇠(원소·함수·specifier)의 선언 번호다(상한이면 ScriptTooLarge 한 번 — FrontNone).
+                       const PlumePortFunction& function, PlumeTypeId portType,
+                       Array<PlumeCompiledVariadicName>& variadicInputs,
+                       Array<PlumeCompiledVariadicName>& variadicOutputs, Array<Name>& inputKeys,
+                       Array<Name>& outputKeys) noexcept;
+    // 선언 열쇠(원소·함수·specifier·가변 핀)의 선언 번호다(상한이면 ScriptTooLarge 한 번 —
+    // FrontNone).
     uint32 FindOrAddExternal(uint32 port, const PlumePortFunction& function,
                              Span<const PlumePortSpecifierValue> specifiers,
+                             Span<const PlumeCompiledVariadicName> variadicInputs,
+                             Span<const PlumeCompiledVariadicName> variadicOutputs,
                              Span<const PlumeIrType> inputs, Span<const PlumeIrType> outputs,
                              Guid node) noexcept;
     bool ReadPortSpecifiers(uint32 node, const PlumePortFunction& function,

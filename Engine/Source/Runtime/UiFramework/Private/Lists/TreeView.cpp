@@ -20,11 +20,13 @@ void WarnTreeKeyFailure(const Result<void>& result, StringView action) noexcept 
 } // namespace
 
 TreeView::TreeView(Allocator& allocator, TableRowSource& source) noexcept
-    : ListView(allocator, source), expanded_(allocator), visible_(allocator), places_(allocator) {
+    : ListView(allocator, source), expanded_(allocator), ancestors_(allocator), visible_(allocator),
+      places_(allocator) {
 }
 
 TreeView::TreeView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept
-    : ListView(allocator, source), expanded_(allocator), visible_(allocator), places_(allocator) {
+    : ListView(allocator, source), expanded_(allocator), ancestors_(allocator), visible_(allocator),
+      places_(allocator) {
 }
 
 Result<void> TreeView::SetExpanded(uint64 key, bool expanded) noexcept {
@@ -247,6 +249,7 @@ Result<void> TreeView::RebuildVisible(bool expandAll) noexcept {
     visible_ = Move(ordered);
     places_ = Move(places);
     hierarchyDirty_ = false;
+    RefreshSelectionAncestors();
     NotifyExpansion(newlyExpanded.View(), true);
     return Result<void>::Success();
 }
@@ -315,6 +318,77 @@ Result<void> TreeView::SetExpandedRecursive(uint64 key, bool expanded) noexcept 
     }
 
     return finish(Result<void>::Success());
+}
+
+void TreeView::SetHighlightsSelectionAncestors(bool highlights) noexcept {
+    if (highlightsAncestors_ != highlights) {
+        highlightsAncestors_ = highlights;
+        RefreshSelectionAncestors();
+    }
+}
+
+void TreeView::RefreshSelectionAncestors() noexcept {
+    ancestors_.Clear();
+    if (highlightsAncestors_) {
+        if (auto collected = CollectSelectionAncestors(); !collected) {
+            // 강조만 빠진다.
+            ancestors_.Clear();
+            Log::Warning(LogTreeView,
+                         "The parents of the selected rows could not be listed: {Error}",
+                         ErrorCodeName(collected.Error()));
+        }
+    }
+
+    InvalidatePaint();
+}
+
+Result<void> TreeView::CollectSelectionAncestors() noexcept {
+    // 보이는 행(전위 순서)을 뒤에서부터 본다. 깊이 d인 행에서 거슬러 올라가 처음 만나는 깊이 d−1인
+    // 행이 부모다. wanted는 부모를 찾는 중인 행의 깊이이고, 그사이에 만난 고른 행도 위에서 같은
+    // 조상으로 모이므로 하나만 기억하면 된다.
+    uint32 wanted = 0;
+    for (usize at = visible_.Size(); at > 0; --at) {
+        const TableItem& item = visible_[at - 1];
+        const bool ancestor = wanted != 0 && item.depth + 1 == wanted;
+        if (ancestor) {
+            if (auto added = ancestors_.Add(item.key); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        if (ancestor || IsSelected(item.key)) {
+            wanted = item.depth;
+        }
+    }
+
+    Array<uint64> hidden(allocator_);
+    if (auto listed = source_.AppendSelectionAncestors(hidden); !listed) {
+        return listed;
+    }
+
+    for (const uint64 key : hidden) {
+        if (auto added = ancestors_.Add(key); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void TreeView::OnSelectionUpdated() noexcept {
+    if (highlightsAncestors_) {
+        RefreshSelectionAncestors();
+    }
+}
+
+bool TreeView::IsItemHighlighted(uint64 key) const noexcept {
+    return ancestors_.Contains(key);
+}
+
+void TreeView::OnItemDoubleClicked(const TableItem& item) noexcept {
+    if (item.hasChildren) {
+        WarnTreeKeyFailure(SetExpanded(item.key, !IsExpanded(item.key)), "toggle the pressed row");
+    }
 }
 
 NavigationBoundary TreeView::OnNavigation(uint32 user, FocusDirection direction) noexcept {

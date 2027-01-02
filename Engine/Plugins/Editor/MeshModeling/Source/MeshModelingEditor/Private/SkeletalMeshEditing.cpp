@@ -20,6 +20,14 @@
 #include <EditorMesh/MeshEditorHost.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Object/ObjectRegistry.h>
+#include <SkeletonView/SkeletonItemRef.h>
+#include <SkeletonView/SkeletonModel.h>
+#include <SkeletonView/SkeletonSelection.h>
 
 namespace rocks::editor {
 
@@ -34,8 +42,8 @@ SkeletalMeshEditing::SkeletalMeshEditing(Allocator& allocator, MeshEditorHost& h
                                          MeshToolRegistry& registry,
                                          MeshModelingWorkers& workers) noexcept
     : allocator_(allocator), host_(host), workers_(workers),
-      edited_(allocator, host.Document().History()), original_(allocator),
-      session_(allocator, registry, *this) {
+      edited_(allocator, host.Document().History()), original_(allocator), bones_(allocator),
+      colors_(allocator), shown_(allocator), session_(allocator, registry, *this) {
     edited_.SetOnChanged(Delegate<void()>::CreateLambda([this]() noexcept { OnEditedChanged(); }));
 }
 
@@ -43,6 +51,8 @@ SkeletalMeshEditing::~SkeletalMeshEditing() noexcept {
     // 부서지는 동안의 알림은 받을 쪽이 없다.
     changed_.Unbind();
     settle_.Unbind();
+    (void)host_.BoneSelection().OnChanged().Remove(picked_);
+    (void)host_.OnSkeletonChanged().Remove(skeletonChanged_);
     if (UnappliedCount() != 0) {
         Log::Warning(LogMeshModelingEditor,
                      "{Count} mesh changes of LOD {Lod} were dropped without being applied",
@@ -55,9 +65,40 @@ Result<void> SkeletalMeshEditing::Open() noexcept {
         return opened;
     }
 
+    if (auto listening = ListenToBones(); !listening) {
+        return listening;
+    }
+
     // 실패는 Warning으로 남고, 에셋이 바뀌면 다시 읽는다.
     (void)Sync();
     return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshEditing::ListenToBones() noexcept {
+    auto picked =
+        host_.BoneSelection().OnChanged().TryAddLambda([this]() noexcept { OnBonePicked(); });
+    if (!picked) {
+        return Result<void>::Failure(picked.Error());
+    }
+
+    picked_ = picked.Value();
+    // 본이 사라져 고른 것이 빠질 때는 고르기가 알리지 않는다.
+    auto changed = host_.OnSkeletonChanged().TryAddLambda([this]() noexcept { OnBonePicked(); });
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
+    }
+
+    skeletonChanged_ = changed.Value();
+    notedBone_ = CurrentBone();
+    return Result<void>::Success();
+}
+
+void SkeletalMeshEditing::OnBonePicked() noexcept {
+    const Optional<uint32> bone = CurrentBone();
+    if (bone != notedBone_) {
+        notedBone_ = bone;
+        session_.NoteCurrentBone();
+    }
 }
 
 const DynamicMesh& SkeletalMeshEditing::ShownMesh() const noexcept {
@@ -181,12 +222,17 @@ Result<void> SkeletalMeshEditing::Load(uint32 lod) noexcept {
 
     auto hash = HashSkeletalMeshSource(host_, lod);
     MeshSource source(allocator_);
+    BoneHierarchy bones(allocator_);
     DynamicMesh mesh(allocator_);
     MeshReadReport report;
     Result<void> read =
         hash ? host_.ReadLodSource(lod, source) : Result<void>::Failure(hash.Error());
     if (read) {
         read = ReadMeshSource(source, {}, mesh, report);
+    }
+
+    if (read) {
+        read = CopyBones(bones);
     }
 
     if (read) {
@@ -219,7 +265,9 @@ Result<void> SkeletalMeshEditing::Load(uint32 lod) noexcept {
     }
 
     original_ = Move(source);
+    bones_ = Move(bones);
     loaded_ = true;
+    OnBonePicked();
     NoteChanged();
     return Result<void>::Success();
 }
@@ -231,11 +279,25 @@ Result<void> SkeletalMeshEditing::Unload() noexcept {
     }
 
     original_ = MeshSource(allocator_);
+    bones_ = BoneHierarchy(allocator_);
     preview_ = nullptr;
+    (void)ShowVertexColors({});
     loaded_ = false;
     failed_ = false;
     NoteChanged();
     return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshEditing::CopyBones(BoneHierarchy& bones) const noexcept {
+    TransactionHistory& history = host_.Document().History();
+    auto resolved = history.Registry().Resolve<SkeletalMesh>(history.Access(), host_.Mesh());
+    if (!resolved) {
+        return Result<void>::Failure(resolved.Error());
+    }
+
+    auto mesh = resolved.Value().Get();
+    return mesh ? CopyBoneHierarchy(mesh.Value()->bones, bones)
+                : Result<void>::Failure(mesh.Error());
 }
 
 Result<void> SkeletalMeshEditing::FinishAndApply() noexcept {
@@ -367,6 +429,21 @@ ObjectHandle SkeletalMeshEditing::SettingsOuter() const noexcept {
     return asset != nullptr ? asset->Package() : ObjectHandle{};
 }
 
+const BoneHierarchy* SkeletalMeshEditing::Bones() const noexcept {
+    return loaded_ && !bones_.bones.IsEmpty() ? &bones_ : nullptr;
+}
+
+Optional<uint32> SkeletalMeshEditing::CurrentBone() const noexcept {
+    const Span<const SkeletonItemRef> picked = host_.BoneSelection().Items();
+    if (!loaded_ || picked.IsEmpty() || picked[picked.Size() - 1].kind != SkeletonItemKind::Bone) {
+        return {};
+    }
+
+    // 메시의 본은 항목 번호가 곧 본 번호다. 스켈레톤에만 있는 본은 그 뒤에 있다.
+    const uint32 item = host_.Skeleton().Find(picked[picked.Size() - 1]);
+    return item < bones_.bones.Size() ? Optional<uint32>(item) : Optional<uint32>();
+}
+
 EditorPreviewViewport* SkeletalMeshEditing::Viewport() noexcept {
     return &host_.Viewport();
 }
@@ -380,9 +457,85 @@ void SkeletalMeshEditing::ShowNotice(const Text& notice) noexcept {
     NoteChanged();
 }
 
+void SkeletalMeshEditing::ShowPointerText(const Text& text, const Vec2d& pixel) noexcept {
+    if (text.IsEmpty() && pointerText_.IsEmpty()) {
+        return;
+    }
+
+    pointerText_ = text.Clone();
+    pointerTextPlace_ = pixel;
+    NoteChanged();
+}
+
 void SkeletalMeshEditing::ShowPreview(const DynamicMesh* mesh) noexcept {
     preview_ = mesh;
     NoteShown();
+}
+
+Result<void> SkeletalMeshEditing::ShowVertexColors(Span<const LinearColor> colors) noexcept {
+    if (colors.IsEmpty() && colors_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (!colors.IsEmpty() && colors.Size() != ShownMesh().VertexIdLimit()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 지우는 것은 실패하지 않는다.
+    colors_.Clear();
+    auto copied = colors_.TryAppend(colors);
+    ++colorRevision_;
+    host_.Viewport().View().RequestRedraw();
+    return copied;
+}
+
+Result<void> SkeletalMeshEditing::NoteShownWeights(Span<const uint32> vertices) noexcept {
+    host_.Viewport().View().RequestRedraw();
+    return shown_.AddWeights(vertices);
+}
+
+Result<void> SkeletalMeshEditing::UpdateVertexColors(Span<const uint32> vertices,
+                                                     Span<const LinearColor> colors) noexcept {
+    if (colors_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (vertices.Size() != colors.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < vertices.Size(); ++index) {
+        if (vertices[index] >= colors_.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        colors_[vertices[index]] = colors[index];
+    }
+
+    host_.Viewport().View().RequestRedraw();
+    return shown_.AddColors(vertices);
+}
+
+Result<uint64> SkeletalMeshEditing::ReadShownPositions(uint64 revision, Array<Vec3d>& positions,
+                                                       Array<uint32>& moved) const noexcept {
+    return shown_.Read(revision, positions, moved);
+}
+
+void SkeletalMeshEditing::FocusViewport() noexcept {
+    EditorViewportView& view = host_.Viewport().View();
+    ui::Application* const application = ui::Application::Find(view);
+    if (application == nullptr) {
+        return;
+    }
+
+    const uint32 user = application->LastInputUser();
+    const SharedPtr<ui::Element> focused = application->GetFocus(user);
+    if (focused && (focused.Get() == &view || focused->IsA<ui::EditableText>())) {
+        return;
+    }
+
+    // 창이 아직 붙지 않았거나 닫히는 중이면 옮길 곳이 없다.
+    (void)application->SetFocus(user, view);
 }
 
 void SkeletalMeshEditing::RequestUpdate() noexcept {
@@ -404,6 +557,7 @@ void SkeletalMeshEditing::NoteChanged() noexcept {
 }
 
 void SkeletalMeshEditing::NoteShown() noexcept {
+    shown_.Reset();
     ++shownRevision_;
     host_.Viewport().View().RequestRedraw();
     NoteChanged();

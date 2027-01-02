@@ -15,7 +15,7 @@ bool AudioDeviceContext::IsVirtualizable(const Record& record) const noexcept {
     const SoundPlayable& playable = *record.sound.Get();
     return virtual_.enabled && playable.looping &&
            playable.virtualizationMode != SoundVirtualizationMode::Disabled &&
-           !record.stopRequested && record.fadeEndFrame == NoFadeFrame;
+           !record.stopRequested && !record.sourceEnded && record.fadeEndFrame == NoFadeFrame;
 }
 
 uint64 AudioDeviceContext::VirtualCheckDelay(const Record& record) const noexcept {

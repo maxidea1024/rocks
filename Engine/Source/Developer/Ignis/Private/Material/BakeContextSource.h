@@ -25,7 +25,9 @@ enum class BakeContextSource : uint8 {
     // 구름 표본점·관측 위치 값이다(BakeCloudSupply — 14.13.4절).
     Cloud = 8,
     // sky light를 카메라로 본 값과 대기 값이다(BakeSkySupply — 14.14.4절).
-    Sky = 9
+    Sky = 9,
+    // 소스 메시의 정면에서 본 값과 소스 인스턴스 값이다(BakeHlodSupply — 14.9.12절).
+    Hlod = 10
 };
 
 } // namespace rocks::bake_material

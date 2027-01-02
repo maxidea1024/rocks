@@ -56,6 +56,14 @@ public:
     usize SlotCount() const noexcept;
     float SlotValue(usize index) const noexcept;
     Result<void> SetSlotValue(usize index, float value) noexcept;
+    // 칸의 크기 규칙과 최소 길이를 바꾼다(몫은 그대로다). 접으면 머리 높이만 쓰고 펼치면 남은
+    // 길이를 나누는 영역처럼, 내용의 상태에 따라 규칙이 바뀌는 칸에 쓴다(UE SSplitter 칸의
+    // SizeRule·MinSize 속성). 없는 칸이거나 최소가 0 이상 유한수가 아니면 InvalidArgument다.
+    //
+    // 사용 예(펼침 영역을 쌓은 세로 막대):
+    //   (void)split->SetSlotSizing(0, expanded ? SplitterSizeRule::FractionOfParent
+    //                                          : SplitterSizeRule::SizeToContent, 32);
+    Result<void> SetSlotSizing(usize index, SplitterSizeRule rule, float minSize) noexcept;
     // 칸 값을 바깥에서 읽는다(Docs/Design/UiToolkit 35.2절 d3a1 — 여러 행의 분할 막대가 한 열 폭을
     // 나눠 쓴다). 묶이면 배치·SlotValue가 저장 값 대신 이것을 부르고, 끌기는 칸의 onResized로
     // 알린다(바깥 값을 바꾸는 것은 호출자다). 빈 delegate는 저장 값으로 돌아간다. 범위 밖은

@@ -72,7 +72,8 @@ void DownmixToStereo(ChannelLayout layout, const PlanarConstView& source,
 Result<void> AudioMixer::CreateEffects(Allocator& allocator) noexcept {
     // 효과 칸·seqlock·plan 효과 배열·scratch·key 버퍼를 미리 잡는다(블록 처리와 plan 게시는
     // 할당하지 않는다 — 3.47.6절).
-    const uint32 effects = config_.maxEffects;
+    // voice 효과 칸은 버스 칸 뒤에 잇는다(3.72.2절).
+    const uint32 effects = config_.maxEffects + config_.maxVoiceEffects;
     const uint32 buses = config_.maxBuses;
     const uint32 outputs = OutputChannelCount();
     const uint32 frames = config_.blockFrames;
@@ -119,6 +120,12 @@ Result<void> AudioMixer::CreateEffects(Allocator& allocator) noexcept {
     }
 
     effectDownmix_ = Move(downmix.Value());
+    auto voiceScratch = PlanarBuffer::TryCreate(MaxVoiceEffectChannels, frames, allocator);
+    if (!voiceScratch) {
+        return Result<void>::Failure(voiceScratch.Error());
+    }
+
+    voiceEffectScratch_ = Move(voiceScratch.Value());
     for (PlanarBuffer& buffer : keyBuffers_) {
         auto created = PlanarBuffer::TryCreate(outputs, frames, allocator);
         if (!created) {
@@ -152,7 +159,7 @@ Result<AudioEffectHandle> AudioMixer::AcquireEffect(UniquePtr<AudioEffect> effec
         return Result<AudioEffectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (uint32 index = 0; index < controlEffects_.Size(); ++index) {
+    for (uint32 index = 0; index < config_.maxEffects; ++index) {
         ControlEffect& slot = controlEffects_[index];
         if (!slot.acquired) {
             slot.acquired = true;
@@ -202,7 +209,7 @@ Result<UniquePtr<AudioEffect>> AudioMixer::ReleaseEffect(AudioEffectHandle effec
 
     // RT가 이 효과가 든 plan을 아직 쓸 수 있으면 놓지 않는다(버스 칸과 같은 규칙).
     ControlEffect& slot = controlEffects_[effect.index];
-    if (slot.inLatestPlan ||
+    if (slot.bound || slot.inLatestPlan ||
         (slot.removedAtSerial != 0 && AdoptedPlanSerial() < slot.removedAtSerial)) {
         return Released::Failure(ErrorCode::Busy);
     }
@@ -266,8 +273,9 @@ Result<void> AudioMixer::ValidatePlanEffects(Span<const AudioBusLink> links,
                     return Result<void>::Failure(ErrorCode::StaleHandle);
                 }
 
-                // 효과는 버스 칸 하나·체인 하나에만 둔다.
-                if (planEffectStamp_[effect.index] == planStamp_) {
+                // 효과는 버스 칸 하나·체인 하나에만 둔다. voice 효과는 넣을 수 없다.
+                if (effect.index >= config_.maxEffects ||
+                    planEffectStamp_[effect.index] == planStamp_) {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 
@@ -543,6 +551,41 @@ void AudioMixer::AdoptPlanEffects(const BusPlan& plan) noexcept {
     counters_.activeEffects = plan.effectCount;
 }
 
+void AudioMixer::ApplyEffectSeqlock(uint32 index, uint32 generation, AudioEffect& effect) noexcept {
+    RtEffect& rt = rtEffects_[index];
+    const SharedEffect& shared = sharedEffects_[index];
+    const uint32 before = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&shared.version);
+    if (before == 0 || before == rt.lastVersion) {
+        return;
+    }
+
+    if ((before & mixer_internal::SeqlockWritingBit) != 0) {
+        ++counters_.skippedSeqlockReads;
+        return;
+    }
+
+    uint32 words[EffectParamWords] = {};
+    const uint32 owner = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.generation);
+    for (uint32 word = 0; word < EffectParamWords; ++word) {
+        words[word] = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.contents[word]);
+    }
+
+    platform::AtomicThreadFence<platform::MemoryOrder::Acquire>();
+    if (platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.version) != before) {
+        ++counters_.skippedSeqlockReads;
+        return;
+    }
+
+    rt.lastVersion = before;
+    if (owner != generation) {
+        return;
+    }
+
+    AudioEffectParams params;
+    platform::MemoryCopy(&params, words, sizeof(AudioEffectParams));
+    effect.SetParameters(params);
+}
+
 void AudioMixer::ProcessEffectSeqlocks() noexcept {
     const BusPlan& plan = plans_[rtPlan_];
     for (uint32 position = 0; position < plan.orderCount; ++position) {
@@ -550,43 +593,8 @@ void AudioMixer::ProcessEffectSeqlocks() noexcept {
         for (uint32 c = 0; c < plan.chainCount[slot]; ++c) {
             const PlanChain& chain = plan.chains[static_cast<usize>(slot) * MaxBusEffectChains + c];
             for (uint32 e = 0; e < chain.effectCount; ++e) {
-                const uint32 index = chain.effectSlots[e];
-                RtEffect& rt = rtEffects_[index];
-                const SharedEffect& shared = sharedEffects_[index];
-                const uint32 before =
-                    platform::AtomicLoad<platform::MemoryOrder::Acquire>(&shared.version);
-                if (before == 0 || before == rt.lastVersion) {
-                    continue;
-                }
-
-                if ((before & mixer_internal::SeqlockWritingBit) != 0) {
-                    ++counters_.skippedSeqlockReads;
-                    continue;
-                }
-
-                uint32 words[EffectParamWords] = {};
-                const uint32 generation =
-                    platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.generation);
-                for (uint32 word = 0; word < EffectParamWords; ++word) {
-                    words[word] = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(
-                        &shared.contents[word]);
-                }
-
-                platform::AtomicThreadFence<platform::MemoryOrder::Acquire>();
-                if (platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.version) !=
-                    before) {
-                    ++counters_.skippedSeqlockReads;
-                    continue;
-                }
-
-                rt.lastVersion = before;
-                if (generation != chain.effectGenerations[e]) {
-                    continue;
-                }
-
-                AudioEffectParams params;
-                platform::MemoryCopy(&params, words, sizeof(AudioEffectParams));
-                chain.effects[e]->SetParameters(params);
+                ApplyEffectSeqlock(chain.effectSlots[e], chain.effectGenerations[e],
+                                   *chain.effects[e]);
             }
         }
     }

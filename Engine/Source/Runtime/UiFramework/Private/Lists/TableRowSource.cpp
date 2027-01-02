@@ -2,6 +2,10 @@
 
 namespace rocks::ui {
 
+Result<void> TableRowSource::AppendSelectionAncestors(Array<uint64>&) const noexcept {
+    return Result<void>::Success();
+}
+
 uint32 TableRowSource::ChildCount(uint64) const noexcept {
     return 0;
 }

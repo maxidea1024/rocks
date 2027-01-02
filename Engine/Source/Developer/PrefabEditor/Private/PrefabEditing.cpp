@@ -9,6 +9,7 @@
 #include <LevelAssets/LevelMeshBatchActor.generated.h>
 #include <LevelAssets/LevelMeshBatchActor.h>
 #include <LevelAssets/LevelNodeTag.h>
+#include <LevelAssetsEditor/ChildActorTags.h>
 #include <LevelAssetsEditor/LevelNodeTagSink.h>
 #include <LevelAssetsEditor/LevelRecordTags.h>
 #include <Platform/Fatal.h>
@@ -23,6 +24,7 @@
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabEditing.h>
 #include <PrefabEditor/PrefabEditorArchetypes.h>
+#include <PrefabEditor/PrefabNodeTag.h>
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -260,6 +262,24 @@ Result<void> CollectRecordTags(Allocator& allocator, const AssetTypeHookTable& t
     }
 
     return done ? FinishLevelRecordTags(allocator, table, sink) : Move(done);
+}
+
+// 본문 Actor가 둔 자식 Actor 가운데 태그를 내지 못하는 것을 알린다(EngineRuntime 47.12절).
+Result<void> WarnUntaggedPrefabChildren(Allocator& allocator, World& world,
+                                        const AssetTypeHookTable& table,
+                                        Span<const ObjectHandle> roots) noexcept {
+    Array<ObjectHandle> components(allocator);
+    for (const ObjectHandle root : roots) {
+        auto listed = world.With<Actor>(root, [&components](Actor& actor) noexcept {
+            return components.TryAppend(actor.Components());
+        });
+        if (!listed) {
+            return listed;
+        }
+    }
+
+    return WarnUntaggedChildActors(allocator, table, world.Objects(), world.Access(),
+                                   components.View(), PrefabNodeTagExtension);
 }
 
 // 본문 root가 LevelMeshBatchActor 하나면 그 원본 레벨이다(35-Pf9cMeshBatch 16.43.4절 — 아니면 0).
@@ -1666,6 +1686,11 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
                                            placements.View(), recordTags);
         !collected) {
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
+    }
+
+    if (auto checked = WarnUntaggedPrefabChildren(allocator, world, *set.Hooks(), input.roots);
+        !checked) {
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, checked.Error(), asset);
     }
 
     PrefabSaveResult result;

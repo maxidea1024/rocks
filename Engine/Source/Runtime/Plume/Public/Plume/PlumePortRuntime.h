@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Plume/PlumePortBindInfo.h>
 #include <Plume/PlumePortInstanceContext.h>
+#include <Plume/PlumePortSpawnEntry.h>
 #include <Plume/PlumePortTickGroups.h>
 #include <PlumeVm/PlumeVmExternal.h>
 
@@ -64,6 +65,21 @@ public:
     // 인스턴스가 받는다. 재초기화 요청은 없다. 기본은 아무것도 하지 않는다.
     virtual void FrameEndInstance(void* data,
                                   const PlumePortInstanceContext& context) const noexcept;
+
+    // 이미터 emitter(slot 번호)에 낼 생성 항목을 out 뒤에 더한다(서술 flag SpawnRequests일 때만 —
+    // Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.7절, UE DI
+    // PostStageTick). 묶음이 시스템 스크립트 결과 옮기기 뒤, 이미터 tick 앞에 step마다 부른다.
+    // 항목의 source는 context.source다. 오류(OutOfMemory)면 묶음이 그 이미터의 이번 step 포트
+    // 생성을 버린다. 기본은 아무것도 내지 않는다.
+    virtual Result<void> AppendSpawns(void* data, const PlumePortInstanceContext& context,
+                                      int32 emitter,
+                                      Array<PlumePortSpawnEntry>& out) const noexcept;
+
+    // 이미터 emitter가 이 포트가 낸 항목 entry로 생성 실행을 돈다(실행 앞 — count는 실제로 만들
+    // 수). 실행 뒤에는 entry null로 한 번 더 부른다(flag SpawnRequests일 때만). 기본은 아무것도
+    // 하지 않는다.
+    virtual void BeginSpawnRun(void* data, int32 emitter,
+                               const PlumePortSpawnEntry* entry) const noexcept;
 
     // 함수 하나의 VM 결합이다(UE GetVMExternalFunction). data는 이 인스턴스의 데이터(크기 0이면
     // null)이고, 인스턴스 데이터 없는 Object 근원 시스템 스크립트 함수는 묶음이 한 번 null로

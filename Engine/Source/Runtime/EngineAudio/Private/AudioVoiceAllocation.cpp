@@ -240,12 +240,15 @@ void AudioDeviceContext::UpdateWeights(uint64 now) noexcept {
 }
 
 void AudioDeviceContext::AssignVoices(ControlBatch& batch, uint64 now) noexcept {
+    TrimTails();
     candidates_.Clear();
     for (uint32 slot = 0; slot < records_.Size(); ++slot) {
         Record& record = records_[slot];
-        // 정지·steal fade 중인 재생은 경쟁하지 않고 voice를 끝까지 쥔다. 가상 재생은 후보가 아니다.
+        // 정지·steal fade 중이거나 꼬리만 나는 재생은 경쟁하지 않고 voice를 끝까지 쥔다. 가상
+        // 재생은 후보가 아니다.
         if (record.state == RecordState::Inactive || record.state == RecordState::Virtual ||
-            record.state == RecordState::BeatPending || record.stopRequested) {
+            record.state == RecordState::BeatPending || record.stopRequested ||
+            record.sourceEnded) {
             continue;
         }
 
@@ -454,12 +457,19 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
         spatialization.initial = SpatialParamsFor(record);
     }
 
+    // 효과는 voice마다 새로 만든다. 가상화에서 돌아온 소리에 옛 메아리가 겹치지 않는다(3.72.3절).
+    const audio::AudioVoiceEffects effects = AcquireVoiceEffects(record);
+    record.playsTail = effects.count != 0 && effects.playTails;
+    record.tailCut = false;
+    record.sourceEnded = false;
     auto play = mixer_.PreparePlay(record.voice, clips_[record.clip].id,
                                    playable.signalSource || playable.generator ? 0u : start,
                                    playable.looping && !playable.generator, ParamsFor(record, now),
-                                   route, spatialization);
+                                   route, spatialization, effects);
     if (!play) {
         (void)mixer_.ReleaseVoice(record.voice);
+        ReleaseVoiceEffects(record.voice.index);
+        record.playsTail = false;
         ReleaseClipUser(record.clip);
         record.voice = audio::AudioVoiceHandle{};
         record.clip = 0;
@@ -603,7 +613,8 @@ void AudioDeviceContext::DetachVoice(uint32 slot, ControlBatch& batch, uint64 no
         detached.fader.StartTo(0.0f, now, stealFadeFrames);
         detached.fadeEnd = now + stealFadeFrames;
     } else {
-        (void)mixer_.RequestStop(record.voice, audio::DefaultStopFadeFrames);
+        (void)mixer_.RequestStop(record.voice, audio::DefaultStopFadeFrames,
+                                 audio::AudioStopTail::Cut);
     }
 
     (void)detached_.TryPushBack(detached);
@@ -618,6 +629,7 @@ void AudioDeviceContext::DetachVoice(uint32 slot, ControlBatch& batch, uint64 no
     record.resumePending = false;
     record.state = RecordState::Voiceless;
     record.voicePaused = false;
+    record.playsTail = false;
     // 시작하기 전에 떼었으면 그 voice의 시작 위치에서 커서를 돌린다. 시작했으면 위에서 지금까지
     // 진행했다. 이 뒤는 record 시계다.
     if (!record.cursorRunning) {
@@ -638,6 +650,8 @@ void AudioDeviceContext::ReleaseDeferredVoice(uint32 slot, uint64 now) noexcept 
     (void)released;
     ReleaseVoiceBusRefs(record.voice.index);
     voiceSpatializerSettings_[record.voice.index] = SpatializerSettingsRef{};
+    ReleaseVoiceEffects(record.voice.index);
+    record.playsTail = false;
     ReleaseClipUser(record.clip);
     voiceOwners_[record.voice.index] = 0;
     RemoveSlot(deferred_, slot);
@@ -657,10 +671,10 @@ void AudioDeviceContext::ReleaseDeferredVoice(uint32 slot, uint64 now) noexcept 
 }
 
 bool AudioDeviceContext::CutStoppingVoice(StreamPool streamPool) noexcept {
-    // 정지 fade 중 voice 가운데 W가 가장 낮은 것, 동률이면 먼저 수락한 재생의 것이다(UE
-    // StopOldestStoppingSource — AD 4377–4446, 동률 규칙은 Rocks — 7절). 스트림 슬롯이 모자라면
-    // 같은 풀의 스트림 슬롯을 쥔 voice만 본다(다른 voice·다른 풀을 끊어도 그 슬롯이 생기지 않는다 —
-    // 3.50.7절). fade가 이미 짧으면 끊지 않는다.
+    // 원본이 끝나고 꼬리만 나는 재생을 먼저 끊는다. 그 다음은 정지 fade 중 voice 가운데 W가 가장
+    // 낮은 것, 동률이면 먼저 수락한 재생의 것이다(UE StopOldestStoppingSource — AD 4377–4446, 동률
+    // 규칙은 Rocks — 7절). 스트림 슬롯이 모자라면 같은 풀의 스트림 슬롯을 쥔 voice만 본다(다른
+    // voice·다른 풀을 끊어도 그 슬롯이 생기지 않는다 — 3.50.7절). fade가 이미 짧으면 끊지 않는다.
     constexpr usize None = NumericLimits<usize>::Max();
     const auto eligible = [&](uint32 clip, uint32 stopFade) noexcept {
         if (stopFade <= MinStopFadeFrames) {
@@ -679,14 +693,18 @@ bool AudioDeviceContext::CutStoppingVoice(StreamPool streamPool) noexcept {
     usize bestRecord = None;
     float bestWeight = 0.0f;
     uint64 bestSequence = 0;
-    const auto better = [&](float weight, uint64 sequence) noexcept {
-        return (bestDetached == None && bestRecord == None) || weight < bestWeight ||
-               (weight == bestWeight && sequence < bestSequence);
+    bool bestTail = false;
+    const auto better = [&](bool tail, float weight, uint64 sequence) noexcept {
+        if ((bestDetached == None && bestRecord == None) || tail != bestTail) {
+            return tail || !bestTail;
+        }
+
+        return weight < bestWeight || (weight == bestWeight && sequence < bestSequence);
     };
 
     for (usize index = 0; index < detached_.Size(); ++index) {
         const DetachedVoice& voice = detached_[index];
-        if (eligible(voice.clip, voice.stopFade) && better(voice.weight, voice.sequence)) {
+        if (eligible(voice.clip, voice.stopFade) && better(false, voice.weight, voice.sequence)) {
             bestDetached = index;
             bestRecord = None;
             bestWeight = voice.weight;
@@ -696,8 +714,12 @@ bool AudioDeviceContext::CutStoppingVoice(StreamPool streamPool) noexcept {
 
     for (usize index = 0; index < records_.Size(); ++index) {
         const Record& record = records_[index];
-        if (record.state == RecordState::Submitted && record.stopRequested &&
-            eligible(record.clip, record.stopFade) && better(record.weight, record.sequence)) {
+        // 꼬리를 남기는 정지는 fade가 짧아도 오래 간다.
+        const uint32 fade = record.playsTail && !record.tailCut ? NoPendingStop : record.stopFade;
+        if (record.state == RecordState::Submitted &&
+            (record.stopRequested || record.sourceEnded) && eligible(record.clip, fade) &&
+            better(record.sourceEnded, record.weight, record.sequence)) {
+            bestTail = record.sourceEnded;
             bestRecord = index;
             bestDetached = None;
             bestWeight = record.weight;
@@ -708,13 +730,13 @@ bool AudioDeviceContext::CutStoppingVoice(StreamPool streamPool) noexcept {
     if (bestDetached != None) {
         detached_[bestDetached].stopFade = MinStopFadeFrames;
         detached_[bestDetached].fading = false;
-        (void)mixer_.RequestStop(detached_[bestDetached].voice, MinStopFadeFrames);
+        (void)mixer_.RequestStop(detached_[bestDetached].voice, MinStopFadeFrames,
+                                 audio::AudioStopTail::Cut);
         return true;
     }
 
     if (bestRecord != None) {
-        records_[bestRecord].stopFade = MinStopFadeFrames;
-        (void)mixer_.RequestStop(records_[bestRecord].voice, MinStopFadeFrames);
+        CutTail(records_[bestRecord]);
         return true;
     }
 

@@ -18,7 +18,7 @@ class TextShaper;
 namespace rocks::editor {
 
 // 값 칸 작은 아이콘 단추의 아이콘 크기다(격자 행 단추와 같다 — PropertyGrid 행 아이콘).
-inline constexpr Vec2 InspectorValueIconSize{12, 12};
+inline constexpr Vec2 InspectorValueIconSize{16, 16};
 
 // 값 칸 옆에 두는 작은 아이콘 단추다(UE PropertyCustomizationHelpers의 MakeClearButton,
 // MakeUseSelectedButton, MakeBrowseButton). SimpleButton 모양이고 아이콘은 전경색이다. shaper는

@@ -1326,6 +1326,45 @@ Transform SkinnedMeshComponent::SocketTransform(Name socket, SocketSpace space) 
     return world.ToTransform();
 }
 
+bool SkinnedMeshComponent::HasAnySockets() const noexcept {
+    return loaded_ && (loaded_->bones.Sockets().Size() != 0 || loaded_->bones.BoneCount() != 0);
+}
+
+Result<void> SkinnedMeshComponent::CollectSockets(Array<ComponentSocket>& out) const noexcept {
+    if (!loaded_ || loaded_->names == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const auto add = [&](Name name, ComponentSocketType type) noexcept -> Result<void> {
+        auto text = loaded_->names->Acquire(name);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        ComponentSocket item(out.GetAllocator());
+        item.type = type;
+        if (!item.name.TryAssign(text.Value().View()) || !out.TryPushBack(Move(item))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<void>::Success();
+    };
+    const PoseSkeleton& bones = loaded_->bones;
+    for (const PoseSocket& socket : bones.Sockets()) {
+        if (auto added = add(socket.name, ComponentSocketType::Socket); !added) {
+            return added;
+        }
+    }
+
+    for (uint32 bone = 0; bone < bones.BoneCount(); ++bone) {
+        if (auto added = add(bones.BoneName(bone), ComponentSocketType::Bone); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool SkinnedMeshComponent::HasSocket(StringView socket) const noexcept {
     return DoesSocketExist(FindPoseName(socket));
 }

@@ -202,31 +202,32 @@ constexpr EditorViewportVisualizationItem VirtualShadowItems[] = {
          "drawn again in red")},
 };
 
+// UE View Modes 메뉴의 차례다(Ray Tracing Debug, Nanite, Lumen, Substrate, Virtual Shadow Map).
 constexpr EditorViewportVisualizationMenu Menus[] = {
+    {Kind::RayScene, Loc("EditorViewport.Visualization.RayScene", "Ray Scene Visualization"),
+     Loc("EditorViewport.Visualization.RaySceneToolTip",
+         "Select a mode for ray tracing scene visualization"),
+     Span<const EditorViewportVisualizationItem>(RaySceneItems)},
     {Kind::Polyte, Loc("EditorViewport.Visualization.Polyte", "Polyte Visualization"),
      Loc("EditorViewport.Visualization.PolyteToolTip", "Select a mode for Polyte visualization"),
      Span<const EditorViewportVisualizationItem>(PolyteItems)},
-    {Kind::VirtualShadow,
-     Loc("EditorViewport.Visualization.VirtualShadow", "Virtual Shadow Visualization"),
-     Loc("EditorViewport.Visualization.VirtualShadowToolTip",
-         "Select a mode for virtual shadow map visualization"),
-     Span<const EditorViewportVisualizationItem>(VirtualShadowItems)},
-    {Kind::Layered, Loc("EditorViewport.Visualization.Layered", "Layered Surface Visualization"),
-     Loc("EditorViewport.Visualization.LayeredToolTip",
-         "Select a mode for layered surface visualization"),
-     Span<const EditorViewportVisualizationItem>(LayeredItems)},
-    {Kind::Radia, Loc("EditorViewport.Visualization.Radia", "Radia Visualization"),
-     Loc("EditorViewport.Visualization.RadiaToolTip", "Select a mode for Radia visualization"),
-     Span<const EditorViewportVisualizationItem>(RadiaItems)},
     {Kind::DistanceField,
      Loc("EditorViewport.Visualization.DistanceField", "Distance Field Visualization"),
      Loc("EditorViewport.Visualization.DistanceFieldToolTip",
          "Select a mode for distance field visualization"),
      Span<const EditorViewportVisualizationItem>(DistanceFieldItems)},
-    {Kind::RayScene, Loc("EditorViewport.Visualization.RayScene", "Ray Scene Visualization"),
-     Loc("EditorViewport.Visualization.RaySceneToolTip",
-         "Select a mode for ray tracing scene visualization"),
-     Span<const EditorViewportVisualizationItem>(RaySceneItems)}};
+    {Kind::Radia, Loc("EditorViewport.Visualization.Radia", "Radia Visualization"),
+     Loc("EditorViewport.Visualization.RadiaToolTip", "Select a mode for Radia visualization"),
+     Span<const EditorViewportVisualizationItem>(RadiaItems)},
+    {Kind::Layered, Loc("EditorViewport.Visualization.Layered", "Layered Surface Visualization"),
+     Loc("EditorViewport.Visualization.LayeredToolTip",
+         "Select a mode for layered surface visualization"),
+     Span<const EditorViewportVisualizationItem>(LayeredItems)},
+    {Kind::VirtualShadow,
+     Loc("EditorViewport.Visualization.VirtualShadow", "Virtual Shadow Visualization"),
+     Loc("EditorViewport.Visualization.VirtualShadowToolTip",
+         "Select a mode for virtual shadow map visualization"),
+     Span<const EditorViewportVisualizationItem>(VirtualShadowItems)}};
 
 } // namespace editor_viewport_visualization
 

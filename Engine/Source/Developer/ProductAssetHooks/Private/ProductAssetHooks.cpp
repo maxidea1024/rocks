@@ -6,6 +6,7 @@
 #include <AudioAssets/WaveTableBankAssetHooks.h>
 #include <ControlRigTools/ControlRigTypeHooks.h>
 #include <Core/Module/ModuleEntry.h>
+#include <CurveAssetTools/CurveAssetTypeHooks.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <Font/FontAssetHooks.h>
 #include <FontTools/FontTypeHooks.h>
@@ -57,6 +58,12 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // 읽지 않은 글꼴로 쓴 월드 글자의 크기(Docs/Design/Font 18.5절 — 레벨 저장).
     if (auto registered = RegisterFontTypeHooks(table, tokens); !registered) {
+        return registered;
+    }
+
+    // 읽지 않은 커브로 크기가 정해지는 머티리얼 빌보드(Docs/Design/EngineRuntime 48.4절 — 레벨
+    // 저장).
+    if (auto registered = RegisterCurveAssetTypeHooks(table, tokens); !registered) {
         return registered;
     }
 

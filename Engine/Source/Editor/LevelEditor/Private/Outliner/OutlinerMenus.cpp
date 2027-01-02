@@ -2,7 +2,6 @@
 
 #include "OutlinerView.h"
 
-#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <LevelEditor/LevelEditorIds.h>
 
 namespace rocks::editor {
@@ -33,44 +32,24 @@ Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease
     }
 
     auto registered = registry.RegisterMenu(owner.Value(), OutlinerContextMenuName);
-    if (registered) {
-        registered = registry.AddSection(owner.Value(), OutlinerContextMenuName,
-                                         {.name = OutlinerActorEditSection});
-    }
-
-    const struct {
-        StringView name;
-        Guid command;
-    } entries[] = {{OutlinerDuplicateEntry, GenericDuplicateCommand},
-                   {OutlinerDeleteEntry, GenericDeleteCommand},
-                   {OutlinerRenameEntry, GenericRenameCommand}};
-    for (const auto& item : entries) {
-        if (registered) {
-            registered = registry.AddEntry(
-                owner.Value(), OutlinerContextMenuName, OutlinerActorEditSection,
-                {.kind = MenuEntryKind::Command, .name = item.name, .command = item.command});
-        }
-    }
-
-    // Asset Options는 ActorEdit 앞(메뉴 첫 묶음)이다(36장 36.3절 20 — UE ActorGeneral).
-    if (registered) {
-        registered =
-            registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,
-                                       {.name = OutlinerActorAssetSection,
-                                        .heading = Text(OutlinerAssetOptionsHeading),
-                                        .insert = {.position = MenuInsertPosition::Before,
-                                                   .target = OutlinerActorEditSection}},
-                                       OutlinerViewSection(OutlinerMenuSection::ActorAsset));
-    }
-
-    // Actor Options는 ActorEdit 바로 뒤다(36장 36.3절 19 — 배치 묶음은 History 앞에 끼운다).
+    // Asset Options다(36장 36.3절 20 — UE ActorGeneral). 배치 하위 메뉴는 PlacementMenus가 이
+    // 묶음에 더한다.
     if (registered) {
         registered = registry.AddDynamicSection(
             owner.Value(), OutlinerContextMenuName,
-            {.name = OutlinerActorOptionsSection,
-             .heading = Text(OutlinerActorOptionsHeading),
-             .insert = {.position = MenuInsertPosition::After, .target = OutlinerActorEditSection}},
-            OutlinerViewSection(OutlinerMenuSection::ActorOptions));
+            {.name = OutlinerActorAssetSection, .heading = Text(OutlinerAssetOptionsHeading)},
+            OutlinerViewSection(OutlinerMenuSection::ActorAsset));
+    }
+
+    // Actor Options는 Asset Options 바로 뒤다(36장 36.3절 19).
+    if (registered) {
+        registered =
+            registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,
+                                       {.name = OutlinerActorOptionsSection,
+                                        .heading = Text(OutlinerActorOptionsHeading),
+                                        .insert = {.position = MenuInsertPosition::After,
+                                                   .target = OutlinerActorAssetSection}},
+                                       OutlinerViewSection(OutlinerMenuSection::ActorOptions));
     }
 
     // Preview는 Actor Options 뒤다(54.7절 — UE LevelEditorContextMenu.cpp 605–626행).
@@ -93,10 +72,14 @@ Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease
                                                 OutlinerViewSection(OutlinerMenuSection::World));
     }
 
+    // Outliner는 Hierarchy 바로 뒤다(UE MainSection).
     if (registered) {
-        registered = registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,
-                                                {.name = OutlinerHistorySection},
-                                                OutlinerViewSection(OutlinerMenuSection::History));
+        registered = registry.AddDynamicSection(
+            owner.Value(), OutlinerContextMenuName,
+            {.name = OutlinerItemsSection,
+             .heading = Text(OutlinerItemsHeading),
+             .insert = {.position = MenuInsertPosition::After, .target = OutlinerWorldSection}},
+            OutlinerViewSection(OutlinerMenuSection::Items));
     }
 
     if (registered) {

@@ -11,6 +11,8 @@
 
 namespace rocks::ui {
 
+class Button;
+class Frame;
 class HorizontalStack;
 class ListView;
 class MenuAnchor;
@@ -124,6 +126,11 @@ public:
         return show_.Get();
     }
 
+    // 목록을 비우는 버튼이다(listing이 AllowsClear일 때만 보인다).
+    ui::Button* ClearButton() const noexcept {
+        return clear_.Get();
+    }
+
     ui::TextLabel* StatusLabel() const noexcept {
         return status_.Get();
     }
@@ -153,6 +160,7 @@ public:
 private:
     Result<void> BuildBar(ui::HorizontalStack& bar) noexcept;
     Result<void> BuildShowMenu() noexcept;
+    Result<void> BuildClearButton() noexcept;
     Result<SharedPtr<ui::Element>> MakeShowMenu() noexcept;
     Result<SharedPtr<ui::Element>> MakeRowMenu() noexcept;
     void Rebuild() noexcept;
@@ -166,10 +174,12 @@ private:
     MessageLogListSource* source_ = nullptr;
     Array<usize> visible_;
     SharedPtr<MessageLogMessageSource> rows_;
+    SharedPtr<ui::Frame> frame_;
     SharedPtr<ui::VerticalStack> content_;
     SharedPtr<ui::HorizontalStack> bar_;
     SharedPtr<ui::ListView> messages_;
     SharedPtr<ui::MenuAnchor> show_;
+    SharedPtr<ui::Button> clear_;
     SharedPtr<ui::MenuAnchor> rowMenu_;
     SharedPtr<ui::TextLabel> status_;
     SharedPtr<ui::TextLabel> empty_;

@@ -67,9 +67,6 @@ bool IsFiniteTransform(const Transform& transform) noexcept;
 // 본 하나를 to 끝에 복사해 더한다(exportName 원문 포함). 오류: 할당 실패.
 Result<void> AppendBone(Array<BoneInfo>& to, const BoneInfo& bone) noexcept;
 
-// from을 to에 통째로 복사한다(to는 비어 있어야 한다). 오류: 할당 실패.
-Result<void> CopyHierarchy(const BoneHierarchy& from, BoneHierarchy& to) noexcept;
-
 // hierarchy 본 이름의 정렬 표를 만든다. 오류: 할당 실패.
 Result<void> BuildBoneNameTable(const BoneHierarchy& hierarchy, Array<NamedItem>& out) noexcept;
 

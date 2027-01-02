@@ -72,6 +72,8 @@ public:
     // 움직이는 컴포넌트들과 그 아래에 붙은 것을 광선에서 뺀다(앞의 목록은 지운다). 루트 컴포넌트면
     // 그 Actor 전체다. 오류: 목록 할당 실패(목록은 빈다).
     Result<void> Ignore(World& world, Span<const ObjectHandle> moved) noexcept;
+    // Ignore가 뺀 것인지다. component가 null이면 actor만 본다.
+    bool IsIgnored(ObjectHandle actor, ObjectHandle component) const noexcept;
 
     // 화면의 pixel(물리 픽셀)을 지나는 광선이 맞은 가장 가까운 면이다. 볼륨, 충돌 도형, 보이지 않는
     // 것, 미리보기, 시작부터 파고든 것은 맞지 않는다. 없으면 빈 값이다.

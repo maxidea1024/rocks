@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <DynamicMesh/DynamicMesh.h>
+#include <Localization/Text.h>
 #include <MeshModelingTools/MeshTool.h>
 #include <MeshModelingTools/MeshToolCompute.h>
 #include <MeshOperations/MeshOperation.h>
@@ -41,11 +42,22 @@ public:
     void OnSettingsChanged() noexcept override;
 
 protected:
+    // 지금 보이는 메시다: 마지막으로 끝난 결과, 없으면 편집 중인 메시.
+    const DynamicMesh& ShownMesh() const noexcept;
+    // 도구가 켜져 있고 오류가 없는 동안 보일 글이다. 기본은 없음이다.
+    virtual Text Notice() const noexcept;
+    // 계산이 실패했을 때 보일 글이다.
+    virtual Text FailureNotice(ErrorCode error) const noexcept;
+    // ShownMesh가 바뀌었다. 기본은 할 일이 없다.
+    virtual void OnShownMeshChanged() noexcept {
+    }
     // 지금 설정으로 할 계산을 만든다(MeshToolContext::ReadSettings).
     virtual Result<UniquePtr<MeshOperation>> MakeOperation(MeshToolContext& context) noexcept = 0;
 
 private:
     Result<void> Restart() noexcept;
+    // 다시 계산하고, 시작하지 못하면 알린다.
+    void Recompute() noexcept;
     void ShowFailure(ErrorCode error) noexcept;
 
     StringView title_;
@@ -56,6 +68,7 @@ private:
     MeshToolCompute compute_;
     // result_가 지금 설정의 결과인가다.
     bool isCurrent_ = false;
+    bool hasResult_ = false;
 };
 
 } // namespace rocks::editor

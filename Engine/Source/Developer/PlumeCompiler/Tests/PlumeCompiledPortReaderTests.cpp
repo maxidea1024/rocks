@@ -106,6 +106,11 @@ struct HandSource {
     int32 element = -1;
 };
 
+struct HandVariadic {
+    StringView name;
+    StringView type;
+};
+
 struct HandExternal {
     uint16 port = 0;
     uint16 reserved = 0;
@@ -114,6 +119,9 @@ struct HandExternal {
     // 비었으면 서술 specifier(key·기본값)를 쓴다.
     Span<const HandSpecifier> specifiers;
     bool described = true;
+    // 가변 핀 목록(버전 17 — 12.15.3절).
+    Span<const HandVariadic> variadicInputs;
+    Span<const HandVariadic> variadicOutputs;
 };
 
 struct HandScript {
@@ -165,7 +173,9 @@ HandExternal PortHandScale() noexcept {
                         .function = "Scale",
                         .version = PortHandDescribed,
                         .specifiers = Span<const HandSpecifier>(),
-                        .described = true};
+                        .described = true,
+                        .variadicInputs = {},
+                        .variadicOutputs = {}};
 }
 
 void PortHandText(ByteWriter& writer, StringView text) noexcept {
@@ -218,15 +228,25 @@ void PortHandWriteExternal(ByteWriter& writer, PlumeTypeId portType,
             PortHandText(writer, specifier.key);
             PortHandText(writer, specifier.value);
         }
-
-        return;
+    } else {
+        const usize count = described != nullptr ? described->specifiers.Size() : 0;
+        writer.WriteU32LE(static_cast<uint32>(count));
+        for (usize index = 0; index < count; ++index) {
+            PortHandText(writer, described->specifiers[index].key);
+            PortHandText(writer, described->specifiers[index].defaultValue);
+        }
     }
 
-    const usize count = described != nullptr ? described->specifiers.Size() : 0;
-    writer.WriteU32LE(static_cast<uint32>(count));
-    for (usize index = 0; index < count; ++index) {
-        PortHandText(writer, described->specifiers[index].key);
-        PortHandText(writer, described->specifiers[index].defaultValue);
+    writer.WriteU32LE(static_cast<uint32>(external.variadicInputs.Size()));
+    for (const HandVariadic& pin : external.variadicInputs) {
+        PortHandText(writer, pin.name);
+        PortHandText(writer, pin.type);
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(external.variadicOutputs.Size()));
+    for (const HandVariadic& pin : external.variadicOutputs) {
+        PortHandText(writer, pin.name);
+        PortHandText(writer, pin.type);
     }
 }
 
@@ -653,13 +673,17 @@ TEST(PlumeCompiler_PortBindingsReads) {
                                                 .function = "Tagged",
                                                 .version = PortHandDescribed,
                                                 .specifiers = linear,
-                                                .described = false},
+                                                .described = false,
+                                                .variadicInputs = {},
+                                                .variadicOutputs = {}},
                                    HandExternal{.port = 0,
                                                 .reserved = 0,
                                                 .function = "Tagged",
                                                 .version = PortHandDescribed,
                                                 .specifiers = cubic,
-                                                .described = false}};
+                                                .described = false,
+                                                .variadicInputs = {},
+                                                .variadicOutputs = {}}};
     const HandPort systemPorts[] = {first, numbered};
     const HandPort spawnPorts[] = {scripted};
     const HandPort updatePorts[] = {PortHandNode()};
@@ -921,7 +945,9 @@ TEST(PlumeCompiler_PortBindingsCorrupt) {
                             .function = "Tagged",
                             .version = PortHandDescribed,
                             .specifiers = wrongKey,
-                            .described = false};
+                            .described = false,
+                            .variadicInputs = {},
+                            .variadicOutputs = {}};
     {
         const HandExternal externals[] = {external};
         CHECK(PortRejectsExternal(base, type, externals,
@@ -952,7 +978,9 @@ TEST(PlumeCompiler_PortBindingsCorrupt) {
                                                        .function = "Mark",
                                                        .version = PortHandDescribed,
                                                        .specifiers = entry.specifiers,
-                                                       .described = false}};
+                                                       .described = false,
+                                                       .variadicInputs = {},
+                                                       .variadicOutputs = {}}};
         CHECK(PortRejectsExternal(base, type, externals, entry.cause));
     }
 
@@ -1022,6 +1050,97 @@ TEST(PlumeCompiler_PortBindingsCorrupt) {
                                                  .externalCount = PortHandCounted}};
         CHECK(PortHandRejects(base, type, scripts, "the section has bytes left over",
                               PortHandTextAlignment));
+    }
+}
+
+// 가변 핀 목록(버전 17 — Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md
+// 12.15.3절): 양성은 Gather 가변 입력·Spread 가변 출력(이름·타입·차례 그대로)과 목록만 다른 두
+// Gather 선언. 음성은 flag 없는 방향의 목록(Gather 출력·Scale 입력), 빈 이름, 받지 않는 타입,
+// 모르는 타입, 대소문자만 다른 이름 둘, 목록까지 같은 선언 둘.
+TEST(PlumeCompiler_PortBindingsVariadic) {
+    PortScriptEnv env;
+    PortHandBase base(env);
+    const PlumeTypeId type = env.ports.port;
+    const HandVariadic first[] = {{"a", "float"}, {"b", "vec3"}};
+    const HandVariadic second[] = {{"b", "vec3"}, {"a", "float"}};
+    const HandVariadic spread[] = {{"value", "float"}};
+    const auto gather = [](Span<const HandVariadic> inputs,
+                           Span<const HandVariadic> outputs = {}) noexcept {
+        return HandExternal{.port = 0,
+                            .reserved = 0,
+                            .function = "Gather",
+                            .version = PortHandDescribed,
+                            .specifiers = {},
+                            .described = true,
+                            .variadicInputs = inputs,
+                            .variadicOutputs = outputs};
+    };
+    {
+        const HandExternal externals[] = {gather(first), gather(second),
+                                          HandExternal{.port = 0,
+                                                       .reserved = 0,
+                                                       .function = "Spread",
+                                                       .version = PortHandDescribed,
+                                                       .specifiers = {},
+                                                       .described = true,
+                                                       .variadicInputs = {},
+                                                       .variadicOutputs = spread}};
+        const HandPort ports[] = {PortHandNode()};
+        const HandScript scripts[] = {HandScript{.index = PortHandUpdateA,
+                                                 .ports = ports,
+                                                 .externals = externals,
+                                                 .portCount = PortHandCounted,
+                                                 .externalCount = PortHandCounted}};
+        const Array<uint8> bytes = PortHandRebuild(base.bytes, PortHandSection(type, scripts),
+                                                   PortHandAutoSources(scripts));
+        PlumeCompiledSystemData data;
+        REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+        const Array<PlumeCompiledExternalData>& read = data.emitters[0].particleUpdate.externals;
+        REQUIRE(read.Size() == 3);
+        REQUIRE(read[0].variadicInputs.Size() == 2);
+        CHECK(read[0].variadicInputs[0].name.View() == "a");
+        CHECK(read[0].variadicInputs[0].type.View() == "float");
+        CHECK(read[0].variadicInputs[1].name.View() == "b");
+        CHECK(read[0].variadicInputs[1].type.View() == "vec3");
+        CHECK(read[0].variadicOutputs.IsEmpty());
+        REQUIRE(read[1].variadicInputs.Size() == 2);
+        CHECK(read[1].variadicInputs[0].name.View() == "b");
+        CHECK(read[2].variadicInputs.IsEmpty());
+        REQUIRE(read[2].variadicOutputs.Size() == 1);
+        CHECK(read[2].variadicOutputs[0].name.View() == "value");
+    }
+
+    const HandVariadic emptyName[] = {{"", "float"}};
+    const HandVariadic unlisted[] = {{"n", "int"}};
+    const HandVariadic unknown[] = {{"n", "NoSuchType"}};
+    const HandVariadic twice[] = {{"a", "float"}, {"A", "vec3"}};
+    const struct {
+        HandExternal external;
+        StringView cause;
+    } cases[] = {
+        {gather({}, first), "an external has variadic pins its function does not take"},
+        {HandExternal{.port = 0,
+                      .reserved = 0,
+                      .function = "Scale",
+                      .version = PortHandDescribed,
+                      .specifiers = {},
+                      .described = true,
+                      .variadicInputs = first,
+                      .variadicOutputs = {}},
+         "an external has variadic pins its function does not take"},
+        {gather(emptyName), "a variadic pin has no name or a bad type"},
+        {gather(unlisted), "a variadic pin has no name or a bad type"},
+        {gather(unknown), "a variadic pin has no name or a bad type"},
+        {gather(twice), "a variadic pin name appears twice"},
+    };
+    for (const auto& entry : cases) {
+        const HandExternal externals[] = {entry.external};
+        CHECK(PortRejectsExternal(base, type, externals, entry.cause));
+    }
+
+    {
+        const HandExternal externals[] = {gather(first), gather(first)};
+        CHECK(PortRejectsExternal(base, type, externals, "an external declaration appears twice"));
     }
 }
 

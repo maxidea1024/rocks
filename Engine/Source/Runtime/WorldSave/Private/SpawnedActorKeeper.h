@@ -26,6 +26,11 @@ public:
     // 이미 지운 것으로 다룬다. 담기 전마다 부른다. 실패는 할당뿐이다.
     Result<void> SetLeaving(Span<const ObjectHandle> actors) noexcept;
 
+    // SetLeaving이 적은 Actor다.
+    const HashSet<ObjectHandle>& Leaving() const noexcept {
+        return leaving_;
+    }
+
     // 게임이 prefab을 만들었다. 어느 prefab의 인스턴스인지는 이때만 알 수 있다.
     void AddInstance(World& world, const SpawnedPrefabInstance& spawned) noexcept;
 
@@ -81,6 +86,8 @@ private:
     Result<void> CaptureInstance(World& world, const Guid& id, Instance& instance,
                                  const SavedLevelKey& level, Array<SavedSpawn>& out) noexcept;
     Result<void> RecordInstance(World& world, const SpawnedPrefabInstance& spawned) noexcept;
+    // 만들지 못한 spawn의 자식이 이미 쓴 기록을 다음에 다시 쓰게 한다.
+    void KeepChildren(const SavedSpawn& spawn) noexcept;
     // 참이면 spawn을 더 두지 않는다. 거짓이면 다음에 다시 시도한다.
     bool SpawnAgain(World& world, ObjectHandle level, SavedSpawn& spawn) noexcept;
     Result<void> SpawnActorAgain(World& world, ObjectHandle level, SavedSpawn& spawn) noexcept;

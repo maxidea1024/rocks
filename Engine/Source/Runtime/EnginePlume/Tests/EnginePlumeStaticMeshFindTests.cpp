@@ -16,6 +16,12 @@
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
+#include <World/LightBake/LightBakeImportanceVolume.generated.h>
+#include <World/LightBake/LightBakeImportanceVolume.h>
+#include <World/LightBake/LightBakePortal.generated.h>
+#include <World/LightBake/LightBakePortal.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
@@ -78,6 +84,20 @@ void PointAt(StaticMeshWorldRig& rig, StaticMeshPortSettings& settings, ObjectHa
     auto ref = rig.world->MakeEntityRef(rig.allocator, actor, LevelOf(rig, OwnerOf(rig, referrer)));
     plume_hand_test::Need(ref && settings.sourceActor.Assign(ref.Value()).IsOk(),
                           "source actor was not set");
+}
+
+// owner에 자식 Actor 컴포넌트를 더해 type의 Actor를 자식으로 만든다. 부모와 같은 클래스는 자식이 될
+// 수 없다.
+ObjectHandle AddChildActor(StaticMeshWorldRig& rig, ObjectHandle owner, TypeId type) noexcept {
+    auto mount = rig.world->AddComponent<ChildActorComponent>(owner);
+    if (!mount || !rig.world->With<ChildActorComponent>(
+                      mount.Value(), [type](ChildActorComponent& value) noexcept {
+                          return value.SetChildActorClass(ClassRef<Actor>(type));
+                      })) {
+        return {};
+    }
+
+    return rig.world->ChildActorOf(mount.Value());
 }
 
 // 원천 컴포넌트(차례 1): 모드 Default·Source는 그 컴포넌트와 메시(LOD 0 — 정점 12), 다른 모드는
@@ -276,6 +296,36 @@ TEST(EnginePlumeStaticMeshFind_AttachParent) {
     MeshPortInstance port(rig.allocator, MeshSettings(rig, Mode::DefaultMeshOnly, MeshOneQuad),
                           chained);
     CHECK(Found(port, ObjectHandle{}, MeshOneQuad));
+}
+
+// 자식 Actor에 메시가 없으면 부모 Actor에서 찾는다. User 값과 붙은 부모가 그렇다(UE
+// ResolveStaticMesh의 bRecurseParents).
+TEST(EnginePlumeStaticMeshFind_ChildActorAsksItsParent) {
+    StaticMeshWorldRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle top = rig.SpawnActor();
+    const ObjectHandle mesh = rig.AddMeshComponent(top, MeshOneQuad);
+    const ObjectHandle middle = AddChildActor(rig, top, ObjectTypeIdOf<LightBakePortal>());
+    const ObjectHandle child =
+        AddChildActor(rig, middle, ObjectTypeIdOf<LightBakeImportanceVolume>());
+    // 붙이지 않은 컴포넌트라 부착이 아니라 부모 Actor로 올라가야 메시에 닿는다.
+    REQUIRE((!mesh.IsNull() && !child.IsNull()));
+    const ObjectHandle anchor = rig.AddSceneComponent(child);
+    REQUIRE(!anchor.IsNull());
+    REQUIRE(rig.SettleAndTick());
+    PlumeSystemInstance* instance = rig.AddEffect(anchor);
+    REQUIRE(instance != nullptr);
+    {
+        MeshPortInstance port(rig.allocator, MeshSettings(rig, Mode::AttachParent), instance);
+        CHECK(Found(port, mesh, MeshOneQuad));
+    }
+
+    REQUIRE(instance->Users().AddParameter(UserSourceName, PlumeTypes::Object));
+    REQUIRE(instance->Users().SetObject(UserSourceName, child, PlumeObjectSpace::World));
+    StaticMeshPortSettings settings = MeshSettings(rig, Mode::MeshParameterBinding);
+    REQUIRE(settings.meshParameter.TryAssign(UserSourceName));
+    MeshPortInstance port(rig.allocator, Move(settings), instance);
+    CHECK(Found(port, mesh, MeshOneQuad));
 }
 
 // 미리보기 메시(차례 5)는 편집 World에서만 쓴다(게임 World는 아님).

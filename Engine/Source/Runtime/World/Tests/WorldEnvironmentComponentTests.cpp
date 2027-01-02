@@ -48,6 +48,9 @@
 #include <World/PostProcess/PostProcessComponent.h>
 #include <World/PostProcess/PostProcessSettings.generated.h>
 #include <World/PostProcess/PostProcessSettings.h>
+#include <World/Primitives/ShapeComponent.h>
+#include <World/Primitives/ShapeLineList.h>
+#include <World/Primitives/SphereComponent.h>
 #include <World/PostProcess/PostProcessTypes.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -994,6 +997,67 @@ TEST(Environment_ReflectionCaptureRadius) {
             CHECK(NearEnvironmentDouble(c.InfluenceBoundingRadius(), sqrt(2.0e6) * 2.0));
             REQUIRE(c.SetInfluenceRadiusScale(0.5f));
             CHECK(NearEnvironmentDouble(c.InfluenceBoundingRadius(), sqrt(2.0e6) * 0.5));
+        }));
+    REQUIRE(world.Shutdown());
+}
+
+// 고른 동안 그리는 영향 범위다(27.6절). 구는 scale을 따르지 않고, 상자는 scale이 크기다.
+TEST(Environment_ReflectionCaptureSelectionLines) {
+    EnvironmentFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const Vec3d at(100.0, 200.0, 300.0);
+    const Transform placed(Quatd::Identity(), at, Vec3d(2.0, 2.0, -2.0));
+    auto sphere = world.SpawnActor<SphereReflectionCapture>(SpawnParams::At(placed));
+    auto box = world.SpawnActor<BoxReflectionCapture>(SpawnParams::At(placed));
+    auto plane = world.SpawnActor<PlaneReflectionCapture>(SpawnParams::At(placed));
+    REQUIRE(sphere && box && plane);
+
+    // color인 선의 끝점이 중심에서 축마다 가장 멀리 간 거리다.
+    const auto reach = [&](const ShapeLineList& lines, Color color) noexcept {
+        Vec3d farthest(0.0, 0.0, 0.0);
+        for (const ShapeLine& line : lines.Lines()) {
+            CHECK(!line.isForeground && line.thickness == 0.0f);
+            if (line.color == color) {
+                const Vec3d from = (line.start - at).GetAbs();
+                farthest = Vec3d(math::Max(farthest.x, from.x), math::Max(farthest.y, from.y),
+                                 math::Max(farthest.z, from.z));
+            }
+        }
+
+        return farthest;
+    };
+    const auto isReach = [](const Vec3d& found, double x, double y, double z) noexcept {
+        return (found - Vec3d(x, y, z)).Length() < 1.0e-3;
+    };
+    const Color outer = SphereComponent::DefaultSphereColor;
+    const Color inner(100, 90, 40, 255);
+    CHECK(world.With<SphereReflectionCaptureComponent>(
+        fixture.RootOf(sphere.Value()), [&](SphereReflectionCaptureComponent& c) noexcept {
+            REQUIRE(c.SetInfluenceRadius(500.0f));
+            ShapeLineList lines(fixture.allocator);
+            c.AppendEditorSelectionLines(lines);
+            CHECK(!lines.HasFailed());
+            CHECK(math::Abs(reach(lines, outer).x - 500.0) < 1.0e-3);
+            CHECK(math::Abs(reach(lines, inner).x - 32.0) < 1.0e-3);
+        }));
+    CHECK(world.With<BoxReflectionCaptureComponent>(
+        fixture.RootOf(box.Value()), [&](BoxReflectionCaptureComponent& c) noexcept {
+            REQUIRE(c.SetBoxTransitionDistance(900.0f));
+            ShapeLineList lines(fixture.allocator);
+            c.AppendEditorSelectionLines(lines);
+            CHECK(lines.Lines().Size() == 24);
+            CHECK(isReach(reach(lines, ShapeComponent::DefaultShapeColor), 2000.0, 2000.0, 800.0));
+            // 전이 거리가 더 긴 축은 0이다.
+            CHECK(isReach(reach(lines, inner), 1100.0, 1100.0, 0.0));
+        }));
+    CHECK(world.With<PlaneReflectionCaptureComponent>(
+        fixture.RootOf(plane.Value()), [&](PlaneReflectionCaptureComponent& c) noexcept {
+            ShapeLineList lines(fixture.allocator);
+            c.AppendEditorSelectionLines(lines);
+            CHECK(math::Abs(reach(lines, outer).x - c.InfluenceBoundingRadius()) < 1.0e-3);
+            CHECK(isReach(reach(lines, inner), 2.0, 2000.0, 2000.0));
         }));
     REQUIRE(world.Shutdown());
 }

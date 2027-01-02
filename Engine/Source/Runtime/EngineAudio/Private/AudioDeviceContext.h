@@ -458,6 +458,16 @@ private:
         // 생성기 clip 칸이 소유한다, voice를 놓으면 null).
         uint64 graphSeed = 0;
         soundgraph::SoundGraphInstance* graphInstance = nullptr;
+        // 소리에 거는 효과 체인과 그 생성 번호다(3.72.3절). playsTail은 지금 voice가 꼬리를
+        // 내는지, tailCut은 꼬리를 자르는 정지를 보냈는지다.
+        SoundEffectChainRef soundEffects;
+        uint64 soundEffectSerial = 0;
+        bool playsTail = false;
+        bool tailCut = false;
+        // 원본은 끝나고 효과의 꼬리만 난다. 동시 발음과 voice 경쟁에서 빠진다. tailFadeLevel은
+        // 그때의 fader 값이다(뒤의 페이드는 이 값에 대한 비율로 꼬리를 줄인다).
+        bool sourceEnded = false;
+        float tailFadeLevel = 1.0f;
         // ReplaceGraph로 바꾼 그래프 원본이다(있으면 다음 인스턴스를 이것으로 만든다 — 3.57.10절).
         SoundSourceRef graphReplacement;
         // 중간 출력 감시 묶음이다(3.60b.4절 — voice를 다시 얻으면 새 인스턴스에 건다, 없으면 null).
@@ -794,6 +804,36 @@ private:
         bool uiSound = false;
     };
 
+    // 사운드마다 한 번만 내는 Warning의 종류다.
+    enum class SoundWarning : uint8 {
+        None,
+        Ambisonics,
+        SpatializerPlugin,
+        EffectChannels
+    };
+
+    // voice 하나에 건 효과다(3.72.3절). key는 만든 프리셋이다.
+    struct VoiceEffectChain {
+        uint64 chainKey = 0;
+        uint32 count = 0;
+        audio::AudioEffectHandle effects[audio::MaxVoiceEffects];
+        uint64 presetKeys[audio::MaxVoiceEffects] = {};
+    };
+
+    // 소리 효과의 갱신 테이블 칸이다. serial보다 오래된 스냅숏은 이 값을 쓴다.
+    struct SoundEffectPresetUpdate {
+        uint64 serial = 0;
+        SoundEffectValue value;
+    };
+
+    struct SoundEffectChainUpdate {
+        // 갱신을 부른 때다. 이보다 먼저 만든 재생 스냅숏을 대신한다.
+        uint64 serial = 0;
+        // 체인의 프리셋 값을 만든 때다. 이보다 나중의 프리셋 갱신이 이긴다.
+        uint64 valueSerial = 0;
+        SoundEffectChainRef chain;
+    };
+
     // voice 배정 후보다.
     struct VoiceCandidate {
         uint32 slot = 0;
@@ -898,7 +938,8 @@ private:
     void DecideSpatialization(Record& record) noexcept;
     audio::AudioSpatialParams SpatialParamsFor(Record& record) noexcept;
     Quat SoundfieldRotationFor(const Record& record) const noexcept;
-    bool WarnSpatialOnce(const SoundPlayable& playable, uint8 kind) noexcept;
+    // 그 사운드에 kind의 Warning을 처음 내면 참이다.
+    bool WarnSoundOnce(const SoundPlayable& playable, SoundWarning kind) noexcept;
     void AddSignalSends(const Record& record, audio::AudioVoiceRoute& route,
                         float distance) noexcept;
     Result<uint32> AcquireSignalClip(const SoundPlayable& playable, uint32 startFrame) noexcept;
@@ -1147,6 +1188,23 @@ private:
     void UpdateBuses() noexcept;
     void PublishRoutes() noexcept;
 
+    // 소리마다 거는 효과(AudioVoiceEffects.cpp — 3.72.3절).
+    static constexpr uint32 MaxSoundEffectUpdates = 128;
+    // 재생의 체인으로 voice의 효과를 만든다. 체인이 없거나 걸 수 없으면 빈 값이다(소리는 난다).
+    audio::AudioVoiceEffects AcquireVoiceEffects(const Record& record) noexcept;
+    // voice를 놓은 뒤(또는 Play를 준비하지 못했을 때) 그 효과를 놓는다.
+    void ReleaseVoiceEffects(uint32 voice) noexcept;
+    const SoundEffectValue& SoundEffectValueFor(const SoundEffectValue& value,
+                                                uint64 serial) const noexcept;
+    void ApplyUpdateSoundEffectPreset(const ControlCommand& command) noexcept;
+    void ApplyUpdateSoundEffectChain(const ControlCommand& command) noexcept;
+    void WarnSoundEffectTableFull() noexcept;
+    // 원본이 끝나고 꼬리만 나는 재생을 찾아 동시 발음에서 뺀다.
+    void CollectSourceEnded(uint64 now) noexcept;
+    // 꼬리가 voice 여유의 절반을 넘으면 작은 것부터 자른다.
+    void TrimTails() noexcept;
+    void CutTail(Record& record) noexcept;
+
     // 버스 효과(AudioBusEffects.cpp — 3.47.6절).
     static constexpr uint32 BaseEffectChainId = 1;
     static constexpr uint32 MaxBusChainOverrides = 64;
@@ -1286,7 +1344,9 @@ private:
                                      bool startNow, bool& slotRejected) noexcept;
     static void ResetStream(ClipEntry& entry) noexcept;
     void ReleaseClipUser(uint32 clip) noexcept;
-    void RequestStop(Record& record, uint32 fadeFrames, PlaybackEndReason reason) noexcept;
+    // tail은 효과의 꼬리를 남길지다(3.72.2절 — 체인이 없으면 같다).
+    void RequestStop(Record& record, uint32 fadeFrames, PlaybackEndReason reason,
+                     audio::AudioStopTail tail = audio::AudioStopTail::Cut) noexcept;
     bool TrySubmitPlay(uint32 slot) noexcept;
     // voice를 받지 못한 재생의 자막을 띄우라고 알린다(3.59.3절 — 시작했거나 일시정지면 아무 일도
     // 하지 않는다).
@@ -1456,15 +1516,24 @@ private:
     Array<SpatializerSettingsRef> voiceSpatializerSettings_;
     uint64 spatializerFallbacks_ = 0;
     uint64 ambisonicsIgnored_ = 0;
-    struct SpatialWarned {
+    struct WarnedSound {
         AssetId asset;
         const SoundPlayable* playable = nullptr;
-        uint8 kind = 0;
+        SoundWarning kind = SoundWarning::None;
     };
 
-    static constexpr uint32 MaxSpatialWarnedSounds = 64;
-    SpatialWarned spatialWarned_[MaxSpatialWarnedSounds] = {};
-    uint32 spatialWarnedNext_ = 0;
+    static constexpr uint32 MaxWarnedSounds = 64;
+    WarnedSound warnedSounds_[MaxWarnedSounds] = {};
+    uint32 warnedSoundsNext_ = 0;
+    // 소리마다 거는 효과(AudioVoiceEffects.cpp — 3.72.3절): voice 색인마다 그 voice가 쥔 효과(믹서
+    // voice를 놓을 때까지), 프리셋 값과 체인의 갱신 테이블, 새 재생에 걸지, 처음 한 번 알림
+    // 마커다.
+    Array<VoiceEffectChain> voiceEffects_;
+    Array<SoundEffectPresetUpdate> soundEffectPresets_;
+    Array<SoundEffectChainUpdate> soundEffectChains_;
+    bool voiceEffectsEnabled_ = true;
+    bool voiceEffectFailureWarned_ = false;
+    bool soundEffectTableWarned_ = false;
     // Master 버스 모듈레이터 칸(3.53.4절)이다.
     BusModulation masterModulation_;
     // 모듈레이터가 걸린 값의 게시 ramp 길이(지난 묶음 간격, frame — 0이면 기본)와 그 계산용

@@ -1,5 +1,7 @@
 #include "ShellSelfTest.h"
 
+#include "ShellAboutWindow.h"
+
 #include <cstdio>
 
 #include "../Console/ConsoleInput.h"
@@ -171,6 +173,7 @@ constexpr StringView MenuSelfTestMenuName = "Shell.MainMenu.SelfTest";
 constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
 // 배치에 자리가 없어 새 창에 연 패널 캡처 파일이다(20.12절 STD167 — 직접 본다).
 constexpr StringView PanelWindowFileName = "PanelWindow.ppm";
+constexpr StringView AboutWindowFileName = "AboutWindow.ppm";
 // 상태 표시줄 진행 영역 캡처 파일 이름이다(28장 28.6절 — 사람 대신 직접 보는 그림).
 constexpr StringView StatusBarProgressFileName = "StatusBarProgress.ppm";
 constexpr StringView StatusBarProgressListFileName = "StatusBarProgressList.ppm";
@@ -841,6 +844,27 @@ void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     expect(panels.Close(KeyboardShortcutsPanelId).IsOk() && DrawShellFrames(windows) &&
                windowCount() == before && !panels.IsOpen(KeyboardShortcutsPanelId),
            "closing the panel closes its window");
+}
+
+// 정보 창이 모달로 한 번만 열리고, 그려지고, 닫히는지 본다.
+void CheckAboutWindow(Allocator& allocator, ui::UiWindowSet& windows, const ShellContent& content,
+                      const SharedPtr<ui::TextShaper>& shaper, const auto& expect) noexcept {
+    ShellAboutWindow about(allocator, shaper);
+    expect(!about.Open(), "the About window needs a main window");
+    about.AttachWindow(content.root);
+    expect(about.Open() && about.IsOpen() && DrawShellFrames(windows), "the About window opens");
+    const ui::ModalWindowId opened = about.ModalId();
+    ui::UiWindow* modal = windows.FindModalWindow(opened);
+    expect(modal != nullptr && windows.ActiveModalWindow() == modal,
+           "the About window is the active modal window");
+    expect(about.Open() && about.ModalId() == opened, "the About window opens only once");
+    ShellImage image(allocator);
+    expect(modal != nullptr && CaptureShellWindow(windows, *modal, image) &&
+               WriteShellCapture(allocator, image, AboutWindowFileName),
+           "the About window is captured");
+    about.Close();
+    expect(!about.IsOpen() && DrawShellFrames(windows) && windows.ActiveModalWindow() == nullptr,
+           "the About window closes");
 }
 
 // Build 메뉴와 기능 모듈 막대 메뉴(셸 메뉴가 아닌 것)를 하나씩 열어 그려지는지 보고 `MainMenu<이름
@@ -4179,25 +4203,43 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
     expect(info != nullptr && info->dirty, "the unsaved package stays dirty");
 }
 
-// Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File 맨 앞 묶음에 New Project...·Open Project...·
-// Recent Projects 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로
-// 읽어 self-test 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다. 창은 주 창을 막지 않는 별도
-// 창이고 두 번째 Open은 같은 창이다. 행 수·없음 표시·단추 상태를 보고 캡처를 ProjectsWindow.ppm에
-// 쓴다. Remove from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가 보인다. Escape가 창을 닫는다.
-// 다른 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이 본다.
+// Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File의 묶음과 항목이 Open·Save·
+// Project·Exit 차례인지, Recent Projects 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을
+// self-test 프로젝트 안 폴더로 읽어 self-test 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다.
+// 창은 주 창을 막지 않는 별도 창이고 두 번째 Open은 같은 창이다. 행 수·없음 표시·단추 상태를 보고
+// 캡처를 ProjectsWindow.ppm에 쓴다. Remove from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가
+// 보인다. Escape가 창을 닫는다. 다른 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이
+// 본다.
 void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                    MenuRegistry& menus, RecentProjects& recent, ShellProjectSwitch& projectSwitch,
                    ProjectsWindow& projectsWindow, const auto& expect) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     const bool outlined = static_cast<bool>(menus.Outline(ShellFileMenuName, outline));
-    expect(outlined && outline.Size() >= 4 && outline[0].kind == MenuOutlineKind::Section &&
-               outline[0].name == ShellFileProjectSection &&
-               outline[1].name == ShellNewProjectEntry &&
-               outline[2].name == ShellOpenProjectEntry &&
-               outline[3].name == ShellRecentProjectsEntry &&
-               outline[3].entry == MenuEntryKind::SubMenu &&
-               outline[3].subMenu == ShellRecentProjectsMenuName,
-           "File starts with New Project, Open Project and the Recent Projects submenu");
+    const StringView order[] = {ShellFileOpenSection,
+                                ShellNewLevelEntry,
+                                ShellOpenLevelEntry,
+                                ShellFileSaveSection,
+                                ShellSaveLevelEntry,
+                                ShellSaveAllEntry,
+                                ShellChooseFilesToSaveEntry,
+                                ShellFileProjectSection,
+                                ShellNewProjectEntry,
+                                ShellOpenProjectEntry,
+                                ShellRecentProjectsEntry,
+                                ShellExitSection,
+                                ShellExitEntry};
+    usize matched = 0;
+    bool isRecentSubMenu = false;
+    for (const MenuOutlineItem& item : outline) {
+        // 기능 모듈이 더한 항목은 사이에 낄 수 있다.
+        matched += matched < sizeof(order) / sizeof(order[0]) && item.name == order[matched];
+        isRecentSubMenu = isRecentSubMenu || (item.name == ShellRecentProjectsEntry &&
+                                              item.entry == MenuEntryKind::SubMenu &&
+                                              item.subMenu == ShellRecentProjectsMenuName);
+    }
+
+    expect(outlined && matched == sizeof(order) / sizeof(order[0]) && isRecentSubMenu,
+           "File lists Open, Save, Project and Exit in this order");
     outline.Clear();
     const bool recentOutlined =
         static_cast<bool>(menus.Outline(ShellRecentProjectsMenuName, outline));
@@ -4888,6 +4930,7 @@ int32 RunShellSelfTest(
 
     if (plan.Begin("Shell.Menus")) {
         CheckMenuRegistry(windows, primary, menuBar, menus, allocator, expect);
+        CheckAboutWindow(allocator, windows, content, shaper, expect);
     }
 
     if (plan.Begin("Shell.Commands")) {

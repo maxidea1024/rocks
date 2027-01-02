@@ -366,6 +366,7 @@ private:
     float warmupTickDelta_ = 0.0f;
     bool forcedSolo_ = false;     // SetSolo(참)
     int32 pinned_ = 0;            // 전진이 붙잡은 깊이(지워도 소멸을 미룬다)
+    int32 warmingUp_ = 0;         // warmup 전진 깊이(포트 문맥 warmingUp — 12.15.8절)
     bool handlerRunning_ = false; // 완료 처리기가 도는 중(그 동안 난 알림은 뒤로 미룬다)
     uint32 gatherStamp_ = 0;      // 마지막으로 모은 묶음 프레임 표지(0 = 모은 적 없음)
     // 포트(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.3·9.10.4절): User 실행

@@ -58,7 +58,7 @@ public:
                 bool forwardError = true) noexcept {
         uint8 bytes[VoicePacketHeaderBytes + testcodec::TestPayloadBytes] = {};
         WriteVoicePacketHeader({frame, talk, last}, Span<uint8>(bytes));
-        bytes[VoicePacketHeaderBytes] = testcodec::PackSample(ValueOf(frame));
+        bytes[VoicePacketHeaderBytes] = testcodec::PackSample(quiet ? 0.0f : ValueOf(frame));
         bytes[VoicePacketHeaderBytes + 2] =
             testcodec::PackSample(ValueOf(static_cast<uint16>(frame - 1)));
         bytes[VoicePacketHeaderBytes + 3] = forwardError ? 1 : 0;
@@ -129,6 +129,8 @@ public:
     uint32 resets = 0;
     uint64 now = 1000 * Millisecond;
     bool updateBeforePush = true;
+    // 참이면 조용한 묶음을 넣는다.
+    bool quiet = false;
     SharedPtr<VoiceReceiver> receiver;
     UniquePtr<audio::AudioGenerator> generator;
 
@@ -496,6 +498,51 @@ TEST(VoiceReceiver_SkipsToTheTargetWhenFarBehind) {
     CHECK(rig.IsFrame(1, 19));
     CHECK(rig.IsSilent(2));
     CHECK(rig.Stats().skipped == 18);
+}
+
+TEST(VoiceReceiver_ReturnsTheFirstDelayDuringAPause) {
+    // 첫 말은 편차를 몰라 100 ms를 모은다. 고르게 오는 것을 안 뒤에는 말하는 동안에도 조용할 때
+    // 목표(40 ms)까지 줄이고, 소리가 나는 동안에는 건드리지 않는다.
+    Rig rig({40, 300});
+    uint16 frame = 0;
+    const auto speak = [&rig, &frame](uint32 blocks) noexcept {
+        for (uint32 block = 0; block < blocks; ++block) {
+            rig.Push(frame++);
+            rig.RenderBlocks(1);
+        }
+    };
+
+    speak(120);
+    CHECK(rig.Stats().targetMilliseconds == 40);
+    CHECK(rig.Stats().skipped == 0);
+    const uint32 before = rig.Stats().bufferedMilliseconds;
+    rig.quiet = true;
+    speak(20);
+    CHECK(rig.Stats().skipped == 4);
+    CHECK(rig.Stats().bufferedMilliseconds + 80 == before);
+    rig.quiet = false;
+    const uint64 starved = rig.Stats().starved;
+    speak(50);
+    CHECK(rig.Stats().skipped == 4);
+    CHECK(rig.Stats().starved == starved);
+    CHECK(rig.Stats().concealed == 0);
+}
+
+TEST(VoiceReceiver_KeepsTheDelayThatBurstsNeed) {
+    // 80 ms마다 묶음 넷이 한꺼번에 온다. 잠깐 많이 모인 것을 남는 지연으로 보지 않는다.
+    Rig rig({80, 80});
+    rig.quiet = true;
+    for (uint16 burst = 0; burst < 50; ++burst) {
+        for (uint16 index = 0; index < 4; ++index) {
+            rig.Push(static_cast<uint16>(burst * 4 + index));
+        }
+
+        rig.RenderBlocks(4);
+    }
+
+    // 시작할 때 목표보다 하나 더 들고 있던 것만 줄인다.
+    CHECK(rig.Stats().skipped == 1);
+    CHECK(rig.Stats().starved == 0);
 }
 
 TEST(VoiceReceiver_CountsPacketsThatDoNotFitInTheRing) {

@@ -283,6 +283,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeChannel::finalWritePhase",
+      "id": "f302b818280446ee859ee0132944d76a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannel::handler",
+      "id": "fc4145b8d2ca43368a6dc1f8bd3bfbb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeChannel::keepPreviousFrameData",
       "id": "d46e8ab803a04ca2aa6d9ccb48074bdb",
       "aliases": [],
@@ -293,7 +307,7 @@
       "name": "rocks::PlumeChannel::maxElementsPerFrame",
       "id": "aae3a02208424cb4bf786cdf96fb33bc",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -307,7 +321,7 @@
       "name": "rocks::PlumeChannel::visibility",
       "id": "a2a3703d061c403b9c09feeca109f48e",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -320,6 +334,13 @@
       "kind": "field",
       "name": "rocks::PlumeChannelVariable::type",
       "id": "1da0050b13ca4603999f2cb3d9fc372e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannelVariable::version",
+      "id": "b6e7984a44624762b745237ab72bdd31",
       "aliases": [],
       "retired": false
     },
@@ -3727,8 +3748,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeChannelHandlerKind",
+      "id": "358734838bb942dba0b0f596b5eba3c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeChannelVariable",
       "id": "e2cb7594b3824da289b5111b8f675d57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannelWritePhase",
+      "id": "46275593716c4fd68e101dd0493a2fad",
       "aliases": [],
       "retired": false
     },

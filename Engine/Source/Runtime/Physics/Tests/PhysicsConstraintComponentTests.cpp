@@ -15,6 +15,8 @@
 #include <Collision/ConstraintDrive.generated.h>
 #include <Collision/ConstraintDrives.generated.h>
 #include <Collision/ConstraintLimits.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Physics/PhysicsConstraintComponent.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.h>
 
@@ -515,6 +517,58 @@ TEST(PhysicsConstraint_ResolvesNameAndOverride) {
     const Vec3d swung = LocationOf(fixture, second);
     CHECK(Near((swung - at).Length(), SideOffset, ArmTolerance));
     CHECK(swung.z < HangHeight - SwingDropMin);
+}
+
+// 이름이 자식 Actor 컴포넌트를 가리키면 그 자식의 루트를 묶는다. 자식이 없거나 루트가
+// Primitive가 아니면 대상이 없다.
+TEST(PhysicsConstraint_NamedChildActorUsesItsRoot) {
+    SystemAllocator nameAllocator;
+    NamePool pool(nameAllocator);
+    REQUIRE(pool.Initialize());
+    BodyWorldFixture fixture(true, WorldKind::Game, nullptr, nullptr, &pool);
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    auto owner = world.SpawnActor<PhysicsTestActor>();
+    REQUIRE(owner);
+    auto mount = world.AddComponent<ChildActorComponent>(owner.Value());
+    auto constraint = world.AddComponent<PhysicsConstraintComponent>(owner.Value());
+    REQUIRE(mount && constraint);
+    String mountName(fixture.allocator);
+    REQUIRE(world.Objects().GetName(world.Access(), mount.Value(), mountName));
+    auto name = pool.TryIntern(mountName.View());
+    REQUIRE(name);
+    const auto target = [&]() noexcept {
+        ObjectHandle resolved[2];
+        CHECK(WithConstraint(
+            world, constraint.Value(), [&](PhysicsConstraintComponent& value) noexcept {
+                Name bones[2];
+                value.SetComponentName1(name.Value());
+                value.GetConstrainedComponents(resolved[0], bones[0], resolved[1], bones[1]);
+            }));
+        CHECK(resolved[1].IsNull());
+        return resolved[0];
+    };
+    CHECK(target().IsNull());
+
+    REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<Actor>()));
+    }));
+    const ObjectHandle child = world.ChildActorOf(mount.Value());
+    REQUIRE(!child.IsNull());
+    CHECK(target().IsNull());
+
+    auto box = world.AddComponent<BoxComponent>(child);
+    REQUIRE(box);
+    REQUIRE(world.With<BoxComponent>(
+        box.Value(), [](BoxComponent& value) noexcept { value.SetSimulatePhysics(true); }));
+    REQUIRE(world.With<Actor>(
+        child, [&](Actor& value) noexcept { return value.SetRootComponent(box.Value()); }));
+    CHECK(target() == box.Value());
+    CHECK(WithConstraint(world, constraint.Value(), [](PhysicsConstraintComponent& value) noexcept {
+        value.InitComponentConstraint();
+    }));
+    fixture.Step(1);
+    CHECK(HasConstraint(world, constraint.Value()));
 }
 
 // 36.7절: BreakConstraint면 떨어지고, 대상 body가 다시 만들어져도 다시 묶지 않는다. 끊지 않은

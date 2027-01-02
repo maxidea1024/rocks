@@ -87,6 +87,47 @@ Vec3 TurnDirection(const Mat4d& matrix, const Vec3& direction) noexcept {
     return length > 0.0 && math::IsFinite(length) ? Vec3(turned * (1.0 / length)) : direction;
 }
 
+// 번호와 층이 같은가다.
+bool HasSameShape(const DynamicMesh& mesh, const DynamicMesh& posed) noexcept {
+    return mesh.VertexIdLimit() == posed.VertexIdLimit() &&
+           (mesh.Attributes().Normals() != nullptr) == (posed.Attributes().Normals() != nullptr) &&
+           (mesh.Attributes().Tangents() != nullptr) == (posed.Attributes().Tangents() != nullptr);
+}
+
+bool PoseVertex(const DynamicMesh& mesh, const PoseReader& reader, uint32 vertex,
+                DynamicMesh& posed) noexcept {
+    Mat4d matrix;
+    if (!reader.Blend(vertex, matrix)) {
+        return false;
+    }
+
+    const Vec3d moved = matrix.TransformPoint(mesh.Position(vertex) + reader.MorphOffset(vertex));
+    return posed.SetPosition(vertex, moved) == MeshEditStatus::Ok;
+}
+
+bool PoseNormal(const DynamicMesh& mesh, const PoseReader& reader, uint32 element,
+                DynamicMesh& posed) noexcept {
+    const MeshNormalOverlay& normals = *mesh.Attributes().Normals();
+    Mat4d matrix;
+    return reader.Blend(normals.ElementVertex(element), matrix) &&
+           posed.Attributes().Normals()->SetValue(
+               element, TurnDirection(matrix, normals.GetValue(element))) == MeshEditStatus::Ok;
+}
+
+bool PoseTangent(const DynamicMesh& mesh, const PoseReader& reader, uint32 element,
+                 DynamicMesh& posed) noexcept {
+    const MeshTangentOverlay& tangents = *mesh.Attributes().Tangents();
+    Mat4d matrix;
+    if (!reader.Blend(tangents.ElementVertex(element), matrix)) {
+        return false;
+    }
+
+    const Vec4 tangent = tangents.GetValue(element);
+    const Vec3 turned = TurnDirection(matrix, tangent.Xyz());
+    return posed.Attributes().Tangents()->SetValue(
+               element, Vec4(turned.x, turned.y, turned.z, tangent.w)) == MeshEditStatus::Ok;
+}
+
 Result<void> Unusable() noexcept {
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
@@ -94,51 +135,58 @@ Result<void> Unusable() noexcept {
 } // namespace
 
 Result<void> PoseMesh(const DynamicMesh& mesh, const MeshPose& pose, DynamicMesh& posed) noexcept {
-    const MeshNormalOverlay* normals = mesh.Attributes().Normals();
-    const MeshTangentOverlay* tangents = mesh.Attributes().Tangents();
-    MeshNormalOverlay* posedNormals = posed.Attributes().Normals();
-    MeshTangentOverlay* posedTangents = posed.Attributes().Tangents();
-    if (mesh.VertexIdLimit() != posed.VertexIdLimit() ||
-        (normals != nullptr) != (posedNormals != nullptr) ||
-        (tangents != nullptr) != (posedTangents != nullptr)) {
+    if (!HasSameShape(mesh, posed)) {
         return Unusable();
     }
 
     const PoseReader reader(mesh, pose);
-    Mat4d matrix;
     for (const uint32 vertex : mesh.Vertices()) {
-        if (!reader.Blend(vertex, matrix)) {
-            return Unusable();
-        }
-
-        const Vec3d moved =
-            matrix.TransformPoint(mesh.Position(vertex) + reader.MorphOffset(vertex));
-        if (posed.SetPosition(vertex, moved) != MeshEditStatus::Ok) {
+        if (!PoseVertex(mesh, reader, vertex, posed)) {
             return Unusable();
         }
     }
 
-    if (normals != nullptr) {
+    if (const MeshNormalOverlay* normals = mesh.Attributes().Normals(); normals != nullptr) {
         for (const uint32 element : normals->Elements()) {
-            if (!reader.Blend(normals->ElementVertex(element), matrix) ||
-                posedNormals->SetValue(element,
-                                       TurnDirection(matrix, normals->GetValue(element))) !=
-                    MeshEditStatus::Ok) {
+            if (!PoseNormal(mesh, reader, element, posed)) {
                 return Unusable();
             }
         }
     }
 
-    if (tangents != nullptr) {
+    if (const MeshTangentOverlay* tangents = mesh.Attributes().Tangents(); tangents != nullptr) {
         for (const uint32 element : tangents->Elements()) {
-            const Vec4 tangent = tangents->GetValue(element);
-            if (!reader.Blend(tangents->ElementVertex(element), matrix)) {
+            if (!PoseTangent(mesh, reader, element, posed)) {
                 return Unusable();
             }
+        }
+    }
 
-            const Vec3 turned = TurnDirection(matrix, tangent.Xyz());
-            if (posedTangents->SetValue(element, Vec4(turned.x, turned.y, turned.z, tangent.w)) !=
-                MeshEditStatus::Ok) {
+    return Result<void>::Success();
+}
+
+Result<void> PoseVertices(const DynamicMesh& mesh, const MeshPose& pose,
+                          Span<const uint32> vertices, DynamicMesh& posed) noexcept {
+    if (!HasSameShape(mesh, posed)) {
+        return Unusable();
+    }
+
+    const PoseReader reader(mesh, pose);
+    const MeshNormalOverlay* normals = mesh.Attributes().Normals();
+    const MeshTangentOverlay* tangents = mesh.Attributes().Tangents();
+    for (const uint32 vertex : vertices) {
+        if (!mesh.IsVertex(vertex) || !PoseVertex(mesh, reader, vertex, posed)) {
+            return Unusable();
+        }
+
+        // 여러 삼각형이 함께 쓰는 원소는 같은 값을 다시 쓴다.
+        for (const uint32 triangle : mesh.VertexTriangles(vertex)) {
+            const uint32 normal =
+                normals != nullptr ? normals->ElementAt(triangle, vertex) : InvalidMeshId;
+            const uint32 tangent =
+                tangents != nullptr ? tangents->ElementAt(triangle, vertex) : InvalidMeshId;
+            if ((normal != InvalidMeshId && !PoseNormal(mesh, reader, normal, posed)) ||
+                (tangent != InvalidMeshId && !PoseTangent(mesh, reader, tangent, posed))) {
                 return Unusable();
             }
         }

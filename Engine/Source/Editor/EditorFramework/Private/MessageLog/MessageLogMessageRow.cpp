@@ -1,7 +1,6 @@
 #include "MessageLogMessageRow.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
-#include <EditorFramework/Style/ListRowColors.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -11,6 +10,7 @@
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -19,10 +19,15 @@ namespace rocks::editor {
 
 namespace {
 
-// 행 안 여백과 칸 사이 간격이다(Projects 행과 같은 칸 간격).
-constexpr float MessageRowPadding = 8.0f;
+// 아이콘 둘레 여백과 글 위아래 여백이다(UE SMessageLogMessageListRow.cpp 102–137행).
+constexpr float MessageRowIconPadding = 2.0f;
+constexpr float MessageRowTextTop = 4.0f;
+// 글이 시작하는 자리다: 아이콘 칸과 글 조각의 왼쪽 여백 2.
+constexpr float MessageRowTextLeft = 2 * MessageRowIconPadding + ui::icons::Icon16.x + 2.0f;
+// 코드, 메시지, 위치 링크 사이 간격이다(Mono 한 글자쯤 — UE의 글 조각은 앞뒤에 빈칸이 있다).
 constexpr float MessageRowCellGap = 8.0f;
-// 위치 글 폭의 상한(행 폭에 대한 몫)이다 — 긴 경로가 메시지를 밀어내지 않는다.
+constexpr ui::FontStyle MessageRowFont{.typeface = ui::Typeface::Mono, .size = 9.0f};
+// 위치 링크 폭의 상한(행 폭에 대한 몫)이다 — 긴 경로가 메시지를 밀어내지 않는다.
 constexpr float MessageRowLocationShare = 0.4f;
 
 ui::ThemeSlot MessageSeveritySlot(MessageLogSeverity severity) noexcept {
@@ -57,12 +62,10 @@ StringView MessageFileName(StringView path) noexcept {
     return StringView(path.Data() + start, path.ByteCount() - start);
 }
 
-Result<void> PlaceMessageCell(ui::TextLabel& label, const ui::Geometry& row, float x,
+Result<void> PlaceMessageCell(ui::Element& cell, const ui::Geometry& row, float x,
                               float width) noexcept {
-    const float height = label.GetDesiredSize().y;
-    const float top = (row.size.y - height) * 0.5f;
-    return label.ArrangeIfNeeded(
-        row.MakeChild({width > 0 ? width : 0.0f, height}, {1, 0, 0, 1, x, top}, {}, {}));
+    return cell.ArrangeIfNeeded(row.MakeChild({width > 0 ? width : 0.0f, cell.GetDesiredSize().y},
+                                              {1, 0, 0, 1, x, MessageRowTextTop}, {}, {}));
 }
 
 } // namespace
@@ -79,22 +82,20 @@ Result<void> MessageLogMessageRow::Initialize(OpenHandler&& onOpen) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    SharedPtr<ui::TextLabel>* labels[] = {&code_, &text_, &location_};
+    SharedPtr<ui::TextLabel>* labels[] = {&code_, &text_};
     for (SharedPtr<ui::TextLabel>* slot : labels) {
         auto label = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
         if (!label) {
             return Result<void>::Failure(label.Error());
         }
 
-        // 메시지와 위치 글은 툴팁(잘린 글 전체, 전체 경로)을 받는다. 누르기는 행이 받는다(글은
-        // 처리하지 않아 올라온다).
+        // 메시지는 툴팁(잘린 글 전체)을 받는다.
         if (slot == &code_) {
             label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
         }
 
         if (slot == &text_) {
-            if (auto cut =
-                    ui::EnableEllipsis(*label.Value(), allocator_, shaper_, ui::NormalFontSize);
+            if (auto cut = ui::EnableEllipsis(*label.Value(), allocator_, shaper_, MessageRowFont);
                 !cut) {
                 return cut;
             }
@@ -109,7 +110,6 @@ Result<void> MessageLogMessageRow::Initialize(OpenHandler&& onOpen) noexcept {
     }
 
     code_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    location_->SetColor(ListRowAccentColor(selected_));
     onOpen_ = Move(onOpen);
     initialized_ = true;
     return Result<void>::Success();
@@ -138,25 +138,22 @@ Result<void> MessageLogMessageRow::Bind(ui::TableItem item,
     }
 
     if (bound) {
-        bound =
-            ui::BindPlainLabel(*code_, shaper_, Text::FromValue(message.code), ui::NormalFontSize);
+        bound = code_->BindText(Text::FromValue(message.code), shaper_, MessageRowFont);
     }
 
     if (bound) {
-        bound =
-            ui::BindPlainLabel(*text_, shaper_, Text::FromValue(message.text), ui::NormalFontSize);
-    }
-
-    if (bound) {
-        bound = ui::BindPlainLabel(*location_, shaper_, Text::FromValue(location.View()),
-                                   ui::NormalFontSize);
+        bound = text_->BindText(Text::FromValue(message.text), shaper_, MessageRowFont);
     }
 
     if (bound && hasLocation_) {
-        bound =
-            ui::SetTextToolTip(*location_, allocator_, shaper_,
-                               Text::FromValue(message.location.HasPath() ? message.location.path
-                                                                          : message.location.name));
+        bound = BindLocation(location.View(), message.location);
+    }
+
+    // 잘못 묶은 행이 앞 메시지의 링크를 보이지 않게 한다.
+    hasLocation_ = hasLocation_ && bound;
+    if (location_) {
+        location_->SetVisibility(hasLocation_ ? ui::Visibility::Visible
+                                              : ui::Visibility::Collapsed);
     }
 
     if (!bound) {
@@ -169,15 +166,38 @@ Result<void> MessageLogMessageRow::Bind(ui::TableItem item,
     return bound;
 }
 
-void MessageLogMessageRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        if (initialized_) {
-            location_->SetColor(ListRowAccentColor(selected_));
+Result<void> MessageLogMessageRow::BindLocation(StringView text,
+                                                const MessageLogLocation& location) noexcept {
+    if (location_) {
+        if (auto bound = location_->SetText(Text::FromValue(text)); !bound) {
+            return bound;
+        }
+    } else {
+        auto link = SharedPtr<ui::Hyperlink>::TryMake(allocator_, allocator_, shaper_);
+        if (!link) {
+            return Result<void>::Failure(link.Error());
         }
 
-        InvalidatePaint();
+        MessageLogMessageRow* self = this;
+        auto built = link.Value()->Initialize(
+            {.text = Text::FromValue(text),
+             .font = MessageRowFont,
+             .onNavigate = Delegate<void()>::CreateLambda(
+                 [self]() noexcept { self->onOpen_.ExecuteIfBound(self->item_.key); })});
+        if (built) {
+            built = TryAddChild(link.Value());
+        }
+
+        if (!built) {
+            return built;
+        }
+
+        location_ = link.Value();
+        location_->SetClipToBounds(true);
     }
+
+    return ui::SetTextToolTip(*location_, allocator_, shaper_,
+                              Text::FromValue(location.HasPath() ? location.path : location.name));
 }
 
 Vec2 MessageLogMessageRow::ComputeDesiredSize(float) const noexcept {
@@ -190,23 +210,24 @@ Result<void> MessageLogMessageRow::Arrange(const ui::Geometry& geometry) noexcep
         return Result<void>::Success();
     }
 
-    // 아이콘(16) · 코드 · 메시지(남는 폭) · 위치(오른쪽 끝, 폭 상한).
-    const float right = geometry.size.x - MessageRowPadding;
-    const float codeX = MessageRowPadding + ui::icons::Icon16.x + MessageRowCellGap;
+    // 아이콘, 코드, 메시지, 위치 링크를 이어 놓는다. 모자라면 메시지가 줄어든다.
     const float codeWidth = code_->GetDesiredSize().x;
-    const float textX = codeWidth > 0 ? codeX + codeWidth + MessageRowCellGap : codeX;
-    const float locationWidth = hasLocation_ ? math::Min(location_->GetDesiredSize().x,
-                                                         geometry.size.x * MessageRowLocationShare)
-                                             : 0.0f;
-    const float locationX = right - locationWidth;
-    const float textWidth = (hasLocation_ ? locationX - MessageRowCellGap : right) - textX;
-    auto arranged = PlaceMessageCell(*code_, geometry, codeX, codeWidth);
+    const float textX =
+        codeWidth > 0 ? MessageRowTextLeft + codeWidth + MessageRowCellGap : MessageRowTextLeft;
+    const float linkWidth = hasLocation_ ? math::Min(location_->GetDesiredSize().x,
+                                                     geometry.size.x * MessageRowLocationShare)
+                                         : 0.0f;
+    const float textRoom =
+        geometry.size.x - textX - (hasLocation_ ? linkWidth + MessageRowCellGap : 0.0f);
+    const float textWidth = math::Max(math::Min(text_->GetDesiredSize().x, textRoom), 0.0f);
+    auto arranged = PlaceMessageCell(*code_, geometry, MessageRowTextLeft, codeWidth);
     if (arranged) {
         arranged = PlaceMessageCell(*text_, geometry, textX, textWidth);
     }
 
-    if (arranged) {
-        arranged = PlaceMessageCell(*location_, geometry, locationX, locationWidth);
+    if (arranged && hasLocation_) {
+        arranged = PlaceMessageCell(*location_, geometry, textX + textWidth + MessageRowCellGap,
+                                    linkWidth);
     }
 
     return arranged;
@@ -214,37 +235,13 @@ Result<void> MessageLogMessageRow::Arrange(const ui::Geometry& geometry) noexcep
 
 Result<void> MessageLogMessageRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
     const ui::Geometry& geometry = GetGeometry();
-    // 심각도 아이콘이다(UE SMessageLogMessageListRow — 행 왼쪽, 세로 가운데).
+    // 심각도 아이콘이다(UE SMessageLogMessageListRow — 행 왼쪽 위).
     const ui::StyleBrush icon = ui::StyleBrush::Svg(
         MessageSeverityIcon(severity_), ui::icons::Icon16, MessageSeveritySlot(severity_));
-    const float top = (geometry.size.y - ui::icons::Icon16.y) * 0.5f;
     return list.TryAddBrush(
-        geometry.MakeChild(ui::icons::Icon16, {1, 0, 0, 1, MessageRowPadding, top}, {}, {}),
+        geometry.MakeChild(ui::icons::Icon16,
+                           {1, 0, 0, 1, MessageRowIconPadding, MessageRowIconPadding}, {}, {}),
         icon.Resolve(list.Theme(), list.ColorContext()), LinearColor{1, 1, 1, 1}, layer);
-}
-
-ui::PointerReply MessageLogMessageRow::OnPointerEvent(const ui::PointerEvent& event) noexcept {
-    // 위치 글은 링크다: 왼쪽 누름은 행 선택 대신 원천 열기다(UE 하이퍼링크 토큰).
-    if (event.button == input::MouseButton::Left && IsOverLocation(event.position)) {
-        if (event.type == ui::PointerEventType::Up) {
-            onOpen_.ExecuteIfBound(item_.key);
-        }
-
-        if (event.type == ui::PointerEventType::Down || event.type == ui::PointerEventType::Up) {
-            return {.handled = true};
-        }
-    }
-
-    return Element::OnPointerEvent(event);
-}
-
-input::MouseCursor MessageLogMessageRow::QueryMouseCursor(Vec2 position) const noexcept {
-    return IsOverLocation(position) ? input::MouseCursor::Hand
-                                    : Element::QueryMouseCursor(position);
-}
-
-bool MessageLogMessageRow::IsOverLocation(Vec2 position) const noexcept {
-    return initialized_ && hasLocation_ && location_->GetGeometry().Contains(position);
 }
 
 } // namespace rocks::editor

@@ -17,6 +17,7 @@
 #include <AudioAssets/SoundCategoryChain.h>
 #include <AudioAssets/SoundPcm.h>
 #include <AudioAssets/SoundConcurrencyEntry.h>
+#include <AudioAssets/SoundEffectTypes.h>
 #include <AudioAssets/SoundPlaybackSettings.h>
 #include <AudioAssets/SoundStreamData.h>
 #include <AudioAssets/SoundSubtitles.h>
@@ -284,6 +285,8 @@ struct SoundPlayable {
     uint64 revision = 0;
     // 재생에 붙는 자막이다(3.59.2절 — 없으면 null).
     SoundSubtitlesRef subtitles;
+    // 소리에 거는 효과 체인이다(3.72.3절 — 없으면 null).
+    SoundEffectChainRef effectChain;
 
     uint32 ChannelCount() const noexcept {
         if (generator) {

@@ -153,6 +153,14 @@ public:
     //
     // 오류: 모르는 id NotFound, 그 밖은 요소 만들기의 오류다.
     Result<void> SetTabIcon(StringView id, VectorImageKey icon) noexcept;
+    // 탭 아이콘의 색이다(UE SDockTab::IconColor — 에셋 종류의 색). 비면 전경색이다. 뒤에 있는
+    // 탭은 70%로 흐려진다. 사이드바 단추의 아이콘은 늘 전경색이다.
+    //
+    // 사용 예:
+    //   (void)majors.SetTabIconColor("Level", LinearColor::FromSRGB({255, 156, 0, 255}));
+    //
+    // 오류: 모르는 id NotFound, 그 밖은 brush의 오류다.
+    Result<void> SetTabIconColor(StringView id, Optional<LinearColor> color) noexcept;
     // 탭 줄에서 이름을 숨기고 아이콘만 보인다(UE FTabSpawnerEntry::IsTabNameHidden). 탭 폭은 닫을
     // 수 없으면 32, 닫을 수 있으면 53이다. 이름은 접근 이름으로 남고, 셰이퍼(SetTextShaper)가
     // 있으면 툴팁으로 보인다. 아이콘을 정한 탭에 쓴다. 등록한 뒤 언제든 부르고, 다시 열거나 옮겨도
@@ -454,6 +462,7 @@ private:
         String group;
         DockTabSpawner spawn;
         VectorImageKey icon{};
+        Optional<LinearColor> iconColor{};
         bool nameHidden = false;
         bool listed = true;
         bool lazy = false;

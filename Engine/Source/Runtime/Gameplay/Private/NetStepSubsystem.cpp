@@ -21,7 +21,7 @@ bool IsGone(World& world, ObjectHandle object, ObjectHandle actor) noexcept {
 } // namespace
 
 NetStepSubsystem::NetStepSubsystem(Allocator& allocator) noexcept
-    : entries_(allocator), index_(allocator), actors_(allocator) {
+    : entries_(allocator), index_(allocator), actors_(allocator), events_(allocator) {
 }
 
 WorldSubsystemType NetStepSubsystem::Type() noexcept {
@@ -47,15 +47,21 @@ Result<void> NetStepSubsystem::Initialize(World& world) noexcept {
         return staged;
     }
 
-    return world.SetEngineStage(EngineStage::NetStepEnd, &RunCapture, this);
+    if (auto staged = world.SetEngineStage(EngineStage::NetStepEnd, &RunCapture, this); !staged) {
+        return staged;
+    }
+
+    return world.SetEngineStage(EngineStage::StepView, &RunView, this);
 }
 
 void NetStepSubsystem::Deinitialize(World& world) noexcept {
+    world.ClearEngineStage(EngineStage::StepView);
     world.ClearEngineStage(EngineStage::NetStepEnd);
     world.ClearEngineStage(EngineStage::StepSimulate);
     index_.Clear();
     actors_.Clear();
     entries_.Clear();
+    events_.Clear();
     world_ = nullptr;
 }
 
@@ -197,18 +203,21 @@ void NetStepSubsystem::Unregister(ObjectHandle object) noexcept {
     entry->removed = true;
     hasRemoved_ = true;
     (void)index_.Erase(object);
+    ReleaseView(*entry);
 }
 
 void NetStepSubsystem::Prune() noexcept {
-    bool mustDrop = hasRemoved_;
-    for (Entry& entry : entries_) {
+    // 되돌리는 동안 게임 코드가 등록을 바꿀 수 있으므로 번호로 돈다.
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        Entry& entry = entries_[at];
         if (!entry.removed && IsGone(*world_, entry.object, entry.actor)) {
             entry.removed = true;
-            mustDrop = true;
+            hasRemoved_ = true;
+            ReleaseView(entry);
         }
     }
 
-    if (!mustDrop) {
+    if (!hasRemoved_) {
         return;
     }
 
@@ -286,12 +295,23 @@ bool NetStepSubsystem::RunEntry(uint32 at, const NetStepContext& context) noexce
     NetStepContext own = context;
     own.inputType = entry.inputType;
     own.input = entry.input.Data();
-    return Call(
+    own.object = entry.object;
+    own.events = &events_;
+    lastTick_ = context.Has(NetStepFlags::FirstRun) ? context.tick : lastTick_;
+    ++stepping_;
+    // 도는 동안 entries_가 늘 수 있으므로 entry는 여기까지만 쓴다.
+    const bool ran = Call(
         entry,
         [](NetSteppable& steppable, void* step) noexcept {
             steppable.NetStep(*static_cast<const NetStepContext*>(step));
         },
         &own);
+    --stepping_;
+    if (ran) {
+        events_.NoteRerun(own.object, own.tick);
+    }
+
+    return ran;
 }
 
 bool NetStepSubsystem::Step(ObjectHandle object, const NetStepContext& context) noexcept {
@@ -322,22 +342,109 @@ void NetStepSubsystem::StepRest(const NetStepContext& context) noexcept {
 void NetStepSubsystem::BeginRerun() noexcept {
     ++serial_;
     firstLateOrder_ = nextOrder_;
+    NoteStepBegin();
+}
+
+void NetStepSubsystem::BeginRepair(uint64 tick) noexcept {
+    events_.BeginRepair(tick);
+    NoteTeleports();
+    for (Entry& entry : entries_) {
+        if (entry.shown) {
+            entry.shown->isRepaired = false;
+            entry.shown->hasRerun = false;
+        }
+    }
+}
+
+void NetStepSubsystem::TellCancelled(uint64 beforeTick) noexcept {
+    NetEventLedger::Event cancelled;
+    while (events_.TakeCancelled(beforeTick, cancelled)) {
+        if (const Entry* entry = Find(cancelled.object)) {
+            (void)Call(
+                *entry,
+                [](NetSteppable& steppable, void* key) noexcept {
+                    steppable.OnPredictionCancelled(*static_cast<const NetEventKey*>(key));
+                },
+                &cancelled.key);
+        }
+    }
+}
+
+void NetStepSubsystem::EndRepair(bool hasRerun) noexcept {
+    events_.EndRepair(hasRerun);
+    CorrectViews();
+    // 가장 새 tick의 일은 다음 스텝으로 밀렸을 수 있다. 그 스텝이 끝나면 알린다.
+    TellCancelled(lastTick_);
+    Array<NetEventLedger::Deferred> later = events_.TakeDeferred();
+    for (NetEventLedger::Deferred& deferred : later) {
+        if (const Entry* entry = Find(deferred.object)) {
+            (void)Call(
+                *entry,
+                [](NetSteppable&, void* function) noexcept {
+                    static_cast<Delegate<void()>*>(function)->Execute();
+                },
+                &deferred.function);
+        }
+    }
+}
+
+bool NetStepSubsystem::IsSameState(ObjectHandle object, StringView field, Span<const uint8> ours,
+                                   Span<const uint8> theirs) noexcept {
+    struct Question {
+        StringView field;
+        Span<const uint8> ours;
+        Span<const uint8> theirs;
+        bool isSame = false;
+    } question{.field = field, .ours = ours, .theirs = theirs};
+    const Entry* entry = Find(object);
+    return entry != nullptr &&
+           Call(
+               *entry,
+               [](NetSteppable& steppable, void* user) noexcept {
+                   auto& asked = *static_cast<Question*>(user);
+                   asked.isSame = steppable.IsSameState(asked.field, asked.ours, asked.theirs);
+               },
+               &question) &&
+           question.isSame;
 }
 
 bool NetStepSubsystem::Capture(ObjectHandle object) noexcept {
     const Entry* entry = Find(object);
-    return entry != nullptr &&
-           Call(
-               *entry, [](NetSteppable& steppable, void*) noexcept { steppable.CaptureState(); },
-               nullptr);
+    ++stepping_;
+    const bool called =
+        entry != nullptr &&
+        Call(
+            *entry, [](NetSteppable& steppable, void*) noexcept { steppable.CaptureState(); },
+            nullptr);
+    --stepping_;
+    return called;
 }
 
 bool NetStepSubsystem::Restore(ObjectHandle object) noexcept {
     const Entry* entry = Find(object);
-    return entry != nullptr &&
-           Call(
-               *entry, [](NetSteppable& steppable, void*) noexcept { steppable.RestoreState(); },
-               nullptr);
+    if (entry == nullptr) {
+        return false;
+    }
+
+    const ObjectHandle actor = entry->actor;
+    const Shown* const shown = entry->shown.Get();
+    const Optional<RootState> before = shown != nullptr ? ReadRoot(actor) : Optional<RootState>{};
+    if (shown != nullptr && events_.IsRepairing()) {
+        entry->shown->isRepaired = true;
+    }
+
+    ++stepping_;
+    const bool called = Call(
+        *entry, [](NetSteppable& steppable, void*) noexcept { steppable.RestoreState(); }, nullptr);
+    --stepping_;
+    // 그사이 등록이 풀렸을 수 있다.
+    entry = Find(object);
+    const Optional<RootState> after = before ? ReadRoot(actor) : Optional<RootState>{};
+    if (after && entry != nullptr && entry->shown.Get() == shown) {
+        entry->shown->teleports += after->teleports - before->teleports;
+    }
+
+    return called;
 }
 
 Result<void> NetStepSubsystem::RunSimulate(World&, const TickContext& context,
@@ -346,6 +453,7 @@ Result<void> NetStepSubsystem::RunSimulate(World&, const TickContext& context,
     self.Prune();
     ++self.serial_;
     self.firstLateOrder_ = self.nextOrder_;
+    self.NoteStepBegin();
     if (self.driver_ != nullptr) {
         self.driver_->RunStep(self, context);
     } else {
@@ -374,6 +482,8 @@ Result<void> NetStepSubsystem::RunCapture(World&, const TickContext& context, vo
         self.driver_->EndStep(self, context);
     }
 
+    self.NoteStepEnd();
+    self.TellCancelled(self.lastTick_);
     return Result<void>::Success();
 }
 

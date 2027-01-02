@@ -125,7 +125,7 @@ UE `UPhysicsConstraintComponent`(`PC` = `Engine/Source/Runtime/Engine/Private/Ph
 8. `SetRadius`는 음수를 거부한다(UE `Radius`에는 ClampMin이 없다 — 음수 반경 overlap은 무의미하다).
 9. Constraint: 해석한 대상 컴포넌트에 body가 아직 없으면 constraint를 만들지 않고 body Created를 기다린다. UE는 그 대상을 null로 보고 다른 body를 월드에 묶어, 대상 body가 늦게 생기는 순서(편입·등록 순서)에 따라 결과가 달라진다.
 10. Constraint: 대상 body가 다시 만들어지면(물리 상태 재생성 — 충돌·시뮬레이션 설정 변경 등) 처음 frame으로 constraint를 다시 만든다. UE는 원격 객체 이동 빌드에서만 다시 만들고, 보통은 지워진 body와 함께 constraint도 사라진다.
-11. Constraint: ChildActorComponent 대상은 없다(ChildActor 미도입). frame은 고른 body의 물리 자세(weld 루트·뼈 body)로 계산한다 — UE skeletal은 뼈 transform(`GetBoneTransform` — 섞은 pose)으로 계산해, 시뮬레이션 중 body가 뼈와 어긋나 있으면 pivot이 다르다. 뼈 이름이 가리키는 body가 없으면 Warning 뒤 body를 기다린다. UE는 없는 뼈면 Warning, body 없는 뼈면 경고 없이 그쪽을 월드에 묶는다(9항과 같은 이유).
+11. Constraint: 대상 이름이 `ChildActorComponent`를 가리키면 그 자식 Actor의 루트다(UE와 같다, [47.6절](47-ChildActor.ko.md)). frame은 고른 body의 물리 자세(weld 루트·뼈 body)로 계산한다 — UE skeletal은 뼈 transform(`GetBoneTransform` — 섞은 pose)으로 계산해, 시뮬레이션 중 body가 뼈와 어긋나 있으면 pivot이 다르다. 뼈 이름이 가리키는 body가 없으면 Warning 뒤 body를 기다린다. UE는 없는 뼈면 Warning, body 없는 뼈면 경고 없이 그쪽을 월드에 묶는다(9항과 같은 이유).
 12. Constraint: `SetConstrainedComponents`는 덮어쓰기 handle만 두고 `componentName1/2`는 바꾸지 않는다. UE는 이름도 그 컴포넌트 이름으로 바꾸지만 덮어쓰기가 살아 있는 동안 이름은 쓰이지 않고, Rocks `Name`을 만들려면 이름 pool이 필요하다. 덮어쓴 컴포넌트가 사라지면 저장된 Actor·이름 규칙으로 돌아간다.
 13. Constraint: 다시 등록될 때 다시 묶지 않는다. UE는 편집기 빌드(`WITH_EDITOR`)의 `OnRegister`에서 끊긴 상태여도 다시 묶는다. Rocks 편집 World는 `OnAwake`가 없어 constraint를 만들지 않는다(편집기 미리보기는 Strata 몫).
 14. Constraint: scale이 0.01 미만이면 UE는 frame 위치를 하한 scale로 나눴다 실제 scale로 곱해 pivot이 body 쪽으로 줄어든다. Rocks frame은 늘 실제 월드 위치다(한계 곱은 UE처럼 하한 없는 scale).

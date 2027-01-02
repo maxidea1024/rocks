@@ -89,7 +89,7 @@ Result<void> PropertyGridRowIndent::OnPaint(PaintList& list, int32 layer) const 
         const float x = levelWidth_ * static_cast<float>(level - 1);
         auto band = list.TryAddBox(
             {geometry.MakeChild({levelWidth_, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}),
-             PropertyGridDepthColor(panel, level), layer});
+             PropertyGridDepthColor(panel, level - 1), layer});
         if (band && !continued_) {
             band = list.TryAddBox({geometry.MakeChild({levelWidth_, PropertyGridIndentShadow},
                                                       {1, 0, 0, 1, x, 0}, {}, {}),

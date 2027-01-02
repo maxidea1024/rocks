@@ -71,6 +71,7 @@ Result<void> GraphActionMenu::BuildParts() noexcept {
         return ready;
     }
 
+    tree.Value()->SetHighlightsSelectionAncestors(true);
     tree.Value()->SetSelectionMode(ui::ListSelectionMode::Single);
     tree.Value()->SetOnItemClicked(
         Delegate<void(uint64)>::CreateRaw(this, &GraphActionMenu::OnItemClicked));

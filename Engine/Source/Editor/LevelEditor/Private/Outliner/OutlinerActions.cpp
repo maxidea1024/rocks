@@ -163,68 +163,21 @@ CommandResult WriteRootLocation(const OutlinerEditTarget& target, uint64 transac
 } // namespace
 
 StringView OutlinerActions::TrimLabel(StringView text) noexcept {
-    return text.TrimAscii();
+    return ActorRename::Trim(text);
 }
 
-OutlinerLabelIssue OutlinerActions::ValidateLabel(StringView text) noexcept {
-    const StringView trimmed = TrimLabel(text);
-    if (trimmed.IsEmpty()) {
-        return OutlinerLabelIssue::Empty;
-    }
-
-    return trimmed.ByteCount() > Actor::MaxLabelBytes ? OutlinerLabelIssue::TooLong
-                                                      : OutlinerLabelIssue::None;
+ActorLabelIssue OutlinerActions::ValidateLabel(StringView text) noexcept {
+    return ActorRename::Validate(text);
 }
 
 CommandResult OutlinerActions::Rename(const OutlinerEditTarget& target, uint64 revision,
                                       ObjectHandle actor, StringView text) noexcept {
-    if (!target.IsValid()) {
-        return OutlinerRejected(target, CommandIssue::UnknownDocument);
-    }
-
-    if (ValidateLabel(text) != OutlinerLabelIssue::None) {
-        return OutlinerRejected(target, CommandIssue::InvalidValue);
-    }
-
-    const StringView label = TrimLabel(text);
-    auto same = target.world->With<Actor>(
-        actor, [label](Actor& value) noexcept { return value.Label() == label; });
-    if (!same) {
-        return OutlinerRejected(target, CommandIssue::StaleTarget);
-    }
-
-    if (same.Value()) {
-        CommandResult unchanged;
-        unchanged.revision = target.document->Revision();
-        return unchanged;
-    }
-
-    PropertyPathBuffer path;
-    if (!ParsePropertyPath(target.world->Objects(), target.world->Access(), actor,
-                           Actor::LabelFieldName, path)) {
-        return OutlinerRejected(target, CommandIssue::UnknownField);
-    }
-
-    FieldValue value(*target.allocator);
-    value.kind = ValueKind::Utf8String;
-    if (!value.string.TryAssign(label)) {
-        CommandResult failed;
-        failed.status = CommandStatus::Failed;
-        failed.error = ErrorCode::OutOfMemory;
-        failed.revision = target.document->Revision();
-        return failed;
-    }
-
-    const CommandResult begun =
-        target.commands->BeginTransaction(OutlinerHeader(target, revision), RenameTitle);
-    if (!begun.IsSuccess()) {
-        return begun;
-    }
-
-    const ObjectHandle targets[] = {actor};
-    const CommandResult set = target.commands->SetProperty(
-        OutlinerHeader(target, begun.revision, begun.transactionId), targets, path.View(), value);
-    return OutlinerFinishScope(target, begun.transactionId, set);
+    const ObjectHandle actors[] = {actor};
+    return ActorRename::Rename({.allocator = target.allocator,
+                                .world = target.world,
+                                .document = target.document,
+                                .commands = target.commands},
+                               revision, actors, text);
 }
 
 CommandResult OutlinerActions::Delete(const OutlinerEditTarget& target, uint64 revision,

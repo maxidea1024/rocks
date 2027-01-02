@@ -138,7 +138,8 @@ void ChildActorComponent::ApplyEditEffects(uint16 effects) noexcept {
         return;
     }
 
-    if (auto created = CreateChildActor(); !created) {
+    // Unsupported는 서버에서 올 자식이다.
+    if (auto created = CreateChildActor(); !created && created.Error() != ErrorCode::Unsupported) {
         Log::Warning(LogWorld,
                      "Child actor component #{Slot} could not create its child actor after its "
                      "class or template was edited ({Error})",

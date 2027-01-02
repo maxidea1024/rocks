@@ -4,6 +4,7 @@
 #include <Core/Delegate.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Inspector/InspectorCategorySection.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 
 // 클래스 배치 사용자 정의다(Docs/Design/RocksStrata 29장 STD112·ST6d 세부 2 — UE
@@ -17,6 +18,9 @@ struct InspectorInstanceLayout;
 
 // 등록부 하나가 받는 배치 함수 수의 상한이다(넘으면 CapacityExceeded).
 inline constexpr usize InspectorMaxClassLayouts = 1024;
+
+// 등록부 하나가 받는 구획 표 줄 수의 상한이다(넘으면 CapacityExceeded).
+inline constexpr usize InspectorMaxCategorySections = 4096;
 
 // 조상 사슬 깊이 상한이다(배치를 부를 때 — 넘으면 CapacityExceeded, 깨진 타입 고리 방어).
 inline constexpr usize InspectorMaxLayoutDepth = 64;
@@ -55,7 +59,22 @@ public:
     // 상태를 잡는 call을 등록한다. 배치하는 동안 등록부를 바꾸지 않는다. 오류: 빈 call은
     // InvalidArgument고 나머지는 위와 같다.
     Result<void> Register(TypeId type, StringView owner, InspectorClassLayoutCall&& call) noexcept;
-    // owner의 등록을 모두 지우고 지운 수를 돌려준다.
+    // 구획 단추의 표를 owner 이름으로 더한다(29장 ST6d32). 줄이 가리키는 글자와 배열은 빌리므로
+    // UnregisterOwner까지 산다(constexpr 표). 오류: 빈 owner나 빈 type·section·categories, 격자가
+    // 쓰는 section 이름("All"·"Modified")은 InvalidArgument, 상한 CapacityExceeded, 할당 실패.
+    // 실패하면 하나도 더하지 않는다.
+    Result<void> RegisterSections(StringView owner,
+                                  Span<const InspectorCategorySection> sections) noexcept;
+    // 등록된 구획 줄 수와 그 줄이다.
+    usize SectionCount() const noexcept {
+        return sections_.Size();
+    }
+
+    const InspectorCategorySection& SectionAt(usize index) const noexcept {
+        return sections_[index].section;
+    }
+
+    // owner의 등록(배치 함수와 구획)을 모두 지우고 지운 수를 돌려준다.
     usize UnregisterOwner(StringView owner) noexcept;
 
     usize Size() const noexcept {
@@ -76,8 +95,14 @@ private:
         InspectorClassLayoutCall call;
     };
 
+    struct SectionEntry {
+        String owner;
+        InspectorCategorySection section;
+    };
+
     Allocator& allocator_;
     Array<Entry> entries_;
+    Array<SectionEntry> sections_;
 };
 
 } // namespace rocks::editor

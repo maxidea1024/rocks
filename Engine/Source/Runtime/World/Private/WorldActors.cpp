@@ -22,9 +22,15 @@ namespace rocks {
 // --- Spawn ---
 
 Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& params) noexcept {
+    return SpawnActorPlaced(type, params, nullptr);
+}
+
+Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& params,
+                                             const ActorPlacement* placement,
+                                             const ChildActorPlace* child) noexcept {
     // 레벨 스크립트는 Level마다 SetLevelScript·편입만 만든다(Docs/Design/LevelScript 11.4절 —
     // 만들기 전에 거부한다).
-    if (IsLevelScriptClass(type)) {
+    if (placement == nullptr && IsLevelScriptClass(type)) {
         LogContextScope context("World", Name());
         Log::Error(LogWorld,
                    "Cannot spawn a level script actor; use SetLevelScript on the level ({Code})",
@@ -32,11 +38,6 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return SpawnActorPlaced(type, params, nullptr);
-}
-
-Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& params,
-                                             const ActorPlacement* placement) noexcept {
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
@@ -100,7 +101,7 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
 
     // 영속 Entity ID(Docs/Design/WorldEditing.ko.md 2.2절). 이어받기 값이 살아 있는 Actor와 겹치면
     // 덮어쓰지 않는다. 무작위 값이 겹칠 확률(2^-122)은 따로 다루지 않는다.
-    Guid entityGuid = params.entityGuid;
+    Guid entityGuid = child != nullptr ? child->entity : params.entityGuid;
     if (entityGuid == Guid{}) {
         auto issued = TryNewGuid();
         if (!issued) {
@@ -187,7 +188,16 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
 
         // 저장된 Actor를 다시 만드는 중이면 공개 전에 값을 쓴다(Docs/Design/SaveGame.ko.md 7.1절
         // SV-D27).
-        if (RestoresSavedValues(false)) {
+        // 자식 Actor는 부모가 다시 만들 때마다 이 길로 온다(EngineRuntime 47.14절).
+        if (child != nullptr) {
+            if (child->entity != Guid{} && !child->received && saveSource_ != nullptr) {
+                auto restored = saveSource_->ApplySavedChildValues(
+                    transaction, DescribeSavedChild(pending.Value(), type, *child));
+                if (!restored) {
+                    return Result<ObjectHandle>::Failure(restored.Error());
+                }
+            }
+        } else if (RestoresSavedValues(false)) {
             const ObjectHandle staged = pending.Value();
             if (auto restored =
                     ApplySavedActorValues(transaction, Guid{}, Span<const ObjectHandle>(&staged, 1),
@@ -361,8 +371,8 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     }
 
     // 되돌린 값을 깨우기 전에 저장 상태 접점이 본다(범위 보정 — SaveGame.ko.md 7.1절 SV-D37).
-    // 위치는 SpawnParams가 이미 줬다.
-    if (RestoresSavedValues(false)) {
+    // 위치는 SpawnParams가 이미 줬다. 자식 Actor는 부모에 이은 뒤에 알린다.
+    if (child == nullptr && RestoresSavedValues(false)) {
         (void)saveSource_->OnActorArriving(*this, handle, entityGuid);
     }
 
@@ -1706,6 +1716,7 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
 
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
+    EndSavedChild(*record);
     ForgetChildActor(*record);
     ++moveMarks_;
     placedRevision_ += record->fromLevel ? 1 : 0;

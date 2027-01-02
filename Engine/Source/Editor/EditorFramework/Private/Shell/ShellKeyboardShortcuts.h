@@ -4,6 +4,10 @@
 
 #include <Core/Memory/SharedPtr.h>
 
+namespace rocks::ui {
+class CommandList;
+}
+
 namespace rocks::editor {
 
 class EditorCommands;
@@ -23,5 +27,9 @@ struct ShellKeyboardShortcuts {
 // 오류는 등록부 오류다(Error 로그).
 Result<void> RegisterShellKeyboardShortcuts(PanelRegistry& panels, EditorCommands& commands,
                                             ShellKeyboardShortcuts& shortcuts) noexcept;
+
+// Edit › Configuration의 Keyboard Shortcuts...(Ctrl+Alt+K)가 패널을 열게 창 명령 목록에 얹는다(UE
+// FGlobalEditorCommonCommands::OpenKeyboardShortcuts). panels는 얹은 동안 살아 있다.
+Result<void> MapKeyboardShortcutsCommand(ui::CommandList& commands, PanelRegistry& panels) noexcept;
 
 } // namespace rocks::editor

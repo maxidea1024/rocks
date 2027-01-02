@@ -50,6 +50,8 @@ public:
     // 이름 편집 칸이다(이름을 바꿀 수 없는 항목이면 null).
     ui::InlineEditableText* Editor() const noexcept;
     ui::Frame* Icon() const noexcept;
+    // 이름 뒤의 글이다(없는 항목이면 접혀 있다).
+    ui::TextLabel* Note() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -73,6 +75,7 @@ private:
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::TextLabel> label_;
     SharedPtr<ui::InlineEditableText> editor_;
+    SharedPtr<ui::TextLabel> note_;
     EditorDropHint hint_;
     // 항목의 이름과, 편집 칸에 보인 푼 글이다.
     Text name_;

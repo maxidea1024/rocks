@@ -155,4 +155,22 @@ SplashLayout ComputeSplashLayout(SplashSize logical, double scale,
     return layout;
 }
 
+double SplashBarCoverage(int32 x, int32 y, int32 start, int32 end, int32 height) noexcept {
+    if (height <= 0 || end - start < height) {
+        return 0.0;
+    }
+
+    // 막대는 가운데 선분에서 반지름 안쪽인 점이다. 픽셀 중심이 경계에서 떨어진 거리로 덮인 비율을
+    // 어림한다.
+    const double radius = height * 0.5;
+    const double centerX = x + 0.5;
+    const double low = start + radius;
+    const double high = end - radius;
+    const double nearest = centerX < low ? low : (centerX > high ? high : centerX);
+    const double dx = centerX - nearest;
+    const double dy = y + 0.5 - radius;
+    const double coverage = radius + 0.5 - platform::PlatformMath::Sqrt(dx * dx + dy * dy);
+    return coverage < 0.0 ? 0.0 : (coverage > 1.0 ? 1.0 : coverage);
+}
+
 } // namespace rocks::splash

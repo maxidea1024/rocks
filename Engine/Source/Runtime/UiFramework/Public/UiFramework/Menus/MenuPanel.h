@@ -1,5 +1,6 @@
 #pragma once
 
+#include <UiCore/InputMetrics.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Application/UiTimer.h>
 
@@ -96,17 +97,16 @@ private:
     bool JumpToLetter(uint32 user, char letter) noexcept;
     // index 항목이 보이도록 스크롤을 맞춘다.
     void ScrollIntoView(usize index) noexcept;
-    // 항목이 놓이는 위쪽 여백(외곽선 + 패널 여백)과 보이는 높이다.
+    // 항목이 놓이는 위쪽 여백(패널 여백)과 보이는 높이다.
     float ContentTop() const noexcept;
     float ViewHeight() const noexcept;
-    // 둘레 외곽선의 두께다(열이면 0).
-    float OutlineWidth() const noexcept;
 
     SharedPtr<MenuContext> context_;
     MenuAnchor* owner_;
     MenuRow* openSub_ = nullptr;
     MenuRow* hoveredRow_ = nullptr;
     Array<MenuRow*> rows_;
+    Vec2 checkColumn_{};
     float scroll_ = 0;
     float maxScroll_ = 0;
     // 배치 전에 들어온 보이게 맞춤 요청이다(배치에서 적용한다).
@@ -129,6 +129,6 @@ private:
 // 다른 하위 메뉴가 열려 있을 때 hover한 항목으로 바꾸기까지의 지연(초)이다(UE SubMenuClobberTime).
 inline constexpr double SubMenuClobberDelay = 0.5;
 // 긴 메뉴 휠 한 칸의 스크롤 거리다(ScrollView와 같은 48 px).
-inline constexpr float MenuWheelScrollStep = 48.0f;
+inline constexpr float MenuWheelScrollStep = WheelScrollStep;
 
 } // namespace rocks::ui

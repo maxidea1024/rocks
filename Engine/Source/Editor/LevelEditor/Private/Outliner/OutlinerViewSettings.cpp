@@ -70,7 +70,7 @@ Result<SharedPtr<ui::MenuAnchor>> OutlinerView::MakeSettingsButton() noexcept {
 
     icon.Value()->SetDesiredSize(SettingsIconSize);
     auto ready = icon.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(ui::icons::Settings, SettingsIconSize, ui::ThemeSlot::Foreground));
+        ui::StyleBrush::SvgForeground(ui::icons::Settings, SettingsIconSize));
     if (ready) {
         ready = anchor.Value()->Construct({.content = icon.Value(),
                                            .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
@@ -83,7 +83,7 @@ Result<SharedPtr<ui::MenuAnchor>> OutlinerView::MakeSettingsButton() noexcept {
     }
 
     if (ready) {
-        ready = anchor.Value()->SetContentPadding(OutlinerBarButtonPadding);
+        ready = anchor.Value()->SetContentPadding(Vec4{});
         anchor.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
     }
 

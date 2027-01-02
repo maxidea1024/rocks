@@ -629,7 +629,7 @@ struct PrefabSpawnResult {
     bool overridesMigrated = false;
     // 놓기(PlacePrefabArchetype)가 클래스 기본값으로 둔 형이 바뀐 저장 필드 값 수다
     // (PrefabPlaceOptions::retypedField = SkipAndReport일 때만 — Docs/Design/Prefab 16.41절 H6).
-    // 놓기 전용이다: spawn·일괄 spawn은 Reject라 늘 0이다.
+    // 놓기 전용이다: spawn·일괄 spawn은 세지 않아 늘 0이다.
     uint32 retypedFields = 0;
 };
 
@@ -760,7 +760,8 @@ struct PrefabPlaceOptions {
     // 본문의 형이 바뀐 저장 필드 정책이다(Docs/Design/Prefab 16.41절 H1·H6). Reject(기본)면 그런
     // 필드가 있으면 놓기가 TypeMismatch로 실패한다. SkipAndReport면 그 값을 클래스 기본값으로 두고
     // 수를 PrefabSpawnResult::retypedFields에 센다 — 사용자 편집 열기만 쓰고, 호출자가 그 세션의
-    // 저장을 막아야 한다(PrefabEditor 읽기 전용·PrefabSaveInput::retypedFields).
+    // 저장을 막아야 한다(PrefabEditor 읽기 전용·PrefabSaveInput::retypedFields). 형식이 등록되지
+    // 않은 InstancedStruct·PropertyBag 값도 같은 정책으로 비우고 함께 센다.
     RetypedFieldPolicy retypedField = RetypedFieldPolicy::Reject;
 };
 

@@ -10,6 +10,8 @@
 #include <World/Primitives/RenderVisualizerLines.h>
 #include <World/Primitives/RenderVisualizerSlot.h>
 #include <World/Primitives/ShapeComponent.generated.h>
+#include <World/Primitives/DrawSphereComponent.generated.h>
+#include <World/Primitives/DrawSphereComponent.h>
 #include <World/Primitives/SphereComponent.generated.h>
 #include <World/Primitives/SphereComponent.h>
 #include <WorldIntegration/Components/ArrowComponent.generated.h>
@@ -257,8 +259,9 @@ TEST(WorldIntegration_RenderSceneSendsShapes) {
     auto box = world.AddComponent<BoxComponent>(actor.Value());
     auto sphere = world.AddComponent<SphereComponent>(actor.Value());
     auto capsule = world.AddComponent<CapsuleComponent>(actor.Value());
-    REQUIRE(box && sphere && capsule);
-    REQUIRE(rig.scene->LiveVisualizers() == 3);
+    auto drawn = world.AddComponent<DrawSphereComponent>(actor.Value());
+    REQUIRE(box && sphere && capsule && drawn);
+    REQUIRE(rig.scene->LiveVisualizers() == 4);
     REQUIRE(world.With<CapsuleComponent>(capsule.Value(), [](CapsuleComponent& value) noexcept {
         REQUIRE(value.SetCapsuleRadius(34.0f));
         REQUIRE(value.SetCapsuleHalfHeight(88.0f));
@@ -293,6 +296,8 @@ TEST(WorldIntegration_RenderSceneSendsShapes) {
         box.Value(), [](BoxComponent& value) noexcept { value.SetHiddenInGame(true); }));
 
     CHECK(ShapeLines<SphereComponent>(rig, sphere.Value()) == 3 * 16);
+    // 보이기만 하는 구도 구와 같은 선이다.
+    CHECK(ShapeLines<DrawSphereComponent>(rig, drawn.Value()) == 3 * 16);
     CHECK(ShapeLines<CapsuleComponent>(rig, capsule.Value()) == 2 * 16 + 4 * 8 + 4);
 }
 

@@ -56,7 +56,8 @@ constexpr PlumePortFunction MousePortFunctions[] = {
                       .version = mouse_desc::FunctionVersion,
                       .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                       .roles = 0,
-                      .flags = PlumePortFunctionFlags::Member},
+                      .flags = PlumePortFunctionFlags::Member,
+                      .variadicTypes = {}},
 };
 
 constexpr PlumePortGpuFunction MouseGpuFunctions[] = {

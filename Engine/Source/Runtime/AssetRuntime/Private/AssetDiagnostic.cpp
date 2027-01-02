@@ -309,6 +309,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeCollectionOverrideInvalid";
     case AssetDiagnosticCode::PlumeCollectionOverrideUnused:
         return "PlumeCollectionOverrideUnused";
+    case AssetDiagnosticCode::PlumePortCookWarning:
+        return "PlumePortCookWarning";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -555,6 +557,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::StreamingUnknownLayer:
     case AssetDiagnosticCode::HlodOutOfDate:
     case AssetDiagnosticCode::PlumeCollectionOverrideUnused:
+    case AssetDiagnosticCode::PlumePortCookWarning:
     case AssetDiagnosticCode::ImportedLodReplaced:
     case AssetDiagnosticCode::KeptLodDropped:
     case AssetDiagnosticCode::MissingSourceIgnored:

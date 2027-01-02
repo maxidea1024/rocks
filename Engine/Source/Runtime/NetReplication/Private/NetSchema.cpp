@@ -427,6 +427,21 @@ Result<bool> NetSchema::ReadUpdate(usize field, NetBitReader& reader, Span<uint8
     return Result<bool>::Success(changed);
 }
 
+bool NetSchema::FindBytes(usize field, Span<const uint8> state,
+                          Span<const uint8>& bytes) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    if (node.form != NetValueForm::List || node.entrySize != 1 ||
+        nodes_[node.firstChild].kind != ValueKind::UInt8 || nodes_[node.firstChild].minimum != 0) {
+        return false;
+    }
+
+    const NetStateBlock* block = nullptr;
+    platform::MemoryCopy(&block, state.Data() + node.stateOffset, sizeof(block));
+    bytes = block != nullptr ? Span<const uint8>(block->Data(), block->count) : Span<const uint8>();
+    return true;
+}
+
 bool NetSchema::IsSame(usize field, Span<const uint8> left,
                        Span<const uint8> right) const noexcept {
     ROCKS_ASSERT(left.Size() >= stateSize_ && right.Size() >= stateSize_);

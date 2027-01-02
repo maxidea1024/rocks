@@ -45,4 +45,18 @@ public:
     ROCKS_PROPERTY(Replicated, Predicted, NetMaxCount = 1000) Array<uint8> bytes;
 };
 
+// 예측하는 상태를 자기 형식의 byte로 담는 Actor다.
+ROCKS_CLASS()
+class BytePredictedActor : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit BytePredictedActor(Allocator& allocator) noexcept
+        : Actor(allocator), bytes(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
+    }
+
+    ROCKS_PROPERTY(Replicated, Predicted, NetMaxCount = 8) Array<uint8> bytes;
+};
+
 } // namespace rocks::world_fixture

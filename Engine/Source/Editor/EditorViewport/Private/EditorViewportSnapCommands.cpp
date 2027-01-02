@@ -1,5 +1,6 @@
 #include <EditorViewport/EditorViewportSnapCommands.h>
 
+#include <Core/Move.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportSnapping.h>
 #include <UiFramework/Application/Commands.h>
@@ -87,8 +88,11 @@ Result<void> MapEditorViewportSnapCommands(ui::CommandList& list,
 
 Result<void> MapEditorViewportLevelSnapCommands(ui::CommandList& list,
                                                 EditorViewportSnapping& snapping) noexcept {
-    return MapSwitch(list, EditorViewportActorSnappingCommand, snapping,
-                     EditorViewportSnapKind::Actor);
+    auto mapped = MapSwitch(list, EditorViewportActorSnappingCommand, snapping,
+                            EditorViewportSnapKind::Actor);
+    return mapped ? MapSwitch(list, EditorViewportVertexSnappingCommand, snapping,
+                              EditorViewportSnapKind::Vertex)
+                  : Move(mapped);
 }
 
 } // namespace rocks::editor

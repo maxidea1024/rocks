@@ -11,6 +11,12 @@
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
+#include <World/LightBake/LightBakeImportanceVolume.generated.h>
+#include <World/LightBake/LightBakeImportanceVolume.h>
+#include <World/LightBake/LightBakePortal.generated.h>
+#include <World/LightBake/LightBakePortal.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.h>
 
@@ -80,6 +86,20 @@ void PointAt(SkeletalMeshWorldRig& rig, SkeletalMeshPortSettings& settings, Obje
     auto ref = rig.world->MakeEntityRef(rig.allocator, actor, LevelOf(rig, OwnerOf(rig, referrer)));
     plume_hand_test::Need(ref && settings.sourceActor.Assign(ref.Value()).IsOk(),
                           "source actor was not set");
+}
+
+// owner에 자식 Actor 컴포넌트를 더해 type의 Actor를 자식으로 만든다. 부모와 같은 클래스는 자식이 될
+// 수 없다.
+ObjectHandle AddChildActor(SkeletalMeshWorldRig& rig, ObjectHandle owner, TypeId type) noexcept {
+    auto mount = rig.world->AddComponent<ChildActorComponent>(owner);
+    if (!mount || !rig.world->With<ChildActorComponent>(
+                      mount.Value(), [type](ChildActorComponent& value) noexcept {
+                          return value.SetChildActorClass(ClassRef<Actor>(type));
+                      })) {
+        return {};
+    }
+
+    return rig.world->ChildActorOf(mount.Value());
 }
 
 // 원천 컴포넌트(차례 2): 모드 Default·Source는 그 컴포넌트(클래스·태그 검사 없음 — Poseable도)와
@@ -355,6 +375,36 @@ TEST(EnginePlumeSkeletalMeshFind_AttachParent) {
     SkinnedPortInstance port(rig.allocator, SkinnedSettings(rig, Mode::DefaultMeshOnly, MeshSmall),
                              instance);
     CHECK(port.Found(ObjectHandle{}, MeshSmall));
+}
+
+// 붙은 사슬의 뿌리가 자식 Actor이고 거기에 메시가 없으면 부모 Actor에서 찾는다. User 값은
+// 올라가지 않는다(UE FindActorSkelMeshComponent의 bRecurseParents).
+TEST(EnginePlumeSkeletalMeshFind_ChildActorAsksItsParent) {
+    SkeletalMeshWorldRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle top = rig.SpawnActor();
+    const ObjectHandle mesh = rig.AddSkeletal(top, MeshSmall);
+    const ObjectHandle middle = AddChildActor(rig, top, ObjectTypeIdOf<LightBakePortal>());
+    const ObjectHandle child =
+        AddChildActor(rig, middle, ObjectTypeIdOf<LightBakeImportanceVolume>());
+    // 붙이지 않은 컴포넌트라 부착이 아니라 부모 Actor로 올라가야 메시에 닿는다.
+    REQUIRE((!mesh.IsNull() && !child.IsNull()));
+    const ObjectHandle anchor = rig.AddSceneComponent(child);
+    REQUIRE(!anchor.IsNull());
+    REQUIRE(rig.SettleAndTick());
+    PlumeSystemInstance* instance = rig.AddEffect(anchor);
+    REQUIRE(instance != nullptr);
+    {
+        SkinnedPortInstance port(rig.allocator, SkinnedSettings(rig, Mode::AttachParent), instance);
+        CHECK(port.Found(mesh, MeshSmall));
+    }
+
+    REQUIRE(instance->Users().AddParameter(UserSourceName, PlumeTypes::Object));
+    REQUIRE(instance->Users().SetObject(UserSourceName, child, PlumeObjectSpace::World));
+    SkeletalMeshPortSettings settings = SkinnedSettings(rig, Mode::AttachParent);
+    REQUIRE(settings.meshParameter.TryAssign(UserSourceName));
+    SkinnedPortInstance port(rig.allocator, Move(settings), instance);
+    CHECK(port.Found(ObjectHandle{}, 0));
 }
 
 // 직접 자식(차례 5 — ChildrenOnly만): 메시가 있는 직접 자식이고, 메시 빈 자식과 손자는 아니다.

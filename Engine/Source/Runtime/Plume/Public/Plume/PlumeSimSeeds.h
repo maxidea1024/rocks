@@ -19,6 +19,9 @@ inline constexpr uint32 PlumeSystemRunShortUpdate = 3;
 // 입자 갱신 실행 번호다. 입자 생성 실행은 그 생성 정보 차례 + 1이다(PlumeParticleSpawnRun).
 inline constexpr uint32 PlumeParticleRunUpdate = 0;
 
+// 포트 생성 실행 번호의 구별 상수다('PSPN' — 12.15.7절).
+inline constexpr uint32 PlumePortSpawnRunTag = 0x5053504Eu;
+
 // 이벤트 생성 수 해시의 구별 상수다('EVNT' — 08.21.5절 PUD158).
 inline constexpr uint32 PlumeEventSpawnNumberTag = 0x45564E54u;
 
@@ -48,6 +51,12 @@ ROCKS_PLUME_API uint32 PlumeParticleSpawnRun(uint32 spawnInfoIndex) noexcept;
 // 0x80000000 | (Mix(handler, row) & 0x3FFFFFFF). 위 두 bit(10)가 갱신·일반 생성 run(bit31 0)과
 // 처리기 run(11)과 겹치지 않게 한다. handler는 처리기 차례, row는 원천 이벤트 행이다.
 ROCKS_PLUME_API uint32 PlumeParticleEventSpawnRun(uint32 handler, uint32 row) noexcept;
+
+// 포트 생성 실행 번호 = 0x40000000 | (Mix(PlumePortSpawnRunTag, entry) & 0x3FFFFFFF)다(Docs/Design/
+// Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.7절). 위 두 bit(01)가 갱신·일반
+// 생성(00 — 생성 정보 차례 + 1은 작다)·이벤트 생성(10)·처리기(11)와 겹치지 않는다. entry는 그
+// 이미터 포트 생성 목록 차례다.
+ROCKS_PLUME_API uint32 PlumeParticlePortSpawnRun(uint32 entry) noexcept;
 
 // 이벤트 처리기 실행 번호 = 0xC0000000 | (Mix(handler, row) & 0x3FFFFFFF)다(8.21.5절).
 ROCKS_PLUME_API uint32 PlumeParticleEventRun(uint32 handler, uint32 row) noexcept;

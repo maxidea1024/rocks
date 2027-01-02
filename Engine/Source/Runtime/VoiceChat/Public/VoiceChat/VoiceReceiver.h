@@ -154,6 +154,8 @@ private:
     void ProduceBlock() noexcept;
     void ReduceDelay() noexcept;
     void SkipFrames(uint32 frames) noexcept;
+    void ResetSlack() noexcept;
+    uint32 TargetFrames() const noexcept;
     void PlaySlot(WindowSlot& slot) noexcept;
     void FillMissing() noexcept;
     void SmoothJoin() noexcept;
@@ -210,9 +212,13 @@ private:
     uint16 floor_ = 0;
     uint8 talk_ = 0;
     uint8 decodedTalk_ = VoiceTalkNumberCount;
-    // 이어서 은닉한 수와, 이 말의 목표 지연(20 ms 수), Buffering에서 지난 frame이다.
+    // 이어서 은닉한 수와, 이 말을 시작할 때의 목표 지연(20 ms 수), Buffering에서 지난 frame이다.
     uint32 concealRun_ = 0;
     uint32 targetFrames_ = 0;
+    // 지금 창과 앞 창에서 가장 적게 모였던 양, 지금 창에서 센 20 ms 수다(ReduceDelay).
+    uint32 lowestBuffered_ = 0;
+    uint32 previousLowestBuffered_ = 0;
+    uint32 slackFrames_ = 0;
     uint32 bufferingElapsed_ = 0;
     uint64 renderedFrames_ = 0;
     uint64 lastInsertFrame_ = 0;

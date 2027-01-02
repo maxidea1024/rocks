@@ -1018,7 +1018,8 @@ TEST(PlayerPointer_ScreenTakesTheMouse) {
     fixture.Step(MouseTo(RightPixel));
     CHECK(pointerLog.Take("Sml Bhe Bae Bce "));
     fixture.Step(input::InputEvent::MouseUp(input::MouseButton::Left));
-    CHECK(pointerLog.Take("Smr Bhr Bar Bcr "));
+    // 영역이 가져간 누름의 놓음은 어디에서 놓든 Actor에 가지 않는다.
+    CHECK(pointerLog.Take("Smr "));
     fixture.Step(MouseTo(LeftPixel));
     CHECK(pointerLog.Take("Sme Bcl Bhl Bal "));
 
@@ -1040,7 +1041,7 @@ TEST(PlayerPointer_ScreenTakesTheMouse) {
     covered.cursorOverWorld = false;
     REQUIRE(fixture.SetView(covered));
     fixture.Step(input::InputEvent::MouseUp(input::MouseButton::Right));
-    CHECK(pointerLog.Take("Smr Ahr Aar Acr Sml "));
+    CHECK(pointerLog.Take("Smr Sml "));
     fixture.Step(input::InputEvent::MouseDown(input::MouseButton::Right));
     CHECK(pointerLog.Take("Ahp Aap Acp "));
 }
@@ -1055,7 +1056,7 @@ TEST(PlayerPointer_ScreenTakesFingers) {
     fixture.Step(TouchTo(RightPixel));
     CHECK(pointerLog.Take("Stl "));
     fixture.Step(TouchOff(RightPixel));
-    CHECK(pointerLog.Take("Str Bhr Bar Bcr "));
+    CHECK(pointerLog.Take("Str "));
     fixture.Step(TouchAt(RightPixel));
     CHECK(pointerLog.Take("Stp Bhp Bap Bcp "));
     fixture.Step(TouchOff(LeftPixel, true));

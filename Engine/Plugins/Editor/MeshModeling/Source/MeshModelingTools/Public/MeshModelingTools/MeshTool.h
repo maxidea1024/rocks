@@ -76,6 +76,9 @@ public:
     // 사용자가 설정을 고쳤거나, 고친 것을 되돌리거나 다시 했다. 값을 끄는 동안에도 온다.
     virtual void OnSettingsChanged() noexcept {
     }
+    // 지금 본(MeshToolContext::CurrentBone)이 바뀌었다. 이 안에서 고르기를 바꾸지 않는다.
+    virtual void OnCurrentBoneChanged() noexcept {
+    }
 
     bool OnPress(const EditorViewportPointer& pointer) noexcept override;
     void OnDrag(const EditorViewportPointer& pointer) noexcept override;

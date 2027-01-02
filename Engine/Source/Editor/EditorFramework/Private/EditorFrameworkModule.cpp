@@ -33,6 +33,7 @@
 #include "Shell/ShellElementTree.h"
 #include "Shell/ShellMessageLog.h"
 #include "Shell/ShellExitPrompts.h"
+#include "Shell/ShellAboutWindow.h"
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
@@ -92,6 +93,7 @@
 #include "Shell/ShellUnsavedWork.h"
 #include "Thumbnails/ShellThumbnails.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
@@ -631,6 +633,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
                                        [&levels]() noexcept { return levels.SaveLevel(); }));
     // Advanced Copy Here 앞 저장 물음은 나가기와 같은 사슬이다(36장 36.3절 23).
     folderSaving.SetPrompts(&exits);
+    if (auto bound = folderSaving.BindCommands(*levels.MainFrameCommands()); !bound) {
+        Log::Error(LogEditorFramework, "The Save All commands could not be bound ({Error})",
+                   ErrorCodeName(bound.Error()));
+    }
+
     ShellProjectSwitch projectSwitch(allocator, &exits, notifications, args.executablePath,
                                      restartArguments.View(), currentDescriptor.View());
     projectSwitch.SetTextContextProvider(args.textService);
@@ -697,6 +704,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
     // 나중에 부순다.
     ShellAssetBrowsing assetBrowsing(allocator);
     // 에셋 선택기는 기능 모듈 공장이 만든다(33.13절 4 — 공장이 없으면 Open Level이 꺼진다).
+    assetBrowsing.SetNotifications(&notifications);
     assetBrowsing.SetPickerSource(&extensions, {.allocator = &allocator,
                                                 .assets = &assets.Session(),
                                                 .types = &assets.Types(),
@@ -1062,8 +1070,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
         levels.SetTitleHandler({});
         projectSwitch.SetCurrentProjectAction({});
     };
+    ShellAboutWindow about(allocator, shaper.Value());
     ShellMenus shellMenus(menus, panels, layout, levels, fileNotices, recent, projectSwitch,
-                          projectsWindow);
+                          projectsWindow, about);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
@@ -1678,6 +1687,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
     };
+    about.AttachWindow(content.Value().root);
+    ROCKS_ON_SCOPE_EXIT {
+        about.DetachWindow();
+    };
     missingObjects.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
         missingObjects.DetachWindow();
@@ -1953,6 +1966,26 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
         !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    if (auto mapped = MapKeyboardShortcutsCommand(*levels.MainFrameCommands(), panels); !mapped) {
+        Log::Error(LogEditorFramework, "Keyboard Shortcuts could not be mapped ({Error})",
+                   ErrorCodeName(mapped.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)levels.MainFrameCommands()->Unmap(MainFrameKeyboardShortcutsCommand);
+    };
+
+    if (auto mapped = shellMenus.MapFullscreenCommand(*levels.MainFrameCommands()); !mapped) {
+        Log::Error(LogEditorFramework, "Enable Fullscreen could not be mapped ({Error})",
+                   ErrorCodeName(mapped.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)levels.MainFrameCommands()->Unmap(MainFrameToggleFullscreenCommand);
+    };
 
     // Element Tree 패널이다(28장 STD105 — 기본 배치에 열지 않는다, Window 메뉴에 든다).
     if (auto registered = RegisterShellElementTree(panels, windows, elementTree); !registered) {

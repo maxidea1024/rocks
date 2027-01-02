@@ -46,7 +46,8 @@ PlumeEmitterInstance::PlumeEmitterInstance() noexcept
       eventSets_(detail::PlumeAllocator()), eventCounts_(detail::PlumeAllocator()),
       handlerUniforms_(detail::PlumeAllocator()), handlerUniformStarts_(detail::PlumeAllocator()),
       grabbed_(detail::PlumeAllocator()), eventSpawns_(detail::PlumeAllocator()),
-      bindings_(detail::PlumeAllocator()), portBindings_(detail::PlumeAllocator()) {
+      portSpawns_(detail::PlumeAllocator()), bindings_(detail::PlumeAllocator()),
+      portBindings_(detail::PlumeAllocator()) {
 }
 
 PlumeEmitterInstance::~PlumeEmitterInstance() noexcept {
@@ -279,6 +280,15 @@ void PlumeEmitterInstance::Tick(float deltaTime,
                 spawnTotal = Capped(spawnTotal + request.count);
             }
         }
+
+        // 포트 생성 항목도 생성 합계에 든다(12.15.7절 — UE DI spawn info).
+        for (const PlumePortSpawnEntry& entry : portSpawns_) {
+            if (entry.count > 0) {
+                spawnTotal = Capped(spawnTotal + entry.count);
+            }
+        }
+    } else {
+        portSpawns_.Clear();
     }
 
     const PlumeEmitterSimSettings& settings = scripts_->Settings();
@@ -316,6 +326,7 @@ void PlumeEmitterInstance::Tick(float deltaTime,
         spawnTotal = 0;
         eventSpawnTotal = 0;
         eventSpawns_.Clear();
+        portSpawns_.Clear();
     }
 
     if (allocation < previous) {
@@ -455,6 +466,54 @@ void PlumeEmitterInstance::Tick(float deltaTime,
             frame_.totalSpawnedParticles += count;
             remaining -= count;
         }
+    }
+
+    // 포트 생성(12.15.7절): 스크립트 생성 뒤, 이벤트 생성 앞에 목록 차례로 min(수, 남은 자리)개를
+    // 생성 스크립트로 만든다(SpawnInterval 0, InterpStartDt 0, SpawnGroup은 항목 값). 실행 앞뒤로
+    // 낸 포트에 알리고(GetNDCSpawnData), 실제 만든 수와 첫 행을 항목에 적는다.
+    for (usize index = 0; index < portSpawns_.Size(); ++index) {
+        PlumePortSpawnEntry& entry = portSpawns_[index];
+        const int32 count = entry.count > 0 ? Smaller(entry.count, remaining) : 0;
+        entry.count = 0;
+        if (count <= 0) {
+            continue;
+        }
+
+        slot.executionCount = count;
+        slot.spawnGroup = entry.spawnGroup;
+        slot.spawnInterval = 0.0f;
+        slot.interpStartDt = 0.0f;
+        slot.totalSpawnedParticles = frame_.totalSpawnedParticles;
+        scripts_->SpawnPlan().RefillRunUniforms(spawnUniforms_.View(), *sources.frame);
+        const int32 offset = kept + spawned;
+        BindWriterEvents(scripts_->SpawnProgram(), true,
+                         particles_.MakeVmBinding(offset, offset, scripts_->SpawnInput()));
+        PlumePortSpawnEntry running = entry;
+        running.count = count;
+        running.start = offset;
+        if (portSpawnSink_ != nullptr) {
+            portSpawnSink_->BeginPortSpawnRun(&running);
+        }
+
+        auto made = Execute(PlumeEmitterSpawnScript, spawnUniforms_.View(), bindings_.View(), count,
+                            PlumeParticlePortSpawnRun(static_cast<uint32>(index)), options,
+                            scheduler, &report);
+        if (portSpawnSink_ != nullptr) {
+            portSpawnSink_->BeginPortSpawnRun(nullptr);
+        }
+
+        auto counted =
+            made ? CountWriterEvents(true, report, count) : Result<void>::Failure(made.Error());
+        if (!counted) {
+            abandon("the particle spawn script failed for a port spawn", counted.Error());
+            return;
+        }
+
+        entry.start = offset;
+        entry.count = made.Value();
+        spawned += made.Value();
+        frame_.totalSpawnedParticles += count;
+        remaining -= count;
     }
 
     // 이벤트 5단계: 일반 생성 뒤 처리기·목록 차례로 min(수, 남은 자리)개를 생성 스크립트로 만든다

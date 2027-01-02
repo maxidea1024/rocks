@@ -369,6 +369,10 @@ struct WorldBodyLoadOptions {
     // 39-EI6f3c.ko.md 32.131절 c2-D4). SkipAndReport면 hooks가 있어야 한다(없으면 InvalidArgument).
     // 레벨 편집 열기만 SkipAndReport를 주고 hooks로 센다. 쿠킹·게임 본문은 Reject다.
     RetypedFieldPolicy retypedField = RetypedFieldPolicy::Reject;
+    // 등록되지 않은 형식을 쓰는 InstancedStruct·PropertyBag 값의 정책이다(graph decode 정책
+    // unknownStructType). ReportAndClear면 그 값만 비우고 Warning을 남긴다(ClearedStructs가 수다).
+    // 본문을 다시 쓰는 쿠킹과 도구는 값을 조용히 잃지 않게 Reject를 쓴다(LevelPackage 2.5절).
+    UnknownStructTypePolicy unknownStructType = UnknownStructTypePolicy::Reject;
     // 로그에 쓰는 본문 종류 이름이다.
     StringView label = "World body";
     // null이 아니면 단계 실패의 에셋 진단 코드를 받는다(CorruptPackage·UnsupportedVersion·
@@ -421,8 +425,8 @@ struct WorldBodyPrepare {
 // Stage보다 오래 살아야 한다.
 class ROCKS_WORLDBODY_API WorldBodyStage {
 public:
-    // skipUnknownTypes면 graph 옵션의 hooks 자리에 건너뛰기 hook을 두고(호출자 hook은 그 안으로
-    // 넘긴다) skipUnknownNodeTypes를 켠다.
+    // skipUnknownTypes거나 모르는 형식의 값을 비우면 graph 옵션의 hooks 자리에 건너뛰기 hook을
+    // 둔다(호출자 hook은 그 안으로 넘긴다). skipUnknownTypes면 skipUnknownNodeTypes도 켠다.
     WorldBodyStage(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
                    const ObjectAccessContext& access, Span<const uint8> bytes,
                    const ObjectGraphLoadOptions& options, bool skipUnknownTypes,
@@ -481,6 +485,11 @@ public:
         return skipHooks_.skipped;
     }
 
+    // Validate가 형식이 등록되지 않아 비운 값의 수다(WorldBodyLoadOptions::unknownStructType).
+    uint32 ClearedStructs() const noexcept {
+        return skipHooks_.cleared;
+    }
+
     // 소유 클래스가 더는 선언하지 않아 만들지 않은 선언 subobject 노드의 번호다(local ID − 1,
     // 오름차순 — 그 Outer 자손은 들지 않는다). Editor 해석에서만 생긴다. 파일은 그대로이므로 선언을
     // 되돌리고 다시 열면 값이 돌아오고, 저장하면
@@ -518,6 +527,13 @@ private:
             if (diagnostic.kind == FieldDiagnosticKind::UnknownNodeSkipped &&
                 diagnostic.value != UnknownNodeSkippedSubobject) {
                 ++skipped;
+            }
+
+            if (diagnostic.kind == FieldDiagnosticKind::UnknownStructType) {
+                if (cleared++ == 0) {
+                    clearedOwner = diagnostic.objectType;
+                    clearedField = diagnostic.path.IsEmpty() ? Guid{} : diagnostic.path[0].fieldId;
+                }
             }
 
             // 사라진 노드를 가리키던 필수 필드다(Docs/Design/Prefab/39-VanishedSubobjects.ko.md
@@ -584,6 +600,10 @@ private:
         FieldCodecHooks* user = nullptr;
         WorldBodyStage* stage = nullptr;
         uint32 skipped = 0;
+        // 비운 값의 수와 첫 번째 것의 객체 타입, 필드다.
+        uint32 cleared = 0;
+        TypeId clearedOwner{};
+        Guid clearedField{};
     };
 
     Allocator& allocator_;

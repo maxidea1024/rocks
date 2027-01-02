@@ -4,7 +4,8 @@ using Rocks.Build.Rules;
 // Curve asset tools (Docs/Design/CurveAssets section 5, CR10 CA3 and CA4): the A2f importers of the curve assets (curve_table_csv and
 // curve_table_json for CurveTableAsset, float_curve_csv, vector_curve_csv and color_curve_csv for the single curve assets — UE
 // UCSVImportFactory, CreateTableFromCSVString, CreateTableFromJSONString and UCurveBase::CreateCurveFromCSVString) and the curve
-// table cook processor (CurveTableCookProcessor — redundant key removal on a copy, UE UCurveTable::Serialize). Developer module:
+// table cook processor (CurveTableCookProcessor — redundant key removal on a copy, UE UCurveTable::Serialize). Also the type hook that copies a
+// float curve for component bounds (Docs/Design/WorldStreaming section 2.5.1). Developer module:
 // editors, cookers and tool programs link it.
 public sealed class CurveAssetTools : EngineModuleRules
 {

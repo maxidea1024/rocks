@@ -885,6 +885,37 @@ void World::TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame
     subsystem.OnTick(*this, context);
 }
 
+void World::RunFrameBeginSubsystems(const TickPhaseFrame& frame) noexcept {
+    TickContext context;
+    context.phase = TickPhase::PrePhysics;
+    context.deltaSeconds = frame.deltaSeconds;
+    context.unscaledDeltaSeconds = frame.unscaledDeltaSeconds;
+    context.frameIndex = frame.frameIndex;
+    context.paused = frame.paused;
+    HookScope hooks(*this);
+    for (usize index = 0; index < subsystems_.Count(); ++index) {
+        subsystems_.At(index)->OnFrameBegin(*this, context);
+    }
+}
+
+void World::RunPhaseSubsystems(TickPhase phase, const TickPhaseFrame& frame, bool begin) noexcept {
+    TickContext context;
+    context.phase = phase;
+    context.deltaSeconds = frame.deltaSeconds;
+    context.unscaledDeltaSeconds = frame.unscaledDeltaSeconds;
+    context.frameIndex = frame.frameIndex;
+    context.paused = frame.paused;
+    ChangeWindow window(*this);
+    HookScope hooks(*this);
+    for (usize index = 0; index < subsystems_.Count(); ++index) {
+        if (begin) {
+            subsystems_.At(index)->OnPhaseBegin(*this, context);
+        } else {
+            subsystems_.At(index)->OnPhaseEnd(*this, context);
+        }
+    }
+}
+
 void World::RunFrameEndSubsystems(const TickPhaseFrame& frame) noexcept {
     TickContext context;
     context.phase = TickPhase::PreRender;

@@ -16,6 +16,14 @@ const DynamicMesh& MeshToolContext::Mesh() const noexcept {
     return session_.host_.Mesh();
 }
 
+const BoneHierarchy* MeshToolContext::Bones() const noexcept {
+    return session_.host_.Bones();
+}
+
+Optional<uint32> MeshToolContext::CurrentBone() const noexcept {
+    return session_.host_.CurrentBone();
+}
+
 EditorPreviewViewport* MeshToolContext::Viewport() const noexcept {
     return session_.host_.Viewport();
 }
@@ -41,6 +49,23 @@ Result<void> MeshToolContext::Record(UniquePtr<MeshToolChange>& change, StringVi
     return session_.RecordStep(change, title);
 }
 
+Result<void> MeshToolContext::BeginGesture(StringView title) noexcept {
+    return session_.BeginGesture(title);
+}
+
+void MeshToolContext::EndGesture() noexcept {
+    session_.EndGesture();
+}
+
+bool MeshToolContext::HasGesture() const noexcept {
+    return session_.gesture_.IsOpen();
+}
+
+Result<void> MeshToolContext::EditSetting(StringView field, float value,
+                                          StringView title) noexcept {
+    return session_.EditSetting(field, value, title);
+}
+
 Result<void> MeshToolContext::Commit(DynamicMesh&& mesh, StringView title) noexcept {
     return session_.CommitMesh(Move(mesh), title);
 }
@@ -49,8 +74,34 @@ void MeshToolContext::ShowPreview(const DynamicMesh* mesh) noexcept {
     session_.host_.ShowPreview(mesh);
 }
 
+Result<void> MeshToolContext::ShowVertexColors(Span<const LinearColor> colors) noexcept {
+    return session_.host_.ShowVertexColors(colors);
+}
+
+Result<void> MeshToolContext::NoteShownWeights(Span<const uint32> vertices) noexcept {
+    return session_.host_.NoteShownWeights(vertices);
+}
+
+Result<void> MeshToolContext::UpdateVertexColors(Span<const uint32> vertices,
+                                                 Span<const LinearColor> colors) noexcept {
+    return session_.host_.UpdateVertexColors(vertices, colors);
+}
+
+Result<uint64> MeshToolContext::ReadShownPositions(uint64 revision, Array<Vec3d>& positions,
+                                                   Array<uint32>& moved) const noexcept {
+    return session_.host_.ReadShownPositions(revision, positions, moved);
+}
+
+void MeshToolContext::FocusViewport() noexcept {
+    session_.host_.FocusViewport();
+}
+
 void MeshToolContext::ShowNotice(const Text& notice) noexcept {
     session_.host_.ShowNotice(notice);
+}
+
+void MeshToolContext::ShowPointerText(const Text& text, const Vec2d& pixel) noexcept {
+    session_.host_.ShowPointerText(text, pixel);
 }
 
 void MeshToolContext::RequestUpdate() noexcept {

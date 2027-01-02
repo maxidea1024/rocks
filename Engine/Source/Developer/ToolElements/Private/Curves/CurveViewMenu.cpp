@@ -128,14 +128,14 @@ Result<SharedPtr<Element>> CurveView::MakeContextMenu() noexcept {
             menu.AddCommand(CurveDeleteKeysCommand, commands);
             menu.AddCommand(CurveFlattenCommand, commands);
             menu.AddCommand(CurveStraightenCommand, commands);
-            menu.BeginSection();
+            menu.AddSeparator();
             menu.AddCommand(CurveInterpAutoCommand, commands, MenuCheckKind::Radio);
             menu.AddCommand(CurveInterpUserCommand, commands, MenuCheckKind::Radio);
             menu.AddCommand(CurveInterpBreakCommand, commands, MenuCheckKind::Radio);
             menu.AddCommand(CurveInterpLinearCommand, commands, MenuCheckKind::Radio);
             menu.AddCommand(CurveInterpConstantCommand, commands, MenuCheckKind::Radio);
             menu.AddCommand(CurveWeightedCommand, commands, MenuCheckKind::Check);
-            menu.BeginSection();
+            menu.AddSeparator();
         }
     } else if (track != nullptr) {
         const CurveId curve = track->id;
@@ -151,7 +151,7 @@ Result<SharedPtr<Element>> CurveView::MakeContextMenu() noexcept {
                      }
                  }),
                  .toolTip = CurveMenuAddKeyTip});
-            menu.BeginSection();
+            menu.AddSeparator();
             menu.AddSubMenu(CurveMenuBeforeText,
                             MenuFill::CreateLambda([this, curve](MenuBuilder& sub) noexcept {
                                 BuildExtrapolationMenu(sub, CurveSide::Before, curve);
@@ -162,7 +162,7 @@ Result<SharedPtr<Element>> CurveView::MakeContextMenu() noexcept {
                                 BuildExtrapolationMenu(sub, CurveSide::After, curve);
                                 return Result<void>::Success();
                             }));
-            menu.BeginSection();
+            menu.AddSeparator();
         }
     } else {
         menu.BeginSection(CurveMenuAllText);
@@ -171,7 +171,7 @@ Result<SharedPtr<Element>> CurveView::MakeContextMenu() noexcept {
 
     menu.AddCommand(CurveSelectAllCommand, commands);
     menu.AddCommand(CurveFitCommand, commands);
-    menu.BeginSection();
+    menu.AddSeparator();
     menu.AddSubMenu(
         CurveMenuTangentsText, MenuFill::CreateLambda([&commands](MenuBuilder& sub) noexcept {
             sub.AddCommand(CurveTangentsAllCommand, commands, MenuCheckKind::Radio);

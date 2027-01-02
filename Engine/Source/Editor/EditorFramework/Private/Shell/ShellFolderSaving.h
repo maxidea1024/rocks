@@ -5,6 +5,10 @@
 #include <EditorFramework/Shell/ShellContentSaving.h>
 #include <Object/AssetId.h>
 
+namespace rocks::ui {
+class CommandList;
+}
+
 namespace rocks::editor {
 
 class EditorLevelSession;
@@ -35,6 +39,9 @@ public:
     ShellFolderSaving(Allocator& allocator, ShellSaveContent* content,
                       const EditorLevelSession& level, SaveLevelCallback&& saveLevel) noexcept;
 
+    // BindCommands로 얹은 동작을 뗀다.
+    ~ShellFolderSaving() noexcept override;
+
     ShellFolderSaving(const ShellFolderSaving&) = delete;
     ShellFolderSaving& operator=(const ShellFolderSaving&) = delete;
 
@@ -42,6 +49,12 @@ public:
     bool SaveUnder(Span<const StringView> folders) noexcept override;
     bool SaveAssets(Span<const AssetId> assets) noexcept override;
     void ConfirmSaveDirty(Continuation&& next) noexcept override;
+
+    // File › Save All과 Choose Files to Save...의 동작을 commands(Strata.MainFrame 목록)에 얹는다.
+    // commands는 이 객체보다 오래 산다. 오류: 이미 얹었으면 AlreadyExists, 할당 실패.
+    Result<void> BindCommands(ui::CommandList& commands) noexcept;
+    // 바뀐 에셋 패키지와 레벨을 묻지 않고 모두 저장한다(결과와 실패 처리는 SaveUnder와 같다).
+    bool SaveAll() noexcept;
 
     // ConfirmSaveDirty가 쓰는 저장 물음 사슬이다(null이면 뗀다).
     void SetPrompts(ShellExitPrompts* prompts) noexcept {
@@ -63,6 +76,7 @@ private:
     const EditorLevelSession& level_;
     SaveLevelCallback saveLevel_;
     ShellExitPrompts* prompts_ = nullptr;
+    ui::CommandList* commands_ = nullptr;
 };
 
 } // namespace rocks::editor

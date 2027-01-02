@@ -3,6 +3,139 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::confirmed",
+      "id": "ad50bd5dea0542c798f97d63f8fbadaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::maxInfluences",
+      "id": "a31bd55a1eca45dc889c4b06495eb900",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::stiffness",
+      "id": "8cd500472cc34d64a1ba75a13a5ef63c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::type",
+      "id": "be3fe2f0778344389bfa65bab0a26dae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::voxelResolution",
+      "id": "e109eeba385e48bc8ab9056c6fdcac13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsBrush::falloff",
+      "id": "a5c337cb0c644182a97678419f7582c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsBrush::radius",
+      "id": "647ea9bee3b2495ca78faf55a9d32c33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsBrush::strength",
+      "id": "70cdd113192247ff82523cbd620c740d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::accumulate",
+      "id": "dc59a2d14a594a89bfb807b8345cc429",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::add",
+      "id": "95269064e9d14ca6aba15554d1e06721",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::colorMode",
+      "id": "34a5b4392f774ea2af0080dcde1b52d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::colorRamp",
+      "id": "88c7b0a08de54f018c2af9bfc738bc27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::falloffMode",
+      "id": "d77a070e81e3424eb29b3756a823569a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::linksRadius",
+      "id": "6af8af40f91046989bb3c71fb6cf3c97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::mode",
+      "id": "3578e0f299704d18b80f13f91e748eb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::multiply",
+      "id": "8a4369c602ea478ea0af793563d706db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::radius",
+      "id": "a7ffd6422dda4617b8e0991c1eb43eda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::relax",
+      "id": "bfb73264294a488485a574029e7f7e83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::replace",
+      "id": "682d9de50cb44d8ea4712c59311c33a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::OffsetToolSettings::createShell",
       "id": "b1648f66f6624d68bc29474ac3b276ba",
       "aliases": [],
@@ -131,6 +264,55 @@
       "kind": "field",
       "name": "rocks::editor::SmoothToolSettings::volumeCorrection",
       "id": "0a2e8c262c2347618386fa258e824fab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::BindSkinToolSettings",
+      "id": "0f551d1d298e4283ae12f53e0f26927d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::BindSkinToolType",
+      "id": "b4426fca06f24ca680b2b45b91ba6921",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsBrush",
+      "id": "346aa47d0f41453a98446031609b19b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsColor",
+      "id": "ab5fd3f7689d4bd99c1d08fbe7aa15ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsFalloff",
+      "id": "ccaae2371be04c20948701f16a670691",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsMode",
+      "id": "d773ee7bbfa747b482d3fc93fead9499",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsToolSettings",
+      "id": "c1e69e6de0104a9b942b736c7d693c6d",
       "aliases": [],
       "retired": false
     },

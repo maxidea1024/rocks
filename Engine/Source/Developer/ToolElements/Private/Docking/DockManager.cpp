@@ -262,7 +262,11 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
         }
     }
 
-    added = header.Value()->SetIcon(tab.icon);
+    added = header.Value()->SetIconColor(tab.iconColor);
+    if (added) {
+        added = header.Value()->SetIcon(tab.icon);
+    }
+
     if (added && tab.nameHidden) {
         added = header.Value()->SetNameHidden(true, tab.displayName, textShaper_);
     }
@@ -363,6 +367,23 @@ Result<void> DockManager::SetTabIcon(StringView id, VectorImageKey icon) noexcep
     }
 
     tab.icon = icon;
+    return Result<void>::Success();
+}
+
+Result<void> DockManager::SetTabIconColor(StringView id, Optional<LinearColor> color) noexcept {
+    const usize index = FindTab(id);
+    if (index == MaxSize) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Tab& tab = tabs_[index];
+    if (tab.header) {
+        if (auto set = StaticElementCast<DockTabHeader>(*tab.header).SetIconColor(color); !set) {
+            return set;
+        }
+    }
+
+    tab.iconColor = color;
     return Result<void>::Success();
 }
 

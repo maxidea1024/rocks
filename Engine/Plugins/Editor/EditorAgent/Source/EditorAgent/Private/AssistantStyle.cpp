@@ -8,8 +8,9 @@ namespace rocks::editor {
 namespace {
 
 constexpr float PlainFade = 0.5f;
-constexpr float CardButtonRadius = 6.0f;
-constexpr Vec4 CardButtonPadding{12, 5, 12, 5};
+// 카드 버튼은 에디터 기본 버튼과 크기와 모양이 같다.
+constexpr float CardButtonRadius = ui::ButtonCornerRadius;
+constexpr Vec4 CardButtonPadding = ui::ButtonPadding;
 constexpr float MenuRadius = 11.0f;
 constexpr float MenuRowRadius = 6.0f;
 constexpr float MenuIconSize = 18.0f;
@@ -135,7 +136,8 @@ ui::MenuStyle AssistantStyle::Menu(bool checksAtEnd, bool glass) noexcept {
     style.outline.outlineColor = Slot(ui::ThemeSlot::DropdownOutline);
     style.outline.outlineWidth = Outline;
     style.outline.cornerRadii = {MenuRadius, MenuRadius, MenuRadius, MenuRadius};
-    style.panelPadding = MenuPadding;
+    // 메뉴의 외곽선은 자리를 차지하지 않으므로 그 두께를 여백에 더한다.
+    style.panelPadding = MenuPadding + Vec4{Outline, Outline, Outline, Outline};
     style.rowPadding = MenuRow;
     if (checksAtEnd) {
         style.rowPadding.z = MenuCheckMargin;
@@ -156,6 +158,9 @@ ui::MenuStyle AssistantStyle::Menu(bool checksAtEnd, bool glass) noexcept {
     style.headingPadding = MenuHeading;
     style.checkIcon = assistant_icons::Done;
     style.checksAtEnd = checksAtEnd;
+    style.checkBox = ui::StyleBrush::None();
+    style.checkSize = MenuIconSize;
+    style.sharesIconColumn = true;
     return style;
 }
 

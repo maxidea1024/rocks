@@ -51,9 +51,4 @@ Result<void> MessageLogMessageSource::BindRow(ui::Element& row, ui::TableItem it
         item, listing->At(view_.VisibleMessage(index)));
 }
 
-void MessageLogMessageSource::SetRowSelected(ui::Element& row, ui::TableItem,
-                                             bool selected) noexcept {
-    ui::StaticElementCast<MessageLogMessageRow>(row).SetSelected(selected);
-}
-
 } // namespace rocks::editor

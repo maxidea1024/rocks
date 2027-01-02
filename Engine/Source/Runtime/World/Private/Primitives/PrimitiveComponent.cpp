@@ -2132,8 +2132,12 @@ void PrimitiveComponent::UpdateOverlapsWith(Span<const MovementOverlap> pending)
         return;
     }
 
-    // 시작 전 Actor는 하지 않는다(자식도 — UE HasActorBegunPlay, :4475).
     World& world = GetWorld();
+    if (world.HoldOverlaps(Handle())) {
+        return;
+    }
+
+    // 시작 전 Actor는 하지 않는다(자식도 — UE HasActorBegunPlay, :4475).
     auto ownerState = world.GetActorState(GetOwner());
     if (!ownerState || ownerState.Value() != ActorState::Playing) {
         return;
@@ -2563,6 +2567,10 @@ void PrimitiveComponent::DispatchBlockingHit(const HitResult& hit) noexcept {
     }
 
     World& world = GetWorld();
+    if (world.IsHoldingMovementEvents()) {
+        return;
+    }
+
     const ObjectHandle self = Handle();
     const ObjectHandle owner = GetOwner();
     // sweep hit의 충격량은 0이다.

@@ -865,6 +865,29 @@ TEST(SplashScreen_PlacementsOverrideTheLayout) {
     }
 }
 
+// 막대의 양 끝은 반원이다. 가운데는 꽉 차고 모서리는 비며, 좌우와 위아래가 같다.
+TEST(SplashScreen_BarHasRoundEnds) {
+    constexpr int32 Height = 8;
+    constexpr int32 End = 40;
+    for (int32 y = 0; y < Height; ++y) {
+        CHECK(SplashBarCoverage(20, y, 0, End, Height) == 1.0);
+        for (int32 x = 0; x < End; ++x) {
+            const double coverage = SplashBarCoverage(x, y, 0, End, Height);
+            CHECK(coverage == SplashBarCoverage(End - 1 - x, y, 0, End, Height));
+            CHECK(coverage == SplashBarCoverage(x, Height - 1 - y, 0, End, Height));
+        }
+    }
+
+    CHECK(SplashBarCoverage(0, 0, 0, End, Height) == 0.0);
+    CHECK(SplashBarCoverage(0, 3, 0, End, Height) > 0.9);
+    CHECK(SplashBarCoverage(-1, 3, 0, End, Height) < 0.1);
+    // 가장 얇은 막대도 끝까지 보인다.
+    CHECK(SplashBarCoverage(0, 0, 0, End, 1) == 1.0);
+    // 빈 막대와 원보다 짧은 막대는 그리지 않는다.
+    CHECK(SplashBarCoverage(0, 0, 0, 0, Height) == 0.0);
+    CHECK(SplashBarCoverage(3, 3, 0, Height - 1, Height) == 0.0);
+}
+
 // 덮어쓰기 검사: 범위 밖·NaN·중복 칸은 InvalidArgument이고, Show도 같은 이유로 거부한다(소스는
 // release).
 TEST(SplashScreen_PlacementValidation) {

@@ -109,6 +109,10 @@ public:
     // 켜진 도구의 설정 객체다(Inspector에 보인다). 없으면 빈 handle이다.
     ObjectHandle Settings() const noexcept;
 
+    // 지금 본이 바뀌었다. 창이 부른다. 도구를 바로 부를 수 없으면(도구의 함수 안이거나 시작이
+    // 되돌려짐) 부를 수 있게 된 뒤의 Tick에서 한 번 알린다.
+    void NoteCurrentBone() noexcept;
+
     // 관찰자를 더한다. 알림은 더한 순서대로다. 오류: 이미 더한 것 AlreadyExists, 할당 실패.
     Result<void> AddListener(MeshToolListener& listener) noexcept;
     void RemoveListener(MeshToolListener& listener) noexcept;
@@ -209,6 +213,10 @@ private:
     // 단계를 떼고 도구를 부순다. 기록부가 바쁘면 남겨 두고 다음 Tick에 다시 한다.
     void TryRelease() noexcept;
     void LosePress() noexcept;
+    // 알리지 못한 지금 본의 바뀜을 알린다.
+    void SendCurrentBone() noexcept;
+    // 도구가 보이던 미리보기, 색, 글을 거둔다.
+    void ClearShown() noexcept;
     // 등록부가 부른다.
     void OnToolUnregistered(uint64 handle) noexcept;
     void OnToolListChanged() noexcept;
@@ -218,11 +226,14 @@ private:
                                             StringView name) noexcept;
     void DropSettings(ActiveTool& active) noexcept;
     void KeepSettings() noexcept;
-    // 세부 창이 하던 편집을 끝낸다(도구의 함수 안이면 아무 일도 없다).
+    // 도구의 누름과 제스처, 세부 창이 하던 편집을 끝낸다(도구의 함수 안이면 아무 일도 없다).
     void SettleEdits(bool keeps) noexcept;
 
     Result<void> RecordStep(UniquePtr<MeshToolChange>& change, StringView title) noexcept;
     Result<void> CommitMesh(DynamicMesh&& mesh, StringView title) noexcept;
+    Result<void> BeginGesture(StringView title) noexcept;
+    void EndGesture() noexcept;
+    Result<void> EditSetting(StringView field, float value, StringView title) noexcept;
     // 시작 단계가 되돌려졌거나 돌아왔다.
     void SetStartUndone(bool undone) noexcept;
 
@@ -237,6 +248,8 @@ private:
     Request request_;
     // 수락이 연 Transaction이다. Commit이 처음 불릴 때 연다.
     TransactionToken accepting_{};
+    // 이어지는 누름이 연 Transaction이다(BeginGesture).
+    TransactionToken gesture_{};
     uint32 callDepth_ = 0;
     uint32 notifying_ = 0;
     MeshToolEnd leavingBy_ = MeshToolEnd::Cancel;
@@ -248,6 +261,10 @@ private:
     bool leaving_ = false;
     bool startUndone_ = false;
     bool pressed_ = false;
+    // 지금 본이 바뀐 것을 도구에 아직 알리지 않았다.
+    bool hasNewBone_ = false;
+    // 도구가 설정을 고치는 중이다. 그 도구에는 알리지 않는다.
+    bool editsSetting_ = false;
 };
 
 } // namespace rocks::editor

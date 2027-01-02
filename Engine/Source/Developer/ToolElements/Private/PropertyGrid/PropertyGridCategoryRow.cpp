@@ -114,7 +114,8 @@ void PropertyGridCategoryRow::ApplyTextContext(const UiHostServices& host) noexc
 
 Vec2 PropertyGridCategoryRow::ComputeDesiredSize(float) const noexcept {
     const Vec2 content = stack_ ? stack_->GetDesiredSize() : Vec2{};
-    return {content.x, math::Max(PropertyGridRowMinHeight, content.y + bottomPadding_)};
+    return {content.x, math::Max(PropertyGridRowMinHeight, content.y + bottomPadding_) +
+                           PropertyGridRowSeparator};
 }
 
 Result<void> PropertyGridCategoryRow::Arrange(const Geometry& geometry) noexcept {
@@ -123,7 +124,8 @@ Result<void> PropertyGridCategoryRow::Arrange(const Geometry& geometry) noexcept
         return Result<void>::Success();
     }
 
-    const float height = math::Max(0.0f, geometry.size.y - bottomPadding_);
+    const float height =
+        math::Max(0.0f, geometry.size.y - bottomPadding_ - PropertyGridRowSeparator);
     return stack_->ArrangeIfNeeded(geometry.MakeChild({geometry.size.x, height}, {}, {}, {}));
 }
 

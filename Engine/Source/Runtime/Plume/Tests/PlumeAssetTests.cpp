@@ -332,8 +332,8 @@ TEST(Plume_AssetClassesAndUeDefaults) {
         registry.NewObject<PlumeChannel>(access, TypeIdOf<PlumeChannel>(), holder, "PlumeChannel");
     REQUIRE(static_cast<bool>(channel));
     const PlumeChannel* channelValue = scene.At<PlumeChannel>(channel.Value().Handle());
-    CHECK(channelValue->visibility == PlumeChannel::VisibleToAll);
-    CHECK(channelValue->maxElementsPerFrame == 0);
+    CHECK(channelValue->handler == PlumeChannelHandlerKind::Global);
+    CHECK(channelValue->finalWritePhase == PlumeChannelWritePhase::Physics);
     CHECK(channelValue->keepPreviousFrameData && !channelValue->enforceTickGroupReadWriteOrder);
 
     // 나머지 클래스도 만들 수 있다.
@@ -873,17 +873,28 @@ TEST(Plume_OtherAssetsPackageRoundTrip) {
         const ObjectHandle channel = scene.NewAsset<PlumeChannel>(OtherPackageId + 3);
         REQUIRE(!channel.IsNull());
         PlumeChannel* value = scene.At<PlumeChannel>(channel);
-        REQUIRE(value->variables
-                    .TryPushBack(PlumeChannelVariable{scene.Of("Hit"), scene.Of("position")})
-                    .IsOk());
-        value->visibility = PlumeChannel::VisibleToCpu;
-        value->maxElementsPerFrame = 512;
+        PlumeChannelVariable hit;
+        hit.name = scene.Of("Hit");
+        hit.type = scene.Of("position");
+#if ROCKS_WITH_EDITOR_DATA
+        hit.version = Guid{0x1234, 0x5678};
+#endif
+        REQUIRE(value->variables.TryPushBack(hit).IsOk());
+        value->handler = PlumeChannelHandlerKind::GameplayBurst;
+        value->keepPreviousFrameData = false;
+        value->enforceTickGroupReadWriteOrder = true;
+        value->finalWritePhase = PlumeChannelWritePhase::LateUpdate;
         const PlumeChannel* copy = scene.Loaded<PlumeChannel>(scene.RoundTrip());
         REQUIRE(copy != nullptr);
         REQUIRE(copy->variables.Size() == 1);
         CHECK(copy->variables[0].name == scene.Of("Hit"));
         CHECK(copy->variables[0].type == scene.Of("position"));
-        CHECK(copy->visibility == PlumeChannel::VisibleToCpu && copy->maxElementsPerFrame == 512);
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(copy->variables[0].version == (Guid{0x1234, 0x5678}));
+#endif
+        CHECK(copy->handler == PlumeChannelHandlerKind::GameplayBurst);
+        CHECK(!copy->keepPreviousFrameData && copy->enforceTickGroupReadWriteOrder);
+        CHECK(copy->finalWritePhase == PlumeChannelWritePhase::LateUpdate);
     }
 
     {

@@ -529,7 +529,8 @@ template <class Function>
 void NetClientHost::WithPrediction(NetStepSubsystem& steps, Function&& function) noexcept {
     NetInputClientReferences references(receiver_->Replication(), world_->Objects(),
                                         world_->Access());
-    NetClientPrediction::Scene scene{.steps = steps,
+    NetClientPrediction::Scene scene{.world = *world_,
+                                     .steps = steps,
                                      .replication = receiver_->PredictedReplication(),
                                      .references = references,
                                      .stepSeconds = stepSeconds_,
@@ -545,7 +546,10 @@ void NetClientHost::RunStep(NetStepSubsystem& steps, const TickContext& context)
         // 스텝이 접속을 끊으면 ticks_가 사라진다.
         const NetControlLayout layout = ticks_->Layout();
         WithPrediction(steps, [&](NetClientPrediction::Scene& scene) noexcept {
-            prediction_->SetSettings(shared_.Replication().prediction);
+            const NetPredictionSettings settings = shared_.Replication().prediction;
+            prediction_->SetSettings(settings);
+            steps.SetViewSettings({.halfLifeMs = settings.smoothHalfLifeMs,
+                                   .teleportDistance = settings.teleportDistance});
             prediction_->RunStep(scene, layout, receiver_->Types().Table(), tick, *inputs_);
         });
     }

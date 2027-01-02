@@ -4,6 +4,7 @@
 #include <EnginePlume/EnginePlume.module.generated.h>
 #include <EnginePlume/EnginePlumeModule.h>
 #include <EnginePlume/EnginePlumePorts.h>
+#include <EnginePlume/PlumeChannelSubsystem.h>
 #include <EnginePlume/PlumeCollectionSubsystem.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
 #include <ModuleLoader/HostServices.h>
@@ -39,7 +40,8 @@ public:
             return ports;
         }
 
-        static const WorldSubsystemType types[] = {PlumeCollectionSubsystem::Type(),
+        static const WorldSubsystemType types[] = {PlumeChannelSubsystem::Type(),
+                                                   PlumeCollectionSubsystem::Type(),
                                                    PlumeWorldSubsystem::Type()};
         return offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "EnginePlume",
                             Span<const WorldSubsystemType>(types));

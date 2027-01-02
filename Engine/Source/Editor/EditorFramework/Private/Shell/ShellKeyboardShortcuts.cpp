@@ -3,12 +3,14 @@
 #include "KeyboardShortcutsView.h"
 #include "ShellContent.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
+#include <UiFramework/Application/Commands.h>
 
 namespace rocks::editor {
 
@@ -50,7 +52,8 @@ Result<void> RegisterShellKeyboardShortcuts(PanelRegistry& panels, EditorCommand
                 holder->view = WeakPtr<KeyboardShortcutsView>(view.Value());
                 return Result<SharedPtr<ui::Element>>::Success(view.Value());
             }),
-        .icon = panel_icons::KeyboardShortcuts};
+        .icon = panel_icons::KeyboardShortcuts,
+        .menu = PanelMenuPlace::Hidden};
     if (auto registered = panels.Register(Move(desc)); !registered) {
         Log::Error(LogEditorFramework, "Shell panel '{Panel}' could not be registered ({Error})",
                    KeyboardShortcutsPanelId, ErrorCodeName(registered.Error()));
@@ -58,6 +61,20 @@ Result<void> RegisterShellKeyboardShortcuts(PanelRegistry& panels, EditorCommand
     }
 
     return Result<void>::Success();
+}
+
+Result<void> MapKeyboardShortcutsCommand(ui::CommandList& commands,
+                                         PanelRegistry& panels) noexcept {
+    PanelRegistry* registry = &panels;
+    return commands.Map(MainFrameKeyboardShortcutsCommand,
+                        {.execute = Delegate<void()>::CreateLambda([registry]() noexcept {
+                             if (auto opened = registry->Open(KeyboardShortcutsPanelId); !opened) {
+                                 Log::Warning(
+                                     LogEditorFramework,
+                                     "The Keyboard Shortcuts panel could not be opened ({Error})",
+                                     ErrorCodeName(opened.Error()));
+                             }
+                         })});
 }
 
 } // namespace rocks::editor

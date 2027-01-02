@@ -134,9 +134,9 @@ ObjectHandle FirstValidDescendant(World& world, const SkeletalMeshPortSettings& 
 
 // UE FindActorSkelMeshComponent: SkeletalMeshActor의 컴포넌트가 고를 수 있으면 그것(메시 허락),
 // 아니면(SkeletalMeshActor가 아니거나 클래스·태그가 맞지 않으면) root와 그 자손 가운데 고를 수
-// 있는 첫 컴포넌트(메시 요구)다. ChildActor 재귀는 Rocks에 해당이 없다(PUO38).
-ObjectHandle FindInActor(World& world, const SkeletalMeshPortSettings& settings,
-                         ObjectHandle actor) noexcept {
+// 있는 첫 컴포넌트(메시 요구)다. withParents면 없을 때 자식 Actor의 부모 Actor에서 되풀이한다.
+ObjectHandle FindInActor(World& world, const SkeletalMeshPortSettings& settings, ObjectHandle actor,
+                         bool withParents) noexcept {
     auto owned = world.With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& meshActor) noexcept {
         return meshActor.SkeletalMeshComponentHandle();
     });
@@ -144,17 +144,24 @@ ObjectHandle FindInActor(World& world, const SkeletalMeshPortSettings& settings,
         return owned.Value();
     }
 
-    auto root =
-        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
-    if (!root || root.Value().IsNull()) {
-        return ObjectHandle{};
+    while (!actor.IsNull()) {
+        auto root =
+            world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        if (root && !root.Value().IsNull()) {
+            if (IsValidComponent(world, settings, root.Value(), true)) {
+                return root.Value();
+            }
+
+            const ObjectHandle below = FirstValidDescendant(world, settings, root.Value());
+            if (!below.IsNull()) {
+                return below;
+            }
+        }
+
+        actor = withParents ? world.ParentActorOf(actor) : ObjectHandle{};
     }
 
-    if (IsValidComponent(world, settings, root.Value(), true)) {
-        return root.Value();
-    }
-
-    return FirstValidDescendant(world, settings, root.Value());
+    return ObjectHandle{};
 }
 
 // 컴포넌트와 그 메시(로드 사본이 있을 때만)를 out에 둔다.
@@ -212,7 +219,7 @@ Result<void> FromUserValue(const SkeletalMeshPortResolveInput& input,
     }
 
     if (world->With<Actor>(object, [](Actor&) noexcept {})) {
-        const ObjectHandle component = FindInActor(*world, settings, object);
+        const ObjectHandle component = FindInActor(*world, settings, object, false);
         return component.IsNull() ? Result<void>::Success() : ComponentMesh(*world, component, out);
     }
 
@@ -243,7 +250,7 @@ ObjectHandle FromAttachParent(World& world, const SkeletalMeshPortSettings& sett
         return ObjectHandle{};
     }
 
-    return FindInActor(world, settings, owner.Value());
+    return FindInActor(world, settings, owner.Value(), true);
 }
 
 // 찾기 5: 효과 컴포넌트의 직접 자식 가운데 고를 수 있는 첫 컴포넌트(메시 요구)다.
@@ -302,7 +309,7 @@ Result<void> FromWorld(const SkeletalMeshPortResolveInput& input,
                 world.Resolve(ref.Value(), OwnerLevel(world, input.effectComponent));
             if (!actor.IsNull()) {
                 sourceStep = true;
-                component = FindInActor(world, settings, actor);
+                component = FindInActor(world, settings, actor, false);
             }
         }
     }

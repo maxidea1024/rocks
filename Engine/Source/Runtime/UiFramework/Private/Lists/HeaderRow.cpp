@@ -137,6 +137,7 @@ Result<usize> HeaderRow::AddColumn(const HeaderColumnArgs& args) noexcept {
     const usize index = columns_.Size();
     HeaderColumnCell& head = *cell.Value();
     head.ApplyHeaderStyle(style_);
+    head.SetSortable(args.sortable);
     head.SetSortMode(args.sortMode);
     head.SetOnClicked(
         Delegate<void()>::CreateLambda([this, index]() noexcept { RequestSort(index); }));
@@ -307,6 +308,7 @@ void HeaderRow::RequestSort(usize column) noexcept {
     const ColumnSortMode current = columns_[column].sortMode;
     const ColumnSortMode next = current == ColumnSortMode::Ascending ? ColumnSortMode::Descending
                                                                      : ColumnSortMode::Ascending;
+    columns_[column].cell->MarkSortedByUser();
     sort_.Execute(column, next);
 }
 

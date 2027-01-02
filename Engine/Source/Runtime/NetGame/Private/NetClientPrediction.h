@@ -37,6 +37,7 @@ class NetClientPrediction {
 public:
     // 도는 데 필요한 것이다. 부르는 동안만 유효하면 된다.
     struct Scene {
+        World& world;
         NetStepSubsystem& steps;
         NetClientReplication& replication;
         // 입력에 든 참조를 바꾼다.
@@ -113,6 +114,9 @@ private:
     void Record(Scene& scene, NetTick tick, bool isReal) noexcept;
     // 구성원들의 CaptureState를 부르고 적는다.
     void CaptureAndRecord(Scene& scene, NetTick tick, bool isReal) noexcept;
+    // 다르다고 나온 Array<uint8> 필드를 객체가 같다고 보는지다(NetSteppable::IsSameState).
+    static bool IsSameState(Scene& scene, const NetClientControl::Member& member,
+                            const NetPredictedState& state, usize field) noexcept;
     // 받은 값과 다른 것이 있으면 참이다. 지금 알 수 없으면 오류다.
     Result<bool> FindMisses(Scene& scene, const NetControlReport& report) noexcept;
     void NoteMiss(Scene& scene, const NetControlReport& report, const NetObjectReference& object,

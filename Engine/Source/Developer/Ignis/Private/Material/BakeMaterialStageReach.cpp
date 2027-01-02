@@ -100,7 +100,8 @@ Result<void> FindBakeMaterialStageResults(const material::IrModule& module,
 
 material::IrValueId PropagateBakeMaterialReach(Span<const material::IrValue> values,
                                                Span<uint8> marks, bool stopAtInterpolate,
-                                               Span<const uint8> leaves) noexcept {
+                                               Span<const uint8> leaves,
+                                               Span<const BakeFixedChoice> choices) noexcept {
     material::IrValueId violation = material::NoIrValue;
     for (usize index = values.Size(); index > 0; --index) {
         const material::IrValueId id = static_cast<material::IrValueId>(index - 1);
@@ -139,7 +140,7 @@ material::IrValueId PropagateBakeMaterialReach(Span<const material::IrValue> val
                 continue;
             }
 
-            if (!stop && !leaf) {
+            if (!stop && !leaf && !SkipsBakeOperand(choices, id, at)) {
                 marks[operand] = 1;
             }
         }

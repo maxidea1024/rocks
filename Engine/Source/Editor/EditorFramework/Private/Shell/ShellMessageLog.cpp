@@ -55,7 +55,8 @@ Result<void> RegisterShellMessageLog(PanelRegistry& panels, MessageLogRegistry& 
                    .displayName = MessageLogNameText,
                    .owner = ShellModuleName,
                    .makeContent = MessageLogPanel(),
-                   .icon = panel_icons::MessageLog};
+                   .icon = panel_icons::MessageLog,
+                   .menu = PanelMenuPlace::Log};
     if (auto registered = panels.Register(Move(desc)); !registered) {
         Log::Error(LogEditorFramework, "Shell panel '{Panel}' could not be registered ({Error})",
                    ShellMessageLogPanelId, ErrorCodeName(registered.Error()));

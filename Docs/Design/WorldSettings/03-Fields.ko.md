@@ -166,7 +166,7 @@ KillZ 처리(`FellOutOfWorld`·`OutsideWorldBounds`·Pawn `TurnOff`)는 Actor �
 - `SetActorHiddenInGame(bool hidden)`·`IsHidden()`:
   - 값이 같으면 아무것도 하지 않는다.
   - 다르면 쓰고 가시성 효과를 낸다(UE `UpdateComponentVisibility` → `OnActorVisibilityChanged`).
-  - UE는 ChildActor 컴포넌트의 자식 Actor로도 내려간다. Rocks에 ChildActor 컴포넌트가 생기면 그 단계가 같은 규칙을 더한다.
+  - UE는 ChildActor 컴포넌트의 자식 Actor로도 내려간다. Rocks도 부모의 숨김이 자식에 이른다([EngineRuntime 47.5절](../EngineRuntime/47-ChildActor.ko.md)).
 - `SetActorEnableCollision(bool enable)`·`GetActorEnableCollision()`:
   - 값이 같으면 아무것도 하지 않는다.
   - 다르면 쓰고 충돌 효과를 낸다(위 flush와 같은 일 — UE `SetActorEnableCollision`).

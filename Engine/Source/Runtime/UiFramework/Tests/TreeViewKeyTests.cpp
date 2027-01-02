@@ -209,4 +209,191 @@ TEST(UiFramework_TreeViewReportsExpansionChanges) {
     CHECK(lost == 0);
 }
 
+// 고른 항목의 조상 행 강조다(UE HighlightParentNodesForSelection): 켰을 때만, 보이는 조상은 트리가,
+// 접혀 숨은 항목의 조상은 원본이 준다. 선택과 펼침을 따라 바뀐다.
+TEST(UiFramework_TreeViewHighlightsTheAncestorsOfTheSelection) {
+    class HiddenSource final : public TableRowSource {
+    public:
+        explicit HiddenSource(TreeKeySource& shown) noexcept : inner(shown) {
+        }
+
+        uint32 RootCount() const noexcept override {
+            return inner.RootCount();
+        }
+
+        uint64 RootKey(uint32 index) const noexcept override {
+            return inner.RootKey(index);
+        }
+
+        uint32 ChildCount(uint64 key) const noexcept override {
+            return inner.ChildCount(key);
+        }
+
+        uint64 ChildKey(uint64 parent, uint32 index) const noexcept override {
+            return inner.ChildKey(parent, index);
+        }
+
+        Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
+            return inner.CreateRow(allocator);
+        }
+
+        Result<void> BindRow(Element& row, TableItem item) noexcept override {
+            return inner.BindRow(row, item);
+        }
+
+        Result<void> AppendSelectionAncestors(Array<uint64>& keys) const noexcept override {
+            return hidden != 0 ? keys.TryPushBack(hidden) : Result<void>::Success();
+        }
+
+        TreeKeySource& inner;
+        uint64 hidden = 0;
+    };
+
+    SystemAllocator allocator;
+    TreeKeySource rows;
+    HiddenSource source(rows);
+    Application app(allocator);
+    auto made = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    TreeView& tree = *made.Value();
+    app.SetRoot(made.Value());
+    REQUIRE(tree.SetRowHeight(TreeTestRowHeight));
+    REQUIRE(tree.ExpandAll());
+    const auto area = Geometry::Root({100, 60}, {});
+    // 1, 10, 100, 11, 2 차례로 강조한 행이면 1이다.
+    const auto lit = [&](uint32 row) noexcept {
+        PaintList list(allocator);
+        if (!app.UpdatePaintCache(area, 1) || !app.BuildPaintList(area, 1, list)) {
+            return false;
+        }
+
+        for (const PaintBox& box : list.Boxes()) {
+            if (box.geometry.render.Apply({}).y == static_cast<float>(row) * TreeTestRowHeight &&
+                box.geometry.size.y == TreeTestRowHeight &&
+                box.color == app.Theme().Get(ThemeSlot::SelectParent)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(tree.SetItemSelection(100, true));
+    CHECK(!lit(0) && !lit(1));
+    tree.SetHighlightsSelectionAncestors(true);
+    CHECK(lit(0) && lit(1) && !lit(2) && !lit(3) && !lit(4));
+
+    // 형제를 고르면 그 사이의 다른 가지는 강조하지 않는다.
+    REQUIRE(tree.SetItemSelection(100, false));
+    REQUIRE(tree.SetItemSelection(11, true));
+    CHECK(lit(0) && !lit(1) && !lit(3));
+    REQUIRE(tree.SetItemSelection(11, false));
+    CHECK(!lit(0));
+
+    // 트리의 선택은 그대로인데 접힌 줄 안의 것을 밖에서 골랐다.
+    source.hidden = 1;
+    tree.RefreshSelectionAncestors();
+    CHECK(lit(0) && !lit(1));
+    tree.SetHighlightsSelectionAncestors(false);
+    CHECK(!lit(0));
+    app.SetRoot({});
+}
+
+// 두 번 누르기 콜백이 없으면 자식이 있는 행의 펼침을 뒤집고, 행이 없는 빈자리를 누르면 고른 것을
+// 푼다(Ctrl·Shift와 끈 목록은 그대로).
+TEST(UiFramework_TreeViewDoubleClickTogglesAndEmptyPressClears) {
+    SystemAllocator allocator;
+    TreeKeySource source;
+    Application app(allocator);
+    auto made = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    TreeView& tree = *made.Value();
+    app.SetRoot(made.Value());
+    REQUIRE(tree.SetRowHeight(TreeTestRowHeight));
+    const auto area = Geometry::Root({100, 60}, {});
+    const auto press = [&](float y, uint32 clicks) noexcept {
+        (void)app.RoutePointer(
+            {.type = PointerEventType::Down, .position = {50, y}, .clickCount = clicks});
+        (void)app.RoutePointer({.type = PointerEventType::Up, .position = {50, y}});
+        return static_cast<bool>(app.UpdatePaintCache(area, 1));
+    };
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(press(5, 2));
+    CHECK(tree.IsExpanded(1));
+    REQUIRE(press(5, 2));
+    CHECK(!tree.IsExpanded(1));
+    // 자식이 없는 행은 고르기만 한다.
+    REQUIRE(press(15, 2));
+    CHECK(!tree.IsExpanded(2) && tree.IsSelected(2));
+
+    // Ctrl을 누른 빈자리는 그대로 두고, 그냥 누르면 푼다.
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)));
+    REQUIRE(press(50, 1));
+    CHECK(tree.IsSelected(2));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl));
+    tree.SetClearsSelectionOnEmptyPress(false);
+    REQUIRE(press(50, 1));
+    CHECK(tree.IsSelected(2));
+    tree.SetClearsSelectionOnEmptyPress(true);
+    REQUIRE(press(50, 1));
+    CHECK(!tree.SelectedKey());
+    app.SetRoot({});
+}
+
+// PageUp·PageDown은 지금 보이는 줄 수만큼 옮기고 끝에서 멈춘다.
+TEST(UiFramework_ListPageKeysMoveByTheShownRows) {
+    class LongSource final : public TableRowSource {
+    public:
+        uint32 RootCount() const noexcept override {
+            return 20;
+        }
+
+        uint64 RootKey(uint32 index) const noexcept override {
+            return index + 1;
+        }
+
+        Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
+            return rows.CreateRow(allocator);
+        }
+
+        Result<void> BindRow(Element&, TableItem) noexcept override {
+            return Result<void>::Success();
+        }
+
+        TreeKeySource rows;
+    };
+
+    SystemAllocator allocator;
+    LongSource source;
+    Application app(allocator);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    ListView& list = *made.Value();
+    app.SetRoot(made.Value());
+    REQUIRE(list.SetRowHeight(TreeTestRowHeight));
+    const auto area = Geometry::Root({100, 60}, {});
+    const auto press = [&](input::Key key) noexcept {
+        (void)app.RouteKey(0, input::InputEvent::KeyDown(key));
+        (void)app.RouteKey(0, input::InputEvent::KeyUp(key));
+        return static_cast<bool>(app.UpdatePaintCache(area, 1));
+    };
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    const uint64 page = list.RowCount();
+    REQUIRE(page >= 6 && page < 10);
+    REQUIRE(list.SelectIndex(0));
+    REQUIRE(app.SetFocus(0, made.Value()));
+    REQUIRE(press(input::Key::PageDown));
+    CHECK(list.SelectedKey().ValueOr(0) == 1 + page);
+    REQUIRE(press(input::Key::PageUp));
+    CHECK(list.SelectedKey().ValueOr(0) == 1);
+    REQUIRE(press(input::Key::PageUp));
+    CHECK(list.SelectedKey().ValueOr(0) == 1);
+    for (uint32 step = 0; step < 4; ++step) {
+        REQUIRE(press(input::Key::PageDown));
+    }
+
+    CHECK(list.SelectedKey().ValueOr(0) == 20);
+    app.SetRoot({});
+}
+
 } // namespace rocks::ui

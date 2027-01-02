@@ -76,16 +76,17 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       beats_(allocator), modulation_(allocator), signalBuses_(allocator),
       signalFollowers_(allocator), signalListeners_(allocator), graphPatches_(allocator),
       graphWaves_(allocator), graphWaveCounters_(allocator), graphWaveScratch_(allocator),
-      graphCaptureDirectory_(allocator), voiceSpatializerSettings_(allocator), emitters_(allocator),
-      releasing_(allocator), detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
-      terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
-      groupScratch_(allocator), mixes_(allocator), overrides_(allocator), adjustments_(allocator),
-      categoryScales_(allocator), categoryCache_(allocator), passive_(allocator),
-      busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
-      loggedBusFallbacks_(allocator), busLinks_(allocator), chainOverrides_(allocator),
-      presetUpdates_(allocator), releasingEffects_(allocator), keyWalk_(allocator),
-      keyVisited_(allocator), convolutionCache_(allocator), reverbZones_(allocator),
-      sceneReverbDefaults_(allocator) {
+      graphCaptureDirectory_(allocator), voiceSpatializerSettings_(allocator),
+      voiceEffects_(allocator), soundEffectPresets_(allocator), soundEffectChains_(allocator),
+      emitters_(allocator), releasing_(allocator), detached_(allocator), deferred_(allocator),
+      awaitingStart_(allocator), terminalScratch_(allocator), candidates_(allocator),
+      groups_(allocator), groupScratch_(allocator), mixes_(allocator), overrides_(allocator),
+      adjustments_(allocator), categoryScales_(allocator), categoryCache_(allocator),
+      passive_(allocator), busEntries_(allocator), voiceBusRefs_(allocator),
+      busModifiers_(allocator), loggedBusFallbacks_(allocator), busLinks_(allocator),
+      chainOverrides_(allocator), presetUpdates_(allocator), releasingEffects_(allocator),
+      keyWalk_(allocator), keyVisited_(allocator), convolutionCache_(allocator),
+      reverbZones_(allocator), sceneReverbDefaults_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept {
@@ -123,7 +124,10 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         !keyWalk_.TryReserve(mixer_.Config().maxBuses) ||
         !keyVisited_.TryResize(mixer_.Config().maxBuses) ||
         !reverbZones_.TryReserve(MaxReverbZones) ||
-        !voiceSpatializerSettings_.TryResize(mixerVoices)) {
+        !voiceSpatializerSettings_.TryResize(mixerVoices) ||
+        !voiceEffects_.TryResize(mixerVoices) ||
+        !soundEffectPresets_.TryReserve(MaxSoundEffectUpdates) ||
+        !soundEffectChains_.TryReserve(MaxSoundEffectUpdates)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -206,6 +210,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     focus_ = batch.focus;
     focusInitializeOnFirstUpdate_ = batch.focusInitializeOnFirstUpdate;
     occlusion_ = batch.occlusion;
+    voiceEffectsEnabled_ = batch.voiceEffects;
     userVolume_ = batch.userVolume;
     // 실효 voice 상한이다(3.50.9절 — 0은 정하지 않은 묶음(Drain)이라 이전 상한을 둔다). 내리면 다음
     // 배정에서 넘친 재생이 상한 밖 처리를 받는다(UE와 같다).
@@ -225,6 +230,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     // 수거를 먼저 한다(3.41.4절 — 이번 묶음에 끝난 voice가 배정의 상한 수에 들어가지 않게).
     CollectStarted(batch);
     CollectTerminals(batch);
+    CollectSourceEnded(now);
     ReclaimVoices();
     ReclaimClips();
     // 믹스 명령을 먼저 적용하고 상태·조정을 갱신한다(UE UpdateSoundClassProperties가 parse 앞 —
@@ -325,6 +331,12 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
             break;
         case ControlCommandType::UpdateBusEffectPreset:
             ApplyUpdateBusEffectPreset(command);
+            break;
+        case ControlCommandType::UpdateSoundEffectPreset:
+            ApplyUpdateSoundEffectPreset(command);
+            break;
+        case ControlCommandType::UpdateSoundEffectChain:
+            ApplyUpdateSoundEffectChain(command);
             break;
         case ControlCommandType::SetModulationRouting:
             ApplySetModulationRouting(command);
@@ -658,6 +670,13 @@ void AudioDeviceContext::Abandon() noexcept {
         record = Record{};
     }
 
+    // voice 효과도 믹서와 함께 사라진다.
+    for (VoiceEffectChain& held : voiceEffects_) {
+        held = VoiceEffectChain{};
+    }
+
+    stats_.liveVoiceEffects = 0;
+
     // 신호 버스·follower 칸은 믹서와 함께 사라진다(3.54.4절). 게임이 쥔 듣기에는 더 오지 않는다.
     signalListeners_.Clear();
     for (SignalBusEntry& entry : signalBuses_) {
@@ -817,7 +836,7 @@ AudioControlStats AudioDeviceContext::StatsWithoutStreams() const noexcept {
         } else if (record.state == RecordState::Virtual) {
             ++stats.virtualPlaybacks;
         } else if (record.state != RecordState::Inactive) {
-            if (record.stopRequested) {
+            if (record.stopRequested || record.sourceEnded) {
                 ++stats.stoppingVoices;
             } else {
                 ++stats.activeVoices;
@@ -830,6 +849,10 @@ AudioControlStats AudioDeviceContext::StatsWithoutStreams() const noexcept {
 
         if (record.state != RecordState::Inactive && record.manualPaused) {
             ++stats.manualPausedPlaybacks;
+        }
+
+        if (record.sourceEnded) {
+            ++stats.tailPlaybacks;
         }
 
         // 리버브 send를 실은 재생(3.48.3절)이다.
@@ -901,6 +924,11 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.sound = Move(command.sound);
     record.attenuation = Move(command.attenuation);
     record.silenced = audition_.Silences(playable.asset);
+    if (voiceEffectsEnabled_) {
+        record.soundEffects = Move(command.soundEffects);
+        record.soundEffectSerial = command.effectSerial;
+    }
+
     // fade-in은 0에서 옵션 volume까지의 사용자 ramp다(3.35.6절).
     if (command.fadeInFrames != 0) {
         record.volume.StartFrom(0.0f, command.volume, now, command.fadeInFrames);
@@ -1103,7 +1131,9 @@ void AudioDeviceContext::ApplyStop(const ControlCommand& command, ControlBatch& 
         return;
     }
 
-    RequestStop(*record, command.fadeFrames, PlaybackEndReason::Stopped);
+    // 사용자의 정지는 꼬리를 남긴다(UE). 이미 멈춘 재생을 다시 멈추면 꼬리도 자른다.
+    RequestStop(*record, command.fadeFrames, PlaybackEndReason::Stopped,
+                record->stopRequested ? audio::AudioStopTail::Cut : audio::AudioStopTail::Play);
 }
 
 void AudioDeviceContext::ApplySetParameter(const ControlCommand& command, uint64 now) noexcept {
@@ -1236,13 +1266,14 @@ void AudioDeviceContext::ApplyRemoveScene(const ControlCommand& command,
         // 정지 꼬리 동안 다시 게시할 값은 fader를 곱한 마지막 값이다(일시정지 전환이 감쇠 전
         // gain을 내지 않게).
         if (detached.fading) {
-            detached.params.gain *= detached.fader.At(mixer_.CompletedMixFrame());
+            detached.params.outputGain *= detached.fader.At(mixer_.CompletedMixFrame());
         }
 
         detached.fading = false;
         if (detached.stopFade > SceneRemoveFadeFrames) {
             detached.stopFade = SceneRemoveFadeFrames;
-            (void)mixer_.RequestStop(detached.voice, SceneRemoveFadeFrames);
+            (void)mixer_.RequestStop(detached.voice, SceneRemoveFadeFrames,
+                                     audio::AudioStopTail::Cut);
         }
     }
 }
@@ -1560,6 +1591,7 @@ void AudioDeviceContext::ReclaimVoices() noexcept {
         if (mixer_.ReleaseVoice(releasing_[index].voice)) {
             ReleaseVoiceBusRefs(releasing_[index].voice.index);
             voiceSpatializerSettings_[releasing_[index].voice.index] = SpatializerSettingsRef{};
+            ReleaseVoiceEffects(releasing_[index].voice.index);
             ReleaseClipUser(releasing_[index].clip);
             (void)releasing_.TryRemoveAt(index);
             continue;
@@ -1665,13 +1697,21 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
     // 곱은 믹서 범위로 자른다(UE처럼 — PreparePlay·PublishParams가 범위 밖을 거부한다).
     const float stereo =
         playable.normalizeStereo && playable.ChannelCount() == 2 ? StereoNormalizationGain : 1.0f;
-    params.gain = ClampGain(record.volume.At(at) * record.fader.At(at) * playable.volume * stereo *
-                            record.categoryValues.volume * record.modulation.volume *
-                            record.focus.volume * record.resume.At(at) * record.concurrencyScale *
-                            record.stealFader.At(frame) * record.interiorVolume);
+    params.gain =
+        ClampGain(record.volume.At(at) * record.fader.At(at) * playable.volume * stereo *
+                  record.categoryValues.volume * record.modulation.volume * record.focus.volume *
+                  record.resume.At(at) * record.concurrencyScale * record.interiorVolume);
+    // 아래는 효과 뒤에 건다. 앞에 걸면 남은 메아리가 줄지 않는다(3.72.3절). 효과가 없으면 믹서가
+    // gain에 곱한다.
+    params.outputGain = record.stealFader.At(frame);
+    // 원본이 끝난 뒤의 페이드는 꼬리를 줄인다.
+    if (record.sourceEnded && record.tailFadeLevel > 0.0f) {
+        params.outputGain *= math::Min(record.fader.At(at) / record.tailFadeLevel, 1.0f);
+    }
+
     // 끈 소리다. voice 배정은 추정 크기를 보므로 바뀌지 않는다(3.61.3절).
     if (record.silenced) {
-        params.gain = 0.0f;
+        params.outputGain = 0.0f;
     }
 
     // 거리 감쇠 × 차폐 볼륨은 필터 뒤에 건다(UE GetDistanceAndOcclusionAttenuation — 3.45.5절).
@@ -2069,15 +2109,23 @@ void AudioDeviceContext::ReleaseClipUser(uint32 clip) noexcept {
     --clips_[clip].users;
 }
 
-void AudioDeviceContext::RequestStop(Record& record, uint32 fadeFrames,
-                                     PlaybackEndReason reason) noexcept {
+void AudioDeviceContext::RequestStop(Record& record, uint32 fadeFrames, PlaybackEndReason reason,
+                                     audio::AudioStopTail tail) noexcept {
+    // 원본이 끝난 소리에는 꼬리뿐이라 정지가 곧 꼬리를 자르는 것이다(믹서와 같다).
+    if (record.sourceEnded) {
+        tail = audio::AudioStopTail::Cut;
+    }
+
     // 처음 낸 정지의 사유를 둔다(사용자 Stop 뒤 World 제거면 Stopped).
     if (!record.stopRequested) {
         record.stopRequested = true;
         record.stopReason = reason;
     }
 
-    record.stopFade = fadeFrames < record.stopFade ? fadeFrames : record.stopFade;
+    // 꼬리를 남기던 것을 자르면 지금 낸 fade가 끝을 정한다.
+    const bool cutsTail = record.playsTail && !record.tailCut && tail == audio::AudioStopTail::Cut;
+    record.tailCut = record.tailCut || cutsTail;
+    record.stopFade = cutsTail || fadeFrames < record.stopFade ? fadeFrames : record.stopFade;
 
     if (record.state == RecordState::Deferred) {
         record.pendingStopFade =
@@ -2085,7 +2133,7 @@ void AudioDeviceContext::RequestStop(Record& record, uint32 fadeFrames,
         return;
     }
 
-    (void)mixer_.RequestStop(record.voice, fadeFrames);
+    (void)mixer_.RequestStop(record.voice, fadeFrames, tail);
 }
 
 bool AudioDeviceContext::TrySubmitPlay(uint32 slot) noexcept {
@@ -2108,7 +2156,8 @@ bool AudioDeviceContext::TrySubmitPlay(uint32 slot) noexcept {
     if (record.pendingStopFade != NoPendingStop) {
         // 보내기 전에 받은 Stop이다. Play와 같은 블록에서 mailbox가 먼저 처리돼도 믹서가 새 수명을
         // 받아들인 뒤 적용한다(3.23.3절).
-        (void)mixer_.RequestStop(record.voice, record.pendingStopFade);
+        // 소리가 난 적이 없으니 꼬리도 없다.
+        (void)mixer_.RequestStop(record.voice, record.pendingStopFade, audio::AudioStopTail::Cut);
         record.pendingStopFade = NoPendingStop;
     }
 

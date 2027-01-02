@@ -23,6 +23,29 @@ namespace {
 constexpr StringView StartToolTitle("Activate Tool");
 constexpr StringView ApplyMeshTitle("Apply Mesh Changes");
 
+// 제스처가 막아 둔 구조 기록을 이 범위 동안 연다.
+class GestureGap {
+public:
+    explicit GestureGap(TransactionHistory& history) noexcept
+        : history_(history), isHeld_(history.ExclusiveInteractionOpen()) {
+        if (isHeld_) {
+            history_.EndExclusiveInteraction();
+        }
+    }
+    ~GestureGap() noexcept {
+        if (isHeld_) {
+            // 방금 내린 것이라 실패하지 않는다.
+            (void)history_.BeginExclusiveInteraction();
+        }
+    }
+    GestureGap(const GestureGap&) = delete;
+    GestureGap& operator=(const GestureGap&) = delete;
+
+private:
+    TransactionHistory& history_;
+    const bool isHeld_;
+};
+
 } // namespace
 
 MeshToolSession::MeshToolSession(Allocator& allocator, MeshToolRegistry& registry,
@@ -245,7 +268,7 @@ void MeshToolSession::Notify(Send&& send) noexcept {
 
 bool MeshToolSession::NeedsTick() const noexcept {
     return leaving_ || startUndone_ || request_.kind != RequestKind::None ||
-           (AcceptsInput() && active_->tool->NeedsTick());
+           (AcceptsInput() && (hasNewBone_ || active_->tool->NeedsTick()));
 }
 
 void MeshToolSession::Tick(double seconds) noexcept {
@@ -260,6 +283,7 @@ void MeshToolSession::Tick(double seconds) noexcept {
     }
 
     RunRequest();
+    SendCurrentBone();
     if (AcceptsInput() && active_->tool->NeedsTick()) {
         {
             Call call(*this);
@@ -268,6 +292,37 @@ void MeshToolSession::Tick(double seconds) noexcept {
 
         RunRequest();
     }
+}
+
+void MeshToolSession::NoteCurrentBone() noexcept {
+    if (active_ == nullptr || leaving_) {
+        return;
+    }
+
+    hasNewBone_ = true;
+    if (callDepth_ == 0) {
+        SendCurrentBone();
+    }
+
+    host_.RequestUpdate();
+}
+
+void MeshToolSession::SendCurrentBone() noexcept {
+    if (!hasNewBone_ || !AcceptsInput()) {
+        return;
+    }
+
+    hasNewBone_ = false;
+    Call call(*this);
+    active_->tool->OnCurrentBoneChanged();
+}
+
+void MeshToolSession::ClearShown() noexcept {
+    host_.ShowPreview(nullptr);
+    // 지우는 것은 실패하지 않는다.
+    (void)host_.ShowVertexColors({});
+    host_.ShowNotice(Text{});
+    host_.ShowPointerText(Text{}, {});
 }
 
 void MeshToolSession::OnBeforeEdit(const EditBatch& batch) noexcept {
@@ -295,7 +350,7 @@ void MeshToolSession::NoteSettingsEdit(Span<const ObjectHandle> objects) noexcep
     for (const ObjectHandle object : objects) {
         if (object == settings) {
             // 기록부가 알리는 중이므로 도구가 낸 요청은 다음 Tick에 한다.
-            {
+            if (!editsSetting_) {
                 Call call(*this);
                 active_->tool->OnSettingsChanged();
             }
@@ -416,6 +471,7 @@ Result<void> MeshToolSession::StartNow(StringView id) noexcept {
     next.tool = Move(tool.Value());
     active_ = Move(made.Value());
     starting_ = true;
+    hasNewBone_ = false;
     auto started = Result<void>::Success();
     {
         Call call(*this);
@@ -424,8 +480,7 @@ Result<void> MeshToolSession::StartNow(StringView id) noexcept {
 
     starting_ = false;
     if (!started) {
-        host_.ShowPreview(nullptr);
-        host_.ShowNotice(Text{});
+        ClearShown();
         DropSettings(*active_);
         active_.Reset();
         return started;
@@ -564,14 +619,13 @@ void MeshToolSession::TryRelease() noexcept {
     }
 
     // 미리보기는 도구의 메시다.
-    host_.ShowPreview(nullptr);
+    ClearShown();
     {
         Call call(*this);
         ended->tool.Reset();
     }
 
     DropSettings(*ended);
-    host_.ShowNotice(Text{});
     Notify([this, &ended](MeshToolListener& listener) noexcept {
         listener.OnToolEnded(*this, ended->id.View(), leavingBy_);
     });
@@ -610,19 +664,29 @@ Result<void> MeshToolSession::RecordStep(UniquePtr<MeshToolChange>& change,
     }
 
     TransactionHistory& history = host_.History();
-    auto token = history.BeginToken(title);
-    if (!token) {
-        return Result<void>::Failure(token.Error());
-    }
-
     auto made = UniquePtr<detail::MeshToolStep>::TryMake(allocator_, *this, Move(change));
     if (!made) {
-        (void)token.Value().Cancel();
         return Result<void>::Failure(made.Error());
     }
 
     detail::MeshToolStep& step = *made.Value();
     UniquePtr<StructuralStep> owned = Move(made.Value());
+    if (gesture_.IsOpen()) {
+        const GestureGap gap(history);
+        auto recorded = history.RecordStructural(owned);
+        if (!recorded) {
+            change = step.TakeChange();
+        }
+
+        return recorded;
+    }
+
+    auto token = history.BeginToken(title);
+    if (!token) {
+        change = step.TakeChange();
+        return Result<void>::Failure(token.Error());
+    }
+
     if (auto recorded = history.RecordStructural(owned); !recorded) {
         change = step.TakeChange();
         (void)token.Value().Cancel();
@@ -652,6 +716,11 @@ Result<void> MeshToolSession::CommitMesh(DynamicMesh&& mesh, StringView title) n
         return host_.Commit(Move(mesh));
     }
 
+    if (gesture_.IsOpen()) {
+        const GestureGap gap(history);
+        return host_.Commit(Move(mesh));
+    }
+
     auto token = history.BeginToken(title);
     if (!token) {
         return Result<void>::Failure(token.Error());
@@ -663,6 +732,44 @@ Result<void> MeshToolSession::CommitMesh(DynamicMesh&& mesh, StringView title) n
     }
 
     return token.Value().End();
+}
+
+Result<void> MeshToolSession::BeginGesture(StringView title) noexcept {
+    if (!AcceptsInput()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    TransactionHistory& history = host_.History();
+    if (gesture_.IsOpen() || !history.CheckIdle()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    auto token = history.BeginToken(title);
+    if (!token) {
+        return Result<void>::Failure(token.Error());
+    }
+
+    if (auto exclusive = history.BeginExclusiveInteraction(); !exclusive) {
+        (void)token.Value().End();
+        return exclusive;
+    }
+
+    gesture_ = Move(token.Value());
+    return Result<void>::Success();
+}
+
+void MeshToolSession::EndGesture() noexcept {
+    if (!gesture_.IsOpen()) {
+        return;
+    }
+
+    host_.History().EndExclusiveInteraction();
+    if (auto closed = gesture_.End(); !closed) {
+        Log::Error(LogMeshModeling, "The edit of a mesh tool could not be closed: {Error}",
+                   ErrorCodeName(closed.Error()));
+    }
+
+    host_.RequestUpdate();
 }
 
 void MeshToolSession::SetStartUndone(bool undone) noexcept {

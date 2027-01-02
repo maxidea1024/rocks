@@ -1,4 +1,5 @@
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
+#include <ReflectionTestFixtures/EditorMetaFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 
 #include <Base/Compiler.h>
@@ -29,6 +30,7 @@ namespace mesh_tool_session_tests_file {
 using namespace rocks;
 using namespace rocks::editor;
 using reflection_fixture::AssignHolder;
+using reflection_fixture::EditorMetaOutOfRange;
 
 namespace {
 
@@ -50,7 +52,11 @@ struct ToolProbe {
     // OnPress 안에서 끝내거나 다른 도구를 켠다.
     bool endsOnPress = false;
     StringView startsOnPress{};
+    // OnPress 안에서 지금 본이 바뀐다.
+    bool picksOnPress = false;
     bool takesKeys = false;
+    // 누름마다 제스처를 열고, 끝나면 5를 더한 것을 기록한다. 기록하기 전에는 수락할 수 없다.
+    bool gestures = false;
 
     MeshToolSession* session = nullptr;
     MeshToolContext* context = nullptr;
@@ -60,6 +66,7 @@ struct ToolProbe {
     uint32 finishes = 0;
     MeshToolEnd lastEnd = MeshToolEnd::Complete;
     uint32 settingsChanges = 0;
+    uint32 boneChanges = 0;
     uint32 presses = 0;
     uint32 drags = 0;
     uint32 lostPresses = 0;
@@ -161,16 +168,29 @@ public:
     void OnSettingsChanged() noexcept override {
         ++probe_.settingsChanges;
     }
+    void OnCurrentBoneChanged() noexcept override {
+        ++probe_.boneChanges;
+    }
     bool OnKeyEvent(const ui::KeyEvent&) noexcept override {
         return probe_.takesKeys;
     }
 
     bool OnPress(const EditorViewportPointer&) noexcept override {
         ++probe_.presses;
+        if (probe_.gestures) {
+            return probe_.context->BeginGesture("Stroke").IsOk();
+        }
+
         if (probe_.endsOnPress) {
             (void)probe_.session->End(MeshToolEnd::Cancel);
             // 자기 함수 안에서는 부서지지 않는다.
             return probe_.alive == 1;
+        }
+
+        if (probe_.picksOnPress) {
+            probe_.session->NoteCurrentBone();
+            // 자기 함수 안에서는 불리지 않는다.
+            return probe_.boneChanges == 0;
         }
 
         if (!probe_.startsOnPress.IsEmpty()) {
@@ -184,9 +204,23 @@ public:
     }
     void OnPressLost() noexcept override {
         ++probe_.lostPresses;
+        if (probe_.gestures) {
+            EndStroke();
+        }
+    }
+    void OnRelease(const EditorViewportPointer&) noexcept override {
+        if (probe_.gestures) {
+            EndStroke();
+        }
     }
 
 private:
+    void EndStroke() noexcept {
+        (void)AddRecorded(probe_, *probe_.context, 5);
+        probe_.canAccept = true;
+        probe_.context->EndGesture();
+    }
+
     ToolProbe& probe_;
 };
 
@@ -254,7 +288,7 @@ struct Fixture final : MeshToolHost {
         desc.id = id;
         desc.displayName = Text::FromValue(id);
         desc.group = "Test";
-        desc.settings = TypeIdOf<AssignHolder>();
+        desc.settings = settingsType;
         desc.make = Delegate<Result<UniquePtr<MeshTool>>(Allocator&)>::CreateLambda(
             [target](Allocator& allocator_) noexcept -> Result<UniquePtr<MeshTool>> {
                 auto tool = UniquePtr<FakeTool>::TryMake(allocator_, *target);
@@ -282,6 +316,16 @@ struct Fixture final : MeshToolHost {
 
         auto resolved = borrowed.Value().Get();
         return resolved ? resolved.Value()->count : -1;
+    }
+
+    float ScaleOf(ObjectHandle object) noexcept {
+        auto borrowed = registry.Resolve<EditorMetaOutOfRange>(registry.OwnerAccess(), object);
+        if (!borrowed) {
+            return -1.0f;
+        }
+
+        auto resolved = borrowed.Value().Get();
+        return resolved ? resolved.Value()->scale : -1.0f;
     }
 
     // 편집 중인 메시에 넘긴 횟수 + 에셋에 적용한 횟수 * 100이다(되돌리면 준다).
@@ -328,6 +372,13 @@ struct Fixture final : MeshToolHost {
 
         return SetCount(holder.Handle(), Committed() + 100);
     }
+    void ShowPreview(const DynamicMesh* shown) noexcept override {
+        previewClears += shown == nullptr ? 1 : 0;
+    }
+    Result<void> ShowVertexColors(Span<const LinearColor> colors) noexcept override {
+        colorClears += colors.IsEmpty() ? 1 : 0;
+        return Result<void>::Success();
+    }
     void SettleEdits(bool keeps) noexcept override {
         ++settles;
         lastSettleKeeps = keeps;
@@ -340,6 +391,8 @@ struct Fixture final : MeshToolHost {
     DynamicMesh mesh;
     RootRef<AssignHolder> holder;
     PropertyPathBuffer countPath;
+    // Start 전에 바꾼다.
+    TypeId settingsType = TypeIdOf<AssignHolder>();
     RegistryEditing editing;
     Recorder recorder;
     ToolProbe first;
@@ -347,6 +400,8 @@ struct Fixture final : MeshToolHost {
     ErrorCode commitError = ErrorCode::None;
     ErrorCode applyError = ErrorCode::None;
     uint32 settles = 0;
+    uint32 previewClears = 0;
+    uint32 colorClears = 0;
     bool lastSettleKeeps = false;
     MeshToolRegistry tools;
     MeshToolToken firstToken;
@@ -576,6 +631,135 @@ TEST(MeshToolSession_UndoingTheStartCancels) {
     CHECK(fixture.History().UndoCount() == 0);
     CHECK(fixture.History().RedoCount() == 0);
     CHECK(!fixture.session.NeedsTick());
+}
+
+// 지금 본이 바뀐 것은 도구가 들을 수 있을 때 한 번 알린다.
+TEST(MeshToolSession_TellsTheToolAboutTheCurrentBone) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    fixture.session.NoteCurrentBone();
+    REQUIRE(fixture.session.Start("A"));
+    CHECK(fixture.first.boneChanges == 0 && !fixture.session.NeedsTick());
+    fixture.session.NoteCurrentBone();
+    CHECK(fixture.first.boneChanges == 1 && !fixture.session.NeedsTick());
+
+    // 시작이 되돌려져 쉬는 동안의 것은 돌아온 뒤에 알린다.
+    REQUIRE(fixture.History().Undo());
+    fixture.session.NoteCurrentBone();
+    fixture.session.NoteCurrentBone();
+    CHECK(fixture.first.boneChanges == 1);
+    REQUIRE(fixture.History().Redo());
+    CHECK(fixture.session.NeedsTick());
+    fixture.session.Tick(0.0);
+    CHECK(fixture.first.boneChanges == 2 && !fixture.session.NeedsTick());
+
+    // 도구의 함수 안에서 바뀌면 그 함수가 끝난 뒤의 Tick에서 알린다.
+    fixture.first.boneChanges = 0;
+    fixture.first.picksOnPress = true;
+    CHECK(fixture.session.OnPress(Pointer()));
+    fixture.session.Tick(0.0);
+    CHECK(fixture.first.boneChanges == 1);
+}
+
+// 끝난 도구와 켜지지 못한 도구가 보이던 것은 세션이 거둔다.
+TEST(MeshToolSession_AGestureIsOneUndo) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.session.Start("A"));
+    fixture.first.gestures = true;
+    TransactionHistory& history = fixture.History();
+    const usize before = history.UndoCount();
+    REQUIRE(fixture.session.OnPress(Pointer()));
+    CHECK(fixture.first.context->HasGesture());
+    CHECK(ErrorOf(fixture.first.context->BeginGesture("Second")) == ErrorCode::Busy);
+    CHECK(!history.Undo());
+    CHECK(ErrorOf(history.CheckCommandEntry()) == ErrorCode::Busy);
+    // 제스처 안의 기록과 설정은 그 되돌리기에 든다.
+    REQUIRE(fixture.Add(fixture.first, 2));
+    CHECK(ErrorOf(history.CheckCommandEntry()) == ErrorCode::Busy);
+    fixture.session.OnRelease(Pointer());
+    CHECK(!fixture.first.context->HasGesture());
+    CHECK(history.CheckCommandEntry());
+    CHECK(fixture.first.value == 7);
+    CHECK(history.UndoCount() == before + 1);
+    REQUIRE(history.Undo());
+    CHECK(fixture.first.value == 0);
+    CHECK(fixture.session.IsActive());
+    REQUIRE(history.Redo());
+    CHECK(fixture.first.value == 7);
+
+    // 바뀐 것이 없으면 아무것도 남지 않는다.
+    REQUIRE(fixture.first.context->BeginGesture("Nothing"));
+    fixture.session.OnViewFocusLost();
+    CHECK(!fixture.first.context->HasGesture());
+    CHECK(history.UndoCount() == before + 1);
+}
+
+TEST(MeshToolSession_EndingKeepsTheStrokeInProgress) {
+    for (uint32 way = 0; way < 3; ++way) {
+        Fixture fixture;
+        REQUIRE(fixture.Start());
+        REQUIRE(fixture.session.Start("A"));
+        fixture.first.gestures = true;
+        // 첫 획이 끝나야 수락할 수 있다.
+        fixture.first.canAccept = false;
+        REQUIRE(fixture.session.OnPress(Pointer()));
+        if (way == 0) {
+            REQUIRE(fixture.session.EndIfAble(true));
+        } else if (way == 1) {
+            REQUIRE(fixture.session.AcceptOrComplete());
+        } else {
+            REQUIRE(fixture.session.Start("B"));
+        }
+
+        CHECK(fixture.first.lostPresses == 1);
+        CHECK(fixture.first.alive == 0);
+        CHECK(fixture.first.lastEnd == MeshToolEnd::Accept);
+        CHECK(fixture.History().CheckIdle());
+        CHECK(!fixture.History().ExclusiveInteractionOpen());
+    }
+}
+
+TEST(MeshToolSession_ToolsEditTheirSettings) {
+    Fixture fixture;
+    fixture.settingsType = TypeIdOf<EditorMetaOutOfRange>();
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.session.Start("A"));
+    MeshToolContext& context = *fixture.first.context;
+    const usize before = fixture.History().UndoCount();
+    const uint32 told = fixture.recorder.settings;
+    REQUIRE(context.EditSetting("scale", 2.5f, "Change Scale"));
+    CHECK(fixture.ScaleOf(context.Settings()) == 2.5f);
+    // 도구가 고친 것이라 도구에는 알리지 않고, 패널에는 알린다.
+    CHECK(fixture.first.settingsChanges == 0);
+    CHECK(fixture.recorder.settings > told);
+    CHECK(fixture.History().UndoCount() == before + 1);
+
+    // 누르고 있는 키의 되풀이는 되돌리기 하나다.
+    REQUIRE(context.BeginGesture("Change Scale"));
+    REQUIRE(context.EditSetting("scale", 3.5f, "Change Scale"));
+    REQUIRE(context.EditSetting("scale", 4.5f, "Change Scale"));
+    context.EndGesture();
+    CHECK(fixture.History().UndoCount() == before + 2);
+    REQUIRE(fixture.History().Undo());
+    CHECK(fixture.ScaleOf(context.Settings()) == 2.5f);
+    CHECK(fixture.first.settingsChanges > 0);
+
+    CHECK(!context.EditSetting("nothing", 1.0f, "Change Scale"));
+    CHECK(fixture.History().CheckIdle());
+}
+
+TEST(MeshToolSession_ClearsWhatTheToolShowed) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.session.Start("A"));
+    CHECK(fixture.previewClears == 0 && fixture.colorClears == 0);
+    REQUIRE(fixture.session.End(MeshToolEnd::Cancel));
+    CHECK(fixture.previewClears == 1 && fixture.colorClears == 1);
+
+    fixture.first.startError = ErrorCode::Unsupported;
+    CHECK(ErrorOf(fixture.session.Start("A")) == ErrorCode::Unsupported);
+    CHECK(fixture.previewClears == 2 && fixture.colorClears == 2);
 }
 
 TEST(MeshToolSession_WaitsForABusyHistory) {

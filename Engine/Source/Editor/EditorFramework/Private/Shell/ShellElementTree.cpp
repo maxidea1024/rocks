@@ -45,7 +45,8 @@ Result<void> RegisterShellElementTree(PanelRegistry& panels, ui::UiWindowSet& wi
                 holder->view = WeakPtr<ElementTreeView>(view.Value());
                 return Result<SharedPtr<ui::Element>>::Success(view.Value());
             }),
-        .icon = panel_icons::ElementTree};
+        .icon = panel_icons::ElementTree,
+        .menu = PanelMenuPlace::Debug};
     if (auto registered = panels.Register(Move(desc)); !registered) {
         Log::Error(LogEditorFramework, "Shell panel '{Panel}' could not be registered ({Error})",
                    ElementTreePanelId, ErrorCodeName(registered.Error()));

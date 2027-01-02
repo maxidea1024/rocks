@@ -243,7 +243,8 @@ constexpr PlumePortFunction SkeletalMeshFunction(StringView name,
                              .version = skeletal_names::FunctionVersion,
                              .targets = PlumePortTargets::Cpu,
                              .roles = 0,
-                             .flags = flags};
+                             .flags = flags,
+                             .variadicTypes = {}};
 }
 
 constexpr PlumePortFunction SkeletalMeshPortFunctions[] = {

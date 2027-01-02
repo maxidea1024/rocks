@@ -197,6 +197,12 @@ public:
         return relativeSocketRotation_;
     }
 
+    bool HasAnySockets() const noexcept override {
+        return true;
+    }
+
+    Result<void> CollectSockets(Array<ComponentSocket>& out) const noexcept override;
+
     bool HasSocket(StringView socket) const noexcept override;
 
     // 이름과 무관하게 팔 끝이다(UE GetSocketTransform — SpringArmComponent.cpp:262).

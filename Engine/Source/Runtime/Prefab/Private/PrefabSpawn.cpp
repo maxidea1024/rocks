@@ -941,6 +941,13 @@ struct PrefabSpawnAccess {
         load.diagnostic = &code;
         // 형이 바뀐 저장 필드는 놓기가 고른 정책이다(16.41절 H1 — 그 밖의 spawn은 Reject).
         load.retypedField = place != nullptr ? place->retypedField : RetypedFieldPolicy::Reject;
+        // 모르는 형식의 값은 읽기 전용으로 여는 편집과 게임만 비운다. 편집기의 그 밖의 spawn은 값을
+        // 잃은 채 저장될 수 있어 거부한다.
+        if (load.retypedField == RetypedFieldPolicy::SkipAndReport ||
+            load.configuration == ClassDefaultsConfiguration::Cooked) {
+            load.unknownStructType = UnknownStructTypePolicy::ReportAndClear;
+        }
+
         // Required 검사 진단을 실패로 바꾼다(13.6절 2 — hooks가 없으면 graph가 검사하지 않는다).
         prefab_override_apply::SpawnRequiredHooks requiredHooks;
         requiredHooks.emptiedRequired = archetype.EmptiedRequired();

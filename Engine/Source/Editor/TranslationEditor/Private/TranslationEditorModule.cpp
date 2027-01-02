@@ -72,7 +72,8 @@ private:
                        .owner = TranslationEditorModuleName,
                        .makeContent = PanelContentFactory::CreateRaw(
                            this, &TranslationEditorModule::MakePanel),
-                       .windowSize = PanelEditorWindowSize},
+                       .windowSize = PanelEditorWindowSize,
+                       .menu = PanelMenuPlace::Hidden},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateLambda(
                  [this](ui::Element& content, const PanelSelfCheckContext& check) noexcept {

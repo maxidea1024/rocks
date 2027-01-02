@@ -23,6 +23,10 @@ struct PlumeCompiledSystemData;
 // - deferred: 무리 tick 밖으로 미룰 호출의 보관함(Docs/Design/Plume/09-DataPorts/
 //   09.15-Pu8f4ExportPort.ko.md 9.15.5절). 뒤 tick(TickInstancePostSimulate)에서만 채우고 다른
 //   호출에서는 null이다. 호출 동안만 유효하다(쥐지 않는다).
+// - stepNumber·stepCount: 지금 step 번호와 그 프레임 step 수다(고정 틱·MultiTick — 고정 틱이 아니면
+//   0·1, Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.8절). 마지막
+//   step은 stepNumber + 1 == stepCount다.
+// - warmingUp: warmup 전진 중이다(채널 쓰기·생성을 하지 않는다 — PUD599).
 // 경고 글의 시스템 이름은 instance->SystemName()으로 쓸 때마다 읽는다(인스턴스가 다른 묶음으로
 // 옮겨 갈 수 있다).
 //
@@ -38,6 +42,9 @@ struct PlumePortInstanceContext {
     uint32 source = 0;
     Span<PlumeBounds> emitterFixedBounds;
     PlumePortDeferredCalls* deferred = nullptr;
+    int32 stepNumber = 0;
+    int32 stepCount = 1;
+    bool warmingUp = false;
 };
 
 } // namespace rocks
