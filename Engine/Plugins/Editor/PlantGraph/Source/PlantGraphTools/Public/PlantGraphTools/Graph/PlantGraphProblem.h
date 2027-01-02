@@ -67,7 +67,14 @@ enum class PlantGraphProblemKind : uint8 {
     // 경고: 시트를 쓰는 Mesh Builder에 시트를 잇지 않았다.
     MissingBarkSheet,
     // 경고: 시트에 그 번호의 띠가 없다. count가 머티리얼 항목의 번호다.
-    MissingBarkStrip
+    MissingBarkStrip,
+    // 밖으로 낸 값을 노드에 넣을 수 없다: 노드나 필드가 없다, 형식이 맞지 않다, 값이나 범위가
+    // 잘못됐다, 한 필드에 값이 둘이다. node는 넣을 곳의 것이다.
+    BadParameter,
+    // 경고: 그래프가 값의 형식을 바꿔 대신하는 값을 쓰지 않았다.
+    ParameterTypeChanged,
+    // 경고: 대신하는 값이 범위를 벗어나 범위로 잘랐다.
+    ParameterOutOfRange
 };
 
 struct PlantGraphProblem {
@@ -82,6 +89,8 @@ struct PlantGraphProblem {
     ErrorCode error = ErrorCode::None;
     // FewerSeeds의 모자란 수나 띠의 번호다. BadSurface와 SrgbHeights는 띠의 그림일 때만 적는다.
     uint32 count = 0;
+    // BadParameter, ParameterTypeChanged, ParameterOutOfRange의 값(PlantGraphParameter::id)이다.
+    Guid parameter{};
 
     // 결과는 나오는 문제인지다.
     bool IsWarning() const noexcept {
@@ -92,6 +101,8 @@ struct PlantGraphProblem {
         case PlantGraphProblemKind::BarkMixedShapes:
         case PlantGraphProblemKind::MissingBarkSheet:
         case PlantGraphProblemKind::MissingBarkStrip:
+        case PlantGraphProblemKind::ParameterTypeChanged:
+        case PlantGraphProblemKind::ParameterOutOfRange:
             return true;
         default:
             return false;

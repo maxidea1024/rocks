@@ -13,5 +13,5 @@ public sealed class PlantGraph : PluginModuleRules
     // ObjectRuntime: reflection. AssetRuntime: the Asset base. CoreTypeBindings: reflection of the math fields. Curves: the curves of node
     // settings. Material: the bark of a Mesh Builder. Mesh: the leaf and obstacle meshes of a Grower. NodeGraph: the graph document and layout fields.
     // Texture: the height map of a Mesh Builder.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "CoreTypeBindings", "Curves", "Material", "Mesh", "NodeGraph", "Texture"];
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "CoreTypeBindings", "Curves", "Material", "Mesh", "NodeGraph", "PropertyBinding", "Texture"];
 }

@@ -31,6 +31,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlantGraph::parameters",
+      "id": "b7e024432a75481b932ab042c3b652f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlantProfile::radii",
       "id": "99b47dd2a334405a80eaca7d788e4408",
       "aliases": [],
@@ -999,6 +1006,76 @@
       "kind": "field",
       "name": "rocks::plant::PlantGraftPaletteSettings::entries",
       "id": "72109a562185488ab4f8d3fc2b160f33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::group",
+      "id": "f0e8aca6a2254a12912b6e0908944617",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::id",
+      "id": "772f7170e0744360830c805668dd2183",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::maximum",
+      "id": "c896728d87a847b09c6540583f74644b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::minimum",
+      "id": "a649cfaa81a24200bc1e628cf1f56cc9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::name",
+      "id": "93530eaa4b73449b81950e666eb6e1ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::number",
+      "id": "151a41d003874fac8adf54eef60b2174",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::object",
+      "id": "e2b8447eb4164337b89e7e13f0cf822f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::targets",
+      "id": "254a4180830d496a8f20343312521c2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::tooltip",
+      "id": "cc95200d4eda41aead46631fea8cedf8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphParameter::type",
+      "id": "5ad64ca1308a4d63997bc7563db310bf",
       "aliases": [],
       "retired": false
     },
@@ -1998,6 +2075,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantParameterOverride::id",
+      "id": "7b494ae095934664921b764a012e3296",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantParameterOverride::number",
+      "id": "8649c36eaff94774a06c01cc69f44bd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantParameterOverride::object",
+      "id": "ef798f8934a1421cb1ff25822b21553e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantParameterOverride::type",
+      "id": "a468c218610c4a45b7a4194f919edfd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantParameterTarget::atMaximum",
+      "id": "8039145d9246413597a969b03975b9ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantParameterTarget::atMinimum",
+      "id": "570fd2ca73e14fb7b3d8e2e7c56f13ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantParameterTarget::isRemapped",
+      "id": "adea4282e2a941a2a86144ee0be69a66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantParameterTarget::node",
+      "id": "36f8f416f98c43e39342ffeb961c2f7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantParameterTarget::path",
+      "id": "4e05144f052a41938d2eaf23573c6666",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantParametricSettings::arrangement",
       "id": "9f7fde150d9b404092f5f5853c87ea1b",
       "aliases": [],
@@ -2943,6 +3083,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantGraphParameter",
+      "id": "bbd42bfd34f9493ca628d6eb9fafb157",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantGravitySettings",
       "id": "4b264b2c87d74b64bd2fbea57af2334b",
       "aliases": [],
@@ -3092,6 +3239,27 @@
       "kind": "type",
       "name": "rocks::plant::PlantPaletteEntry",
       "id": "c6c94df940554c2e96429b281335054b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantParameterOverride",
+      "id": "0e1b4e72ce6844fc8887ef2536a73427",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantParameterTarget",
+      "id": "631c9dbca3484f53be52223d92a6fce0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantParameterType",
+      "id": "52bc675a6b794d9581fe095d14ed5c38",
       "aliases": [],
       "retired": false
     },

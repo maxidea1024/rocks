@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
 #include <NodeGraph/GraphDocument.h>
+#include <PlantGraph/Parameters/PlantGraphParameter.h>
 #include <PlantGraph/PlantBarkRecord.h>
 #include <PlantGraph/PlantExportRecord.h>
 
@@ -25,7 +26,8 @@ class ROCKS_PLANTGRAPH_API PlantGraph final : public Asset {
 public:
     explicit PlantGraph([[maybe_unused]] Allocator& allocator) noexcept
 #if ROCKS_WITH_EDITOR_DATA
-        : document(allocator), layout(allocator), exports(allocator), barkSheets(allocator)
+        : document(allocator), layout(allocator), parameters(allocator), exports(allocator),
+          barkSheets(allocator)
 #endif
     {
     }
@@ -34,6 +36,8 @@ public:
     // 노드 그래프 문서(도메인 `Plant`)와 그 배치다.
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument document;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout layout;
+    // 밖으로 낸 값이다. 보이는 차례다(Docs/Design/Foliage 21.9절).
+    ROCKS_PROPERTY(EditorOnly) Array<plant::PlantGraphParameter> parameters;
     // Export 노드마다 마지막으로 만든 것이다(Docs/Design/Foliage 19.5절).
     ROCKS_PROPERTY(EditorOnly) Array<plant::PlantExportRecord> exports;
     // Bark Sheet 노드마다 마지막으로 구운 것이다(Docs/Design/Foliage 20.7절).

@@ -69,6 +69,12 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
         return "The node uses a bark sheet, but none is connected";
     case PlantGraphProblemKind::MissingBarkStrip:
         return "A material uses the bark sheet, but the sheet has no strip for it";
+    case PlantGraphProblemKind::BadParameter:
+        return "A parameter could not be set on the node";
+    case PlantGraphProblemKind::ParameterTypeChanged:
+        return "The type of a parameter changed in the graph, so its value here is not used";
+    case PlantGraphProblemKind::ParameterOutOfRange:
+        return "A parameter is outside its range and was limited to it";
     }
 
     return StringView();
