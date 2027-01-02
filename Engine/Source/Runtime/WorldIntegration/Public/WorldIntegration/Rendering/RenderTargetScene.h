@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
@@ -93,6 +94,13 @@ public:
     //   if (!drawn) { /* 부른 자리에서 알 수 있는 까닭이다 */ }
     Result<uint64> DrawMaterial(const RenderTargetRef& target, const SceneMaterialRef& material,
                                 RenderTargetDrawDone done = {}) noexcept;
+    // 다른 모듈의 pass로 target에 그린다(Docs/Design/ScreenCanvas 7장). 순서, done, 취소, 돌려주는
+    // 값과 오류는 DrawMaterial과 같다. passes는 요청이 끝날 때까지 갖고 지운다. 실패해도 지운다.
+    // passes가 target을 읽으면 InvalidArgument다. 게임 코드는 보통 이것이 아니라 그 모듈의 함수를
+    // 부른다(ScreenCanvasSubsystem::DrawToRenderTarget).
+    Result<uint64> DrawPasses(const RenderTargetRef& target,
+                              UniquePtr<RenderTargetPassSource> passes,
+                              RenderTargetDrawDone done = {}) noexcept;
     // done을 부르지 않게 하고, 아직 보내지 않은 요청이면 버린다. 이미 보낸 요청은 그려질 수 있다.
     // 모르는 번호나 끝난 번호는 무시한다.
     void CancelDraw(uint64 number) noexcept;

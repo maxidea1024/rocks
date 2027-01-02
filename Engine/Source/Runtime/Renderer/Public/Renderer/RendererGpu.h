@@ -184,6 +184,7 @@ struct ShadowFrame;
 class RenderGraph;
 class RenderHandleTable;
 class RenderLane;
+class RenderLaneContext;
 struct ImportedTexture;
 struct ImportedBuffer;
 struct DrawBatch;
@@ -999,7 +1000,8 @@ public:
     Result<void> AddScenePasses(graphics::Device& device, RenderHandleTable& handles,
                                 RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
                                 Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired,
-                                RendererDisplayTarget* display = nullptr) noexcept;
+                                RendererDisplayTarget* display = nullptr,
+                                RenderLaneContext* lane = nullptr) noexcept;
 
     // 이번 프레임 AddScenePasses가 export한 편집 picking 결과(49.4절 SP-RN2a — 요청마다 하나)의
     // readback을 lane에 게시하고(tag EditorPickReadbackTag, ReadbackReady 통지 frame = readback
@@ -3526,6 +3528,8 @@ private:
         PipelineCache* cache = nullptr;
         SceneBuffers* buffers = nullptr;
         Array<ImportedTexture>* importedTextures = nullptr;
+        // 없으면 Passes 요청을 그리지 못한다.
+        RenderLaneContext* lane = nullptr;
     };
 
     // 이번 장면의 요청을 번호 순서로 그린다. parameters는 장면 자원을 채운 메시 pass 파라미터이고
@@ -3542,6 +3546,9 @@ private:
                                       const RenderTargetDrawRequest& request) noexcept;
     Result<void> AddTargetCopyPass(TargetDrawFrame& frame,
                                    const RenderTargetDrawRequest& request) noexcept;
+    // 다른 모듈이 대상에 그리는 pass를 더한다(RenderTargetPasses).
+    Result<void> AddTargetForeignPasses(TargetDrawFrame& frame,
+                                        const RenderTargetDrawRequest& request) noexcept;
     Result<void> AddTargetDrawMips(TargetDrawFrame& frame,
                                    const RenderTargetDrawRequest& request) noexcept;
     Result<GraphTexture> ImportTargetDrawTarget(TargetDrawFrame& frame,
@@ -4526,6 +4533,7 @@ private:
     bool lightmapDensityOpen_[EditorMeshInputCount] = {};
     bool hitProxyTerrainMissingReported_ = false;
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
+    bool targetDrawLaneMissingReported_ = false;
     bool morphGatherFailureReported_ = false;
     // 천 변형을 못 했다고 알렸는가(파이프라인 없음 — 한 번)와 천 자료가 장치 상한을 넘었다고
     // 알렸는가(한 번)다(38.5e절 RS12e).

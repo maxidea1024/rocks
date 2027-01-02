@@ -242,20 +242,20 @@ public:
 
 `AddPasses`의 `context`는 그래프, 장치, lane, 그래프에 가져온 대상과 그 형식, 크기, 부른 때의 시간 넷, 결과를 알리는 객체를 갖는다. 그 객체로 "적었다"와 실행 중의 실패를 요청의 번호에 남긴다. 준비되었는지를 모두 본 뒤에 pass를 더한다. `NotReady`면 아무것도 더하지 않는다. 더하기 시작한 뒤의 실패는 다른 오류다. 그러지 않으면 다시 보낼 때 두 번 그린다. 대상은 Load로 연다. 다른 render target을 읽으면 그 텍스처도 그래프로 가져와 읽기로 적는다. 그래야 앞 요청의 결과를 읽는다.
 
-**머티리얼의 값.** 런타임 머티리얼은 부른 때의 값을 사본에 담는다. `RenderTargetDrawing::HoldMaterial`이 하는 일이다. 요청이 머티리얼의 목록을 줄에 주고, 줄이 `DrawMaterial`과 같은 길로 사본을 쥐고 놓는다.
+**머티리얼의 값.** canvas는 머티리얼 에셋만 받으므로 값 사본이 필요 없다. UI 렌더러는 장면과 다른 머티리얼 표를 쓰므로, 요청이 UI의 에셋 사용(`UiAssetLease`)을 쥔다. 줄의 `HoldMaterial`은 쓰지 않는다.
 
 **줄의 다른 자리.** `OpenTarget`은 `Material`과 같은 검사(2D, 정수가 아닌 형식, 블렌드)를 한다. `Finish`, `CountWait`, `ReportFailure`, `ActionName`은 `Passes`의 갈래와 로그 문장을 따로 둔다.
 
 UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다. `RenderTargetPasses`는 RenderGraph 모듈에 두고, RenderData의 요청은 전방 선언한 포인터만 갖는다. `RenderTargetPassSource`는 줄이 있는 WorldIntegration에 둔다.
 
-장면 렌더러는 지금 `RenderLaneContext`를 받지 않는다. `SceneRenderer::Record`와 `RendererGpu::AddScenePasses`의 마지막 인자로 더하고(기본 null) `SceneLaneRenderer`가 넘긴다. 부르는 동안만 쓰고, pass의 람다는 잡지 않는다. null이면 `Passes` 요청만 `InvalidState`로 끝내고 로그를 한 번 남긴다. 대상은 `ImportTargetDrawTarget`이 가져온 것을 넘긴다. 따로 가져오면 같은 대상을 쓰는 앞뒤 요청의 순서가 끊긴다.
+장면 렌더러는 지금 `RenderLaneContext`를 받지 않는다. `SceneRenderer::Record`와 `RendererGpu::AddScenePasses`의 마지막 인자로 더하고(기본 null) `SceneLaneRenderer`가 넘긴다. 부르는 동안만 쓰고, pass의 람다는 잡지 않는다. null이면 `Passes` 요청만 `WrongContext`로 끝내고 로그를 한 번 남긴다. 대상은 `ImportTargetDrawTarget`이 가져온 것을 넘긴다. 따로 가져오면 같은 대상을 쓰는 앞뒤 요청의 순서가 끊긴다.
  "적었다"(7.4절)는 그 pass가 실행될 때 남긴다.
 
 **색.** 대상에는 선형 값을 쓴다. UI 셰이더의 선형 출력을 쓰고, sRGB 형식은 장치가 부호화한다. 화면용 파이프라인은 8 bit 형식 둘뿐이라, 대상의 형식마다 처음 쓸 때 파이프라인을 만든다. 렌더 lane을 세우지 않고, 만드는 동안 `NotReady`를 돌려준다. 알파는 덮은 정도다(7.2절의 표와 같다). `Additive`와 `Modulate`는 알파를 그대로 둔다.
 
 **글자.** 글리프 아틀라스는 프레임이 지나면 바뀔 수 있다. 줄에서 기다리는 기록은 글리프의 UV가 아니라 글 배치를 갖고, 보낼 때마다 UV를 다시 찾는다.
 
-**시험.** packet이 거절된 뒤 다시 보내기, `NotReady` 뒤에 한 번만 그림, 기다리는 중 취소, 모양이 바뀐 대상(`StaleHandle`), 자기 대상 읽기, 같은 묶음에서 다른 종류와 섞인 순서와 mip, 부른 뒤에 바꾼 런타임 머티리얼 값.
+**시험.** packet이 거절된 뒤 다시 보내기, `NotReady` 뒤에 한 번만 그림, 기다리는 중 취소, 모양이 바뀐 대상(`StaleHandle`), 자기 대상 읽기, 같은 묶음에서 다른 종류와 섞인 순서와 mip.
 
 **확인할 것.** 호스트가 packet을 채우는 동안에는 render target 창구를 부르면 치명 오류다. `DrawScreen`이 불리는 자리가 그 안인지 구현 전에 확인하고, 그렇다면 부르는 자리를 앞으로 옮긴다.
 

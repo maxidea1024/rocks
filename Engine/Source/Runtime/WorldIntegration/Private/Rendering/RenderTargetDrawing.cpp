@@ -73,6 +73,24 @@ StringView FailureHint(ErrorCode error) noexcept {
     }
 }
 
+// 머티리얼이 아닌 요청의 까닭이다.
+StringView FailureHint(RenderTargetDrawQueue::Kind kind, ErrorCode error) noexcept {
+    if (kind == RenderTargetDrawQueue::Kind::Passes) {
+        switch (error) {
+        case ErrorCode::InvalidArgument:
+            return "the drawing must not read the render target it draws to";
+        case ErrorCode::DependencyFailed:
+            return "a font, a texture, a material or a shader of the drawing failed to load";
+        default:
+            return FailureHint(error);
+        }
+    }
+
+    return error == ErrorCode::InvalidArgument
+               ? StringView("the region, the mip or the shapes do not match")
+               : FailureHint(error);
+}
+
 // 로그 문장의 첫 낱말이다.
 StringView ActionName(RenderTargetDrawQueue::Kind kind) noexcept {
     switch (kind) {
@@ -168,9 +186,10 @@ Result<RenderTargetWriteTarget>
 RenderTargetDrawing::OpenTarget(const RenderTargetRef& target,
                                 RenderTargetDrawQueue::Kind kind) const noexcept {
     using Opened = Result<RenderTargetWriteTarget>;
-    const bool isMaterial = kind == RenderTargetDrawQueue::Kind::Material;
+    const bool blends = kind == RenderTargetDrawQueue::Kind::Material ||
+                        kind == RenderTargetDrawQueue::Kind::Passes;
     auto opened = targets_.WriteTarget(target);
-    if (!opened || (!isMaterial && kind != RenderTargetDrawQueue::Kind::Copy)) {
+    if (!opened || (!blends && kind != RenderTargetDrawQueue::Kind::Copy)) {
         return opened;
     }
 
@@ -178,7 +197,7 @@ RenderTargetDrawing::OpenTarget(const RenderTargetRef& target,
         return Opened::Failure(ErrorCode::TypeMismatch);
     }
 
-    if (!isMaterial) {
+    if (!blends) {
         return opened;
     }
 
@@ -244,7 +263,8 @@ Result<uint64> RenderTargetDrawing::Draw(const RenderTargetRef& target,
     return Drawn::Success(number);
 }
 
-Result<void> RenderTargetDrawing::AddEntry(RenderTargetDrawQueue::Entry&& entry) noexcept {
+Result<void> RenderTargetDrawing::AddEntry(RenderTargetDrawQueue::Entry&& entry,
+                                           uint64* number) noexcept {
     using Added = Result<void>;
     if (connection_ == nullptr || isClosing_) {
         return Added::Failure(ErrorCode::Unsupported);
@@ -271,12 +291,40 @@ Result<void> RenderTargetDrawing::AddEntry(RenderTargetDrawQueue::Entry&& entry)
     entry.number = RenderTargetDrawQueue::NextNumber();
     entry.targetVersion = opened ? opened.Value().version : 0;
     entry.group = openGroup_;
+    if (number != nullptr) {
+        *number = entry.number;
+    }
+
     auto added = queue_.Add(Move(entry));
     if (!added) {
         (void)targets_.Release(target);
     }
 
     return added;
+}
+
+Result<uint64> RenderTargetDrawing::DrawPasses(const RenderTargetRef& target,
+                                               UniquePtr<RenderTargetPassSource>&& passes,
+                                               RenderTargetDrawDone&& done) noexcept {
+    using Drawn = Result<uint64>;
+    // 실패해도 지운다.
+    RenderTargetDrawQueue::Entry entry;
+    entry.passes = Move(passes);
+    if (connection_ == nullptr || isClosing_) {
+        return Drawn::Failure(ErrorCode::Unsupported);
+    }
+
+    if (target.IsNull() || !entry.passes || entry.passes->ReadsTarget(target)) {
+        return Drawn::Failure(ErrorCode::InvalidArgument);
+    }
+
+    entry.kind = RenderTargetDrawQueue::Kind::Passes;
+    entry.target = target;
+    entry.done = Move(done);
+    FillTime(entry);
+    uint64 number = 0;
+    auto added = AddEntry(Move(entry), &number);
+    return added ? Drawn::Success(number) : Drawn::Failure(added.Error());
 }
 
 Result<void> RenderTargetDrawing::Clear(const RenderTargetRef& target,
@@ -698,7 +746,7 @@ void RenderTargetDrawing::ReleaseHeld(usize index) noexcept {
 
 // --- 프레임 ---
 
-Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
+Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry, FrameArena& arena,
                                           render::RenderTargetDrawRequest& out) noexcept {
     auto opened = OpenTarget(entry.target, entry.kind);
     if (!opened) {
@@ -729,6 +777,14 @@ Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
         return PrepareCopy(entry, target, out);
     }
 
+    out.time = entry.time;
+    out.realTime = entry.realTime;
+    out.deltaTime = entry.deltaTime;
+    out.realDeltaTime = entry.realDeltaTime;
+    if (entry.kind == RenderTargetDrawQueue::Kind::Passes) {
+        return PreparePasses(entry, arena, out);
+    }
+
     // 한 번 그린 그림이 남으므로 흐린 텍스처로 그리지 않는다. 큰 mip을 읽지 못하는 것은 기다려도
     // 낫지 않으므로 화면의 물체처럼 있는 mip으로 그린다.
     auto latest = connection_->RequireLatestMaterial(entry.material, MissingMips::UseResident);
@@ -749,10 +805,28 @@ Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
 
     out.kind = render::RenderTargetDrawKind::Material;
     out.material = held->id;
-    out.time = entry.time;
-    out.realTime = entry.realTime;
-    out.deltaTime = entry.deltaTime;
-    out.realDeltaTime = entry.realDeltaTime;
+    return Result<void>::Success();
+}
+
+Result<void> RenderTargetDrawing::PreparePasses(RenderTargetDrawQueue::Entry& entry,
+                                                FrameArena& arena,
+                                                render::RenderTargetDrawRequest& out) noexcept {
+    // 요청한 뒤에 머티리얼이 다시 저장되어 대상을 읽게 될 수 있다.
+    if (entry.passes->ReadsTarget(entry.target)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto prepared = entry.passes->Prepare(); !prepared) {
+        return prepared;
+    }
+
+    auto recorded = entry.passes->Record(arena);
+    if (!recorded) {
+        return Result<void>::Failure(recorded.Error());
+    }
+
+    out.kind = render::RenderTargetDrawKind::Passes;
+    out.passes = recorded.Value();
     return Result<void>::Success();
 }
 
@@ -829,11 +903,15 @@ Result<void> RenderTargetDrawing::Build(FrameArena& arena,
             // 차례가 왔을 때 처음부터 기다리지 않게 텍스처를 미리 올린다. 머티리얼을 그리지 않는
             // 요청은 null이다.
             connection_->RequireFullTextures(entry.material);
+            if (entry.passes) {
+                entry.passes->Preload();
+            }
+
             continue;
         }
 
         render::RenderTargetDrawRequest request;
-        if (auto prepared = Prepare(entry, request); !prepared) {
+        if (auto prepared = Prepare(entry, arena, request); !prepared) {
             // 앞 요청이 기다리면 뒤 요청도 기다린다.
             if (prepared.Error() == ErrorCode::NotReady) {
                 isBlocked = true;
@@ -960,6 +1038,9 @@ void RenderTargetDrawing::Finish(RenderTargetDrawQueue::Entry& entry, bool calls
     if (entry.kind == RenderTargetDrawQueue::Kind::Copy) {
         (void)targets_.Release(entry.copySource);
     }
+
+    // 쥔 에셋을 연결이 살아 있는 동안 놓는다.
+    entry.passes.Reset();
 }
 
 void RenderTargetDrawing::ReportFailure(const RenderTargetDrawQueue::Entry& entry,
@@ -980,9 +1061,7 @@ void RenderTargetDrawing::ReportFailure(const RenderTargetDrawQueue::Entry& entr
         Log::Error(LogRenderTargetDrawing,
                    "{Action} render target {Target} failed: {Error}; {Hint}",
                    ActionName(entry.kind), entry.target, ErrorCodeName(error),
-                   error == ErrorCode::InvalidArgument
-                       ? StringView("the region, the mip or the shapes do not match")
-                       : FailureHint(error));
+                   FailureHint(entry.kind, error));
         return;
     }
 

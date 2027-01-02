@@ -41,6 +41,7 @@ TraceScopeName UiSurfacePassName("UiSurface");
 TraceScopeName UiTargetPassName("UiTarget");
 TraceScopeName UiSceneClearName("UiSceneClear");
 TraceScopeName UiScenePassName("UiSceneBatch");
+TraceScopeName UiRenderTargetPassName("UiRenderTarget");
 TraceScopeName UiBlurPassName("UiBlur");
 
 bool IsBackdropOperation(PaintOperation operation) noexcept {
@@ -363,6 +364,28 @@ constexpr usize DrawKindCount = static_cast<usize>(DrawKind::Count);
 // stencil 변형 배열의 모드 칸이다(Ignore, Equal).
 constexpr usize StencilVariantCount = 2;
 
+using CreateDrawPipeline = Result<graphics::PipelineHandle> (*)(graphics::Device&,
+                                                                render::ShaderSet&,
+                                                                const UiPipelineTarget&,
+                                                                const UiPipelineStencil&) noexcept;
+// DrawKind 순서다.
+constexpr CreateDrawPipeline DrawCreators[DrawKindCount] = {
+    &DrawBatchRenderer::CreateSolidPipeline,
+    &DrawBatchRenderer::CreateImagePipeline,
+    &DrawBatchRenderer::CreateGammaImagePipeline,
+    &DrawBatchRenderer::CreateMaskPipeline,
+    &DrawBatchRenderer::CreateRetainedPipeline,
+    &DrawBatchRenderer::CreateGammaRetainedPipeline,
+    &DrawBatchRenderer::CreateAlphaMaskPipeline,
+    &DrawBatchRenderer::CreateRoundedBoxPipeline,
+    &DrawBatchRenderer::CreateRoundedImagePipeline,
+    &DrawBatchRenderer::CreateGammaRoundedImagePipeline,
+    &DrawBatchRenderer::CreateLinePipeline,
+    &DrawBatchRenderer::CreateSdfTextPipeline,
+    &DrawBatchRenderer::CreateMsdfTextPipeline,
+    &DrawBatchRenderer::CreateBlurPipeline,
+    &DrawBatchRenderer::CreateGlassPipeline};
+
 // 텍스처 읽기 방식의 그리기 종류다. 감마 렌더 타깃을 색으로 읽으면 Gamma 종류를 고른다. 회색
 // 그림(BlendDrawOf가 먼저 고른다)과 모르는 값(계약 위반)은 Count다.
 DrawKind KindForTexture(const UiFrameTexture& texture) noexcept {
@@ -457,6 +480,37 @@ DrawKind DistanceFieldDrawKind(PaintDistanceFieldMode mode) noexcept {
     return DrawKind::Count;
 }
 
+// index번 명령이 쓰는 그리기 종류다(DrawPipeline::Prepared일 때). 모르는 읽기 방식은 Count다.
+DrawKind DrawKindOf(const UiFrameBatch& batch, usize index) noexcept {
+    const DrawCommand& command = batch.commands[index];
+    if (command.operation == PaintOperation::Glass) {
+        return DrawKind::Glass;
+    }
+
+    if (IsBackdropOperation(command.operation)) {
+        return DrawKind::Blur;
+    }
+
+    const bool textured = command.material.IsNull() && !command.resource.IsNull();
+    if (command.roundedBox) {
+        return textured ? RoundedKindForTexture(batch.textures[index]) : DrawKind::Rounded;
+    }
+
+    if (command.line) {
+        return DrawKind::Line;
+    }
+
+    if (!textured) {
+        return DrawKind::Solid;
+    }
+
+    // 거리장 글자는 텍스처 읽기 방식 대신 명령의 거리장 모드로 고른다(단일 채널 거리장은 비트맵
+    // 글리프와 같은 R8 페이지에 있다 — 49.2절 UO1a).
+    return command.distanceField.mode != PaintDistanceFieldMode::None
+               ? DistanceFieldDrawKind(command.distanceField.mode)
+               : KindForTexture(batch.textures[index]);
+}
+
 // 명령 하나의 zone 쓰기 계획이다. 구간 pass는 병렬로 기록될 수 있어 기록 전에 정한다.
 struct ZoneStep {
     // 이 명령 앞에서 zone 목록을 쓴다(첫 zone Replace, 나머지 IncrementSaturate).
@@ -519,6 +573,11 @@ struct UiLaneRenderer::Pipelines {
     graphics::TextureHandle glassFieldDummy{};
     // 이 묶음의 색 대상 형식이다.
     graphics::PixelFormat format = graphics::PixelFormat::Unknown;
+    // 게임의 render target 묶음이다: 쓰는 것만 처음 그릴 때 만들고, 만들지 못한 것은 셰이더를 바꿀
+    // 때까지 다시 만들지 않는다. 칸은 [stencil 없음, Ignore, Equal][그리기 종류]다.
+    bool onDemand = false;
+    bool drawFailed[StencilVariantCount + 1][DrawKindCount]{};
+    bool zoneFailed = false;
     // stencil 변형이다(45.7절 SH-F4b — 처음 쓸 때 만든다). [Ignore·Equal][그리기 종류]다.
     graphics::PipelineHandle stencilDraws[StencilVariantCount][DrawKindCount]{};
     // zone 쓰기(첫 zone Replace, 나머지 IncrementSaturate — 색 쓰기 끔)다.
@@ -546,53 +605,86 @@ struct UiLaneRenderer::Pipelines {
     Backdrop backdrops[MaxBackdropTextures]{};
     usize nextBackdrop = 0;
 
-    // kind 그리기의 mode 파이프라인이다. 모르는 종류(Count — 계약 위반)나 만들지 않은 변형은 빈
-    // handle이다(기록 함수가 그 명령을 그리지 않는다).
-    graphics::PipelineHandle Draw(DrawKind kind, UiStencilMode mode) const noexcept {
+    // kind 그리기의 mode 파이프라인을 두는 칸이다. 모르는 종류(Count — 계약 위반)는 null이다.
+    template <typename Self>
+    static auto SlotOf(Self& self, DrawKind kind, UiStencilMode mode) noexcept
+        -> decltype(&self.solid) {
         if (kind == DrawKind::Count) {
-            return {};
+            return nullptr;
         }
 
         if (mode == UiStencilMode::Ignore || mode == UiStencilMode::Equal) {
-            return stencilDraws[mode == UiStencilMode::Equal ? 1 : 0][static_cast<usize>(kind)];
+            return &self.stencilDraws[mode == UiStencilMode::Equal ? 1 : 0]
+                                     [static_cast<usize>(kind)];
         }
 
         switch (kind) {
         case DrawKind::Solid:
-            return solid;
+            return &self.solid;
         case DrawKind::Image:
-            return image;
+            return &self.image;
         case DrawKind::GammaImage:
-            return gammaImage;
+            return &self.gammaImage;
         case DrawKind::Mask:
-            return mask;
+            return &self.mask;
         case DrawKind::Retained:
-            return retained;
+            return &self.retained;
         case DrawKind::GammaRetained:
-            return gammaRetained;
+            return &self.gammaRetained;
         case DrawKind::AlphaMask:
-            return alphaMask;
+            return &self.alphaMask;
         case DrawKind::Rounded:
-            return rounded;
+            return &self.rounded;
         case DrawKind::RoundedImage:
-            return roundedImage;
+            return &self.roundedImage;
         case DrawKind::GammaRoundedImage:
-            return gammaRoundedImage;
+            return &self.gammaRoundedImage;
         case DrawKind::Line:
-            return line;
+            return &self.line;
         case DrawKind::SdfText:
-            return sdfText;
+            return &self.sdfText;
         case DrawKind::MsdfText:
-            return msdfText;
+            return &self.msdfText;
         case DrawKind::Blur:
-            return blur;
+            return &self.blur;
         case DrawKind::Glass:
-            return glass;
+            return &self.glass;
         case DrawKind::Count:
             break;
         }
 
-        return {};
+        return nullptr;
+    }
+
+    // 만들지 않은 변형은 빈 handle이다(기록 함수가 그 명령을 그리지 않는다).
+    graphics::PipelineHandle Draw(DrawKind kind, UiStencilMode mode) const noexcept {
+        const graphics::PipelineHandle* const slot = SlotOf(*this, kind, mode);
+        return slot != nullptr ? *slot : graphics::PipelineHandle{};
+    }
+
+    // 셰이더가 정한 slot을 옮긴다. 대상 형식과 무관하다.
+    void CopySlots(const Pipelines& from) noexcept {
+        textureSlot = from.textureSlot;
+        backdropSlot = from.backdropSlot;
+        blurResultSlot = from.blurResultSlot;
+        blurSourceSlot = from.blurSourceSlot;
+        glassShapesSlot = from.glassShapesSlot;
+        glassBackdropSlot = from.glassBackdropSlot;
+        glassResultSlot = from.glassResultSlot;
+        glassFieldSlot = from.glassFieldSlot;
+    }
+
+    // onDemand 묶음을 비우고 from의 셰이더로 다시 만들 수 있게 한다.
+    void Restart(graphics::Device& device, const Pipelines& from) noexcept {
+        Retire(device);
+        for (auto& modes : drawFailed) {
+            for (bool& failed : modes) {
+                failed = false;
+            }
+        }
+
+        zoneFailed = false;
+        CopySlots(from);
     }
 
     // stencil 변형을 모두 Retire하고 처음 쓸 때 다시 만들게 둔다.
@@ -680,14 +772,7 @@ struct UiLaneRenderer::Pipelines {
         blends.Retire(device);
         next.blends.Retire(device);
         format = next.format;
-        textureSlot = next.textureSlot;
-        backdropSlot = next.backdropSlot;
-        blurResultSlot = next.blurResultSlot;
-        blurSourceSlot = next.blurSourceSlot;
-        glassShapesSlot = next.glassShapesSlot;
-        glassBackdropSlot = next.glassBackdropSlot;
-        glassResultSlot = next.glassResultSlot;
-        glassFieldSlot = next.glassFieldSlot;
+        CopySlots(next);
         if (!next.glassFieldDummy.IsNull()) {
             device.Retire(next.glassFieldDummy);
             next.glassFieldDummy = {};
@@ -696,8 +781,8 @@ struct UiLaneRenderer::Pipelines {
 };
 
 UiLaneRenderer::UiLaneRenderer(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator), results_(allocator), outputs_(allocator),
-      captures_(allocator), materials_(allocator) {
+    : allocator_(allocator), targetPipelines_(allocator), windows_(allocator), results_(allocator),
+      outputs_(allocator), captures_(allocator), materials_(allocator) {
 }
 
 UiLaneRenderer::~UiLaneRenderer() noexcept = default;
@@ -724,6 +809,24 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device,
 
 UiLaneRenderer::Pipelines& UiLaneRenderer::PipelinesFor(graphics::PixelFormat format) noexcept {
     return detail::IsGammaTargetFormat(format) ? *gammaPipelines_ : *linearPipelines_;
+}
+
+UiLaneRenderer::Pipelines* UiLaneRenderer::FindPipelines(const UiPipelineTarget& output) noexcept {
+    if (output.encodes) {
+        return output.format == detail::GammaTargetFormat ? gammaPipelines_.Get() : nullptr;
+    }
+
+    if (output.format == detail::LinearTargetFormat) {
+        return linearPipelines_.Get();
+    }
+
+    for (UniquePtr<Pipelines>& pipelines : targetPipelines_) {
+        if (pipelines->format == output.format) {
+            return pipelines.Get();
+        }
+    }
+
+    return nullptr;
 }
 
 Result<void> UiLaneRenderer::BuildPipelineSets(graphics::Device& device, render::ShaderSet& shaders,
@@ -777,6 +880,9 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
     // 새 묶음이 모두 만들어진 뒤에만 옛 것을 놓는다(배경 텍스처는 그대로 둔다).
     gammaPipelines_->Adopt(device, *gamma);
     linearPipelines_->Adopt(device, *linear);
+    for (UniquePtr<Pipelines>& pipelines : targetPipelines_) {
+        pipelines->Restart(device, *linearPipelines_);
+    }
 
     RetireColorVision(device);
     RetireHdrComposite(device);
@@ -885,9 +991,7 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     };
     struct Creation {
         graphics::PipelineHandle* handle;
-        Result<graphics::PipelineHandle> (*create)(graphics::Device&, render::ShaderSet&,
-                                                   graphics::PixelFormat,
-                                                   const UiPipelineStencil&) noexcept;
+        CreateDrawPipeline create;
     };
     pipelines.format = format;
     const Creation creations[] = {
@@ -1001,30 +1105,11 @@ bool UiLaneRenderer::PrepareStencilPipelines(graphics::Device& device,
             graphics::PixelFormatName(pipelines.format), what, ErrorCodeName(error));
         return false;
     };
-    using Create = Result<graphics::PipelineHandle> (*)(graphics::Device&, render::ShaderSet&,
-                                                        graphics::PixelFormat,
-                                                        const UiPipelineStencil&) noexcept;
-    // DrawKind 순서다.
-    const Create creators[DrawKindCount] = {&DrawBatchRenderer::CreateSolidPipeline,
-                                            &DrawBatchRenderer::CreateImagePipeline,
-                                            &DrawBatchRenderer::CreateGammaImagePipeline,
-                                            &DrawBatchRenderer::CreateMaskPipeline,
-                                            &DrawBatchRenderer::CreateRetainedPipeline,
-                                            &DrawBatchRenderer::CreateGammaRetainedPipeline,
-                                            &DrawBatchRenderer::CreateAlphaMaskPipeline,
-                                            &DrawBatchRenderer::CreateRoundedBoxPipeline,
-                                            &DrawBatchRenderer::CreateRoundedImagePipeline,
-                                            &DrawBatchRenderer::CreateGammaRoundedImagePipeline,
-                                            &DrawBatchRenderer::CreateLinePipeline,
-                                            &DrawBatchRenderer::CreateSdfTextPipeline,
-                                            &DrawBatchRenderer::CreateMsdfTextPipeline,
-                                            &DrawBatchRenderer::CreateBlurPipeline,
-                                            &DrawBatchRenderer::CreateGlassPipeline};
     const UiStencilMode modes[StencilVariantCount] = {UiStencilMode::Ignore, UiStencilMode::Equal};
     for (usize mode = 0; mode < StencilVariantCount; ++mode) {
         for (usize kind = 0; kind < DrawKindCount; ++kind) {
-            auto created =
-                creators[kind](device, *shaders_, pipelines.format, {modes[mode], depthFormat_});
+            auto created = DrawCreators[kind](device, *shaders_, pipelines.format,
+                                              {modes[mode], depthFormat_});
             if (!created) {
                 return fail("draw variant", created.Error());
             }
@@ -1102,6 +1187,11 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
         }
     }
 
+    for (UniquePtr<Pipelines>& pipelines : targetPipelines_) {
+        pipelines->Retire(device);
+    }
+
+    targetPipelines_.Clear();
     RetireColorVision(device);
     RetireHdrComposite(device);
     // 머티리얼 파이프라인이 Project 집합의 셰이더를 붙잡으므로 lease보다 먼저 놓는다.
@@ -1467,19 +1557,20 @@ FindImportedReads(render::RenderGraph& graph, const UiFrameBatch& batch,
 
 Result<void> UiLaneRenderer::AddBatchPass(
     render::RenderGraph& graph, render::RenderLaneContext& context, const UiFrameBatch& batch,
-    uint32 width, uint32 height, UiMaterialTargetKind targetKind, graphics::PixelFormat format,
+    uint32 width, uint32 height, UiMaterialTargetKind targetKind, const UiPipelineTarget& output,
     const BatchTarget& target, Span<const render::RenderHandle> producedTargets,
     Span<const render::GraphTexture> producedTextures, TraceScopeName& name) noexcept {
-    // 묶음은 감마와 선형 둘뿐이다(53.8절 4항). 다른 형식 대상은 맞는 묶음이 없으므로 아무
-    // 묶음으로나 그리지 않고 거부한다.
-    if (!detail::IsUiTargetFormat(format)) {
+    // 맞는 묶음이 없는 대상에는 아무 묶음으로나 그리지 않고 거부한다(53.8절 4항).
+    const graphics::PixelFormat format = output.format;
+    Pipelines* const found = FindPipelines(output);
+    if (found == nullptr) {
         Log::Error(LogUiLane,
-                   "A UI pass target has pixel format {Format}, but UI pipelines exist only for "
-                   "RGBA8Unorm and RGBA8UnormSrgb",
+                   "No UI pipelines were made for a pass target of pixel format {Format}",
                    graphics::PixelFormatName(format));
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    Pipelines& pipelines = *found;
     graphics::Device& device = context.Device();
     const bool draws = !batch.indices.IsEmpty() && !batch.vertices.IsEmpty();
     render::GraphBuffer vertices{};
@@ -1516,7 +1607,6 @@ Result<void> UiLaneRenderer::AddBatchPass(
         zonedCommands += command.clipZoneCount != 0 ? 1 : 0;
     }
 
-    Pipelines& pipelines = PipelinesFor(format);
     bool stencil = false;
     bool skipZones = false;
     if (draws && zonedCommands != 0) {
@@ -1538,7 +1628,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
                 stencilUnavailableReported_ = true;
             }
         } else {
-            stencil = PrepareStencilPipelines(device, pipelines);
+            // render target 묶음은 쓰는 변형만 AddTargetBatch가 이미 만들었다.
+            stencil = pipelines.onDemand || PrepareStencilPipelines(device, pipelines);
             skipZones = !stencil;
         }
     }
@@ -1561,18 +1652,23 @@ Result<void> UiLaneRenderer::AddBatchPass(
             variant = {zoned ? UiStencilMode::Equal : UiStencilMode::Ignore, depthFormat_};
         }
 
-        pipelines.blends.Prepare(device, *shaders_, format, draw, variant);
+        pipelines.blends.Prepare(device, *shaders_, output, draw, variant);
     }
 
     // 머티리얼 명령의 묶기 값(파이프라인·상수·장치 텍스처)을 기록 전에 푼다(41.11절 8항).
-    auto resolvedMaterials =
-        ResolveMaterials(graph, device, batch, targetKind, format,
-                         stencil ? depthFormat_ : graphics::PixelFormat::Unknown);
-    if (!resolvedMaterials) {
-        return Result<void>::Failure(resolvedMaterials.Error());
-    }
+    Span<const detail::UiMaterialBinding*> materials;
+    if (target.materials != nullptr) {
+        materials = *target.materials;
+    } else {
+        auto resolvedMaterials =
+            ResolveMaterials(graph, device, batch, targetKind, output,
+                             stencil ? depthFormat_ : graphics::PixelFormat::Unknown);
+        if (!resolvedMaterials) {
+            return Result<void>::Failure(resolvedMaterials.Error());
+        }
 
-    const Span<const detail::UiMaterialBinding*> materials = resolvedMaterials.Value();
+        materials = resolvedMaterials.Value();
+    }
 
     auto importedReads = FindImportedReads(graph, batch, materials, target.texture);
     if (!importedReads) {
@@ -1927,6 +2023,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
                                     -2.0f / static_cast<float>(height), -1.0f, 1.0f};
     const Vec4 screen{transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY};
     const UiMaterialTime materialTime = materialTime_;
+    const render::RenderTargetPassReport report =
+        target.report != nullptr ? *target.report : render::RenderTargetPassReport{};
 
     // 구간 [begin, end) pass 하나를 넣는다. composite가 있으면 첫 명령(흐림)을 사슬 결과로
     // 합성하고, copyAtEnd면 pass 끝에 대상을 배경 텍스처로 복사한다(다음 사슬의 입력). stencil
@@ -1974,8 +2072,13 @@ Result<void> UiLaneRenderer::AddBatchPass(
             [batch, vertices, indices, resolved, materials, backdropTexture, transform, screen,
              materialTime, width, height, size, draws, begin, end, copyAtEnd, blur, &pipelines,
              stencil, skipZones, zoneSteps, zoneVertices, zoneIndices, restore, restoreSource,
+             report, isLast = end == batch.commands.Size(),
              copyFailures = &backdropCopyFailures_](render::GraphPassContext& pass) noexcept {
                 if (!draws) {
+                    if (report.recorded != nullptr && isLast) {
+                        report.NoteRecorded();
+                    }
+
                     return;
                 }
 
@@ -2151,20 +2254,9 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
                     const bool backdrop = IsBackdropOperation(command.operation);
                     const bool glass = command.operation == PaintOperation::Glass;
-                    // 거리장 글자는 텍스처 읽기 방식 대신 명령의 거리장 모드로 고른다(단일 채널
-                    // 거리장은 비트맵 글리프와 같은 R8 페이지에 있다 — 49.2절 UO1a).
                     const bool distanceField =
                         textured && command.distanceField.mode != PaintDistanceFieldMode::None;
-                    const DrawKind kind =
-                        glass      ? DrawKind::Glass
-                        : backdrop ? DrawKind::Blur
-                        : command.roundedBox
-                            ? (textured ? RoundedKindForTexture(batch.textures[index])
-                                        : DrawKind::Rounded)
-                        : command.line  ? DrawKind::Line
-                        : distanceField ? DistanceFieldDrawKind(command.distanceField.mode)
-                        : textured      ? KindForTexture(batch.textures[index])
-                                        : DrawKind::Solid;
+                    const DrawKind kind = DrawKindOf(batch, index);
                     graphics::PipelineHandle next;
                     detail::UiBlendDraw draw;
                     switch (BlendDrawOf(batch, index, draw)) {
@@ -2297,6 +2389,14 @@ Result<void> UiLaneRenderer::AddBatchPass(
                                "{Count} UI glass draws were skipped: their shape constants could "
                                "not be bound ({Error})",
                                glassShapeFailures, ErrorCodeName(glassShapeError));
+                }
+
+                if (report.failed != nullptr && unknownSamplings + materialBindFailures != 0) {
+                    report.Fail(ErrorCode::DependencyFailed);
+                }
+
+                if (report.recorded != nullptr && isLast) {
+                    report.NoteRecorded();
                 }
 
                 // 처음 실패만 Error로 남긴다(크기·형식이 계속 어긋나면 프레임마다 흐림 수만큼
@@ -2721,6 +2821,263 @@ Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
     }
 
     return added;
+}
+
+// --- 게임의 render target(Docs/Design/ScreenCanvas 7장) ---
+
+Result<UiLaneRenderer::Pipelines*>
+UiLaneRenderer::TargetPipelinesFor(graphics::PixelFormat format) noexcept {
+    using Found = Result<Pipelines*>;
+    if (Pipelines* const pipelines = FindPipelines({format, false}); pipelines != nullptr) {
+        return Found::Success(pipelines);
+    }
+
+    auto made = UniquePtr<Pipelines>::TryMake(allocator_);
+    if (!made) {
+        return Found::Failure(made.Error());
+    }
+
+    Pipelines* const pipelines = made.Value().Get();
+    pipelines->format = format;
+    pipelines->onDemand = true;
+    pipelines->CopySlots(*linearPipelines_);
+    if (auto added = targetPipelines_.TryPushBack(Move(made.Value())); !added) {
+        return Found::Failure(added.Error());
+    }
+
+    return Found::Success(pipelines);
+}
+
+Result<void> UiLaneRenderer::PrepareTargetPipelines(graphics::Device& device, Pipelines& pipelines,
+                                                    const UiFrameBatch& batch,
+                                                    bool stencil) noexcept {
+    using Prepared = Result<void>;
+    const UiPipelineTarget output(pipelines.format, false);
+    uint32 remaining = TargetPipelinesPerCall;
+    bool isWaiting = false;
+    // slot의 파이프라인을 만든다. 한도를 다 썼으면 다음 프레임으로 미룬다.
+    const auto create = [&](graphics::PipelineHandle& slot, bool& failed,
+                            CreateDrawPipeline creator, const UiPipelineStencil& variant) noexcept {
+        if (failed || !slot.IsNull()) {
+            return !failed;
+        }
+
+        if (remaining == 0) {
+            isWaiting = true;
+            return true;
+        }
+
+        --remaining;
+        auto created = creator(device, *shaders_, output, variant);
+        if (!created) {
+            failed = true;
+            Log::Error(LogUiLane,
+                       "A UI pipeline for {Format} render targets could not be created ({Error}); "
+                       "draws that need it fail until the UI shaders are reloaded",
+                       graphics::PixelFormatName(output.format), ErrorCodeName(created.Error()));
+            return false;
+        }
+
+        slot = created.Value();
+        return true;
+    };
+
+    if (stencil && pipelines.onDemand &&
+        (!create(pipelines.zoneFirst, pipelines.zoneFailed, &DrawBatchRenderer::CreateSolidPipeline,
+                 {UiStencilMode::WriteFirst, depthFormat_}) ||
+         !create(pipelines.zoneNext, pipelines.zoneFailed, &DrawBatchRenderer::CreateSolidPipeline,
+                 {UiStencilMode::WriteNext, depthFormat_}))) {
+        return Prepared::Failure(ErrorCode::DependencyFailed);
+    }
+
+    // RGBA8UnormSrgb는 UI 표면과 같은 묶음을 쓴다. 기본 파이프라인은 이미 있다.
+    if (stencil && !pipelines.onDemand && !PrepareStencilPipelines(device, pipelines)) {
+        return Prepared::Failure(ErrorCode::DependencyFailed);
+    }
+
+    for (usize index = 0; index < batch.commands.Size(); ++index) {
+        const DrawCommand& command = batch.commands[index];
+        // 머티리얼 파이프라인은 머티리얼을 풀 때 만든다.
+        if (!command.material.IsNull()) {
+            continue;
+        }
+
+        UiPipelineStencil variant;
+        if (stencil) {
+            variant = {command.clipZoneCount != 0 ? UiStencilMode::Equal : UiStencilMode::Ignore,
+                       depthFormat_};
+        }
+
+        detail::UiBlendDraw draw;
+        switch (BlendDrawOf(batch, index, draw)) {
+        case DrawPipeline::Prepared: {
+            const DrawKind kind = DrawKindOf(batch, index);
+            graphics::PipelineHandle* const slot = Pipelines::SlotOf(pipelines, kind, variant.mode);
+            if (slot == nullptr) {
+                return Prepared::Failure(ErrorCode::InvalidArgument);
+            }
+
+            const usize mode = variant.mode == UiStencilMode::None     ? 0
+                               : variant.mode == UiStencilMode::Ignore ? 1
+                                                                       : 2;
+            if (!create(*slot, pipelines.drawFailed[mode][static_cast<usize>(kind)],
+                        DrawCreators[static_cast<usize>(kind)], variant)) {
+                return Prepared::Failure(ErrorCode::DependencyFailed);
+            }
+
+            break;
+        }
+        case DrawPipeline::OnFirstUse:
+            if (pipelines.blends.Find(draw, variant.mode).IsNull() &&
+                !pipelines.blends.HasFailed(draw, variant.mode)) {
+                if (remaining == 0) {
+                    isWaiting = true;
+                    break;
+                }
+
+                --remaining;
+                pipelines.blends.Prepare(device, *shaders_, output, draw, variant);
+            }
+
+            // 만들지 못한 까닭은 Prepare가 Error로 남겼다.
+            if (pipelines.blends.HasFailed(draw, variant.mode)) {
+                return Prepared::Failure(ErrorCode::DependencyFailed);
+            }
+
+            break;
+        case DrawPipeline::None:
+            return Prepared::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return isWaiting ? Prepared::Failure(ErrorCode::NotReady) : Prepared::Success();
+}
+
+Result<void>
+UiLaneRenderer::CheckTargetReads(const render::RenderTargetPassContext& context,
+                                 const UiFrameBatch& batch,
+                                 Span<const detail::UiMaterialBinding*> materials) noexcept {
+    // 기다릴 것과 그릴 수 없는 것이 함께 있으면 그릴 수 없다는 답이 먼저다.
+    ErrorCode outcome = ErrorCode::None;
+    const auto note = [&outcome](ErrorCode error) noexcept {
+        if (outcome == ErrorCode::None || outcome == ErrorCode::NotReady) {
+            outcome = error;
+        }
+    };
+    const auto check = [&](render::RenderHandle handle) noexcept {
+        if (context.graph.FindImportedTexture(handle) == context.target) {
+            note(ErrorCode::InvalidArgument);
+            return;
+        }
+
+        auto state = context.lane.Handles().State(handle);
+        if (!state) {
+            note(ErrorCode::DependencyFailed);
+        } else if (state.Value() != render::RenderResourceState::Ready) {
+            note(state.Value() == render::RenderResourceState::Pending
+                     ? ErrorCode::NotReady
+                     : ErrorCode::DependencyFailed);
+        }
+    };
+    for (usize index = 0; index < batch.commands.Size(); ++index) {
+        const DrawCommand& command = batch.commands[index];
+        if (!command.material.IsNull()) {
+            const detail::UiMaterialBinding* const material =
+                index < materials.Size() ? materials[index] : nullptr;
+            if (material == nullptr || material->unresolved) {
+                note(ErrorCode::DependencyFailed);
+            } else if (material->choice == UiMaterialChoice::Wait) {
+                note(ErrorCode::NotReady);
+            } else if (material->choice != UiMaterialChoice::Own) {
+                // 대체 머티리얼이나 단색으로 바꿔 그리면 대상에 틀린 그림이 남는다.
+                note(ErrorCode::DependencyFailed);
+            } else {
+                for (uint32 texture = 0; texture < material->textureCount; ++texture) {
+                    if (!material->textures[texture].handle.IsNull()) {
+                        check(material->textures[texture].handle);
+                    }
+                }
+            }
+        } else if (!command.resource.IsNull()) {
+            const render::RenderHandle handle = batch.textures[index].handle;
+            if (handle.IsNull()) {
+                note(ErrorCode::DependencyFailed);
+            } else {
+                check(handle);
+            }
+        }
+    }
+
+    return outcome == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(outcome);
+}
+
+Result<void> UiLaneRenderer::AddTargetBatch(const render::RenderTargetPassContext& context,
+                                            const UiFrameBatch& batch) noexcept {
+    if (!IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const bool draws = !batch.indices.IsEmpty() && !batch.vertices.IsEmpty();
+    bool isZoned = false;
+    bool hasMaterial = false;
+    for (const DrawCommand& command : batch.commands) {
+        // 대상의 그림을 복사해 읽는 명령은 받지 않는다.
+        if (command.operation != PaintOperation::Draw) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        isZoned |= command.clipZoneCount != 0;
+        hasMaterial |= !command.material.IsNull();
+    }
+
+    const bool stencil = draws && isZoned;
+    if (stencil && depthFormat_ == graphics::PixelFormat::Unknown) {
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    if (hasMaterial) {
+        FollowProjectShaders(context.device);
+        PrepareMaterialFrame(context.lane);
+    }
+
+    auto materials = ResolveMaterials(context.graph, context.device, batch,
+                                      UiMaterialTargetKind::Window, {context.format, false},
+                                      stencil ? depthFormat_ : graphics::PixelFormat::Unknown);
+    if (!materials) {
+        return Result<void>::Failure(materials.Error());
+    }
+
+    if (auto checked = CheckTargetReads(context, batch, materials.Value()); !checked) {
+        return checked;
+    }
+
+    auto pipelines = TargetPipelinesFor(context.format);
+    if (!pipelines) {
+        return Result<void>::Failure(pipelines.Error());
+    }
+
+    if (auto prepared = PrepareTargetPipelines(context.device, *pipelines.Value(), batch, stencil);
+        !prepared) {
+        return prepared;
+    }
+
+    BatchTarget target;
+    target.texture = context.target;
+    target.load = render::GraphLoadAction::Load;
+    target.materials = &materials.Value();
+    target.report = &context.report;
+    // 화면 UI의 시간은 그대로 둔다.
+    const UiMaterialTime screenTime = materialTime_;
+    materialTime_ = {
+        .time = context.time, .realTime = context.realTime, .deltaTime = context.deltaTime};
+    auto added = AddBatchPass(context.graph, context.lane, batch, context.width, context.height,
+                              UiMaterialTargetKind::Window, {context.format, false}, target, {}, {},
+                              UiRenderTargetPassName);
+    materialTime_ = screenTime;
+    // 이미 pass를 더했을 수 있어 다시 부르게 하지 않는다.
+    return !added && added.Error() == ErrorCode::NotReady
+               ? Result<void>::Failure(ErrorCode::DependencyFailed)
+               : Move(added);
 }
 
 void UiLaneRenderer::SetGpuTrace(render::GpuTrace* trace) noexcept {

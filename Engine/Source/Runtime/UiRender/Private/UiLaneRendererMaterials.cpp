@@ -15,7 +15,6 @@
 #include <stddef.h>
 
 #include "UiMaterialGpu.h"
-#include "UiTargetSpace.h"
 
 // UiLaneRenderer의 머티리얼 그리기다(Docs/Design/UiToolkit 41.11절 b3b): 판정 문맥 설치, 프레임
 // 정리, GPU 상태·파이프라인 캐시, 명령별 미리 풀기, 기록.
@@ -260,7 +259,7 @@ void UiLaneRenderer::PrepareMaterialFrame(render::RenderLaneContext& context) no
 Result<Span<const detail::UiMaterialBinding*>>
 UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& device,
                                  const UiFrameBatch& batch, UiMaterialTargetKind targetKind,
-                                 graphics::PixelFormat format,
+                                 const UiPipelineTarget& output,
                                  graphics::PixelFormat depthFormat) noexcept {
     using ResultType = Result<Span<const detail::UiMaterialBinding*>>;
     bool any = false;
@@ -316,7 +315,7 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
                                                                  ? graphics::PixelFormat::Unknown
                                                                  : depthFormat};
             auto made =
-                ResolveMaterial(graph, device, command, targetKind, format, pipelineStencil);
+                ResolveMaterial(graph, device, command, targetKind, output, pipelineStencil);
             if (!made) {
                 return ResultType::Failure(made.Error());
             }
@@ -355,7 +354,7 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
 Result<const detail::UiMaterialBinding*>
 UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& device,
                                 const DrawCommand& command, UiMaterialTargetKind targetKind,
-                                graphics::PixelFormat format,
+                                const UiPipelineTarget& output,
                                 const UiPipelineStencil& stencil) noexcept {
     using ResultType = Result<const detail::UiMaterialBinding*>;
     auto made = graph.Arena().TryNew<detail::UiMaterialBinding>();
@@ -378,7 +377,7 @@ UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& de
     detail::UiMaterialGpuState* state = PrepareMaterialState(device, id, row);
     detail::UiMaterialPipeline* pipeline =
         state != nullptr ? PrepareMaterialPipeline(device, row, command.roundedBox, targetKind,
-                                                   format, command.noEncode, stencil)
+                                                   output, command.noEncode, stencil)
                          : nullptr;
     if (state == nullptr || pipeline == nullptr) {
         // 원인은 만들기 쪽이 그 revision·키마다 한 번 Error로 남겼다.
@@ -592,18 +591,14 @@ UiLaneRenderer::PrepareMaterialState(graphics::Device& device, UiMaterialId id,
 detail::UiMaterialPipeline*
 UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMaterialRow& row,
                                         bool roundedBox, UiMaterialTargetKind targetKind,
-                                        graphics::PixelFormat format, bool noEncode,
+                                        const UiPipelineTarget& output, bool noEncode,
                                         const UiPipelineStencil& stencil) noexcept {
     detail::UiMaterialGpuCache& cache = *materialGpu_;
-    const detail::UiMaterialPipelineKey key{row.bundleId,
-                                            roundedBox ? UiMaterialShape::RoundedBox
-                                                       : UiMaterialShape::Default,
-                                            row.state.blendMode,
-                                            targetKind,
-                                            format,
-                                            detail::IsGammaTargetFormat(format) && !noEncode,
-                                            stencil.mode,
-                                            stencil.depthFormat};
+    const detail::UiMaterialPipelineKey key{
+        row.bundleId,        roundedBox ? UiMaterialShape::RoundedBox : UiMaterialShape::Default,
+        row.state.blendMode, targetKind,
+        output.format,       output.encodes && !noEncode,
+        stencil.mode,        stencil.depthFormat};
     for (detail::UiMaterialPipeline& entry : cache.pipelines) {
         if (entry.key == key) {
             return entry.failed ? nullptr : &entry;
