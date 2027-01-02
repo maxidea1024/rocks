@@ -515,6 +515,49 @@ internal static class CompileStoreTests
         Check(verified.RestoredActions == 0 && verified.CompileStore!.Verified == compiles && verified.CompileStore.Differences.Count == 0,
             "verify compiles and agrees: " + verified.CompileStore!.Summary(CompileStoreMode.Verify));
 
+        // 도는 중의 비교는 기록을 저장할 때마다, 그리고 멈췄을 때 그때까지의 수를 남긴다. 컴파일은 멈출 때까지 붙잡아 둔다.
+        using (var stop = new CancellationTokenSource())
+        {
+            int turns = 0;
+            TextWriter console = Console.Out;
+            var written = new StringWriter();
+            Console.SetOut(TextWriter.Synchronized(written));
+            try
+            {
+                await new NativeBuildEngine().BuildAsync(first.Another("modes stopped").Request with
+                {
+                    CompileStore = new(store, CompileStoreMode.Verify),
+                    RunProcess = async (_, token) =>
+                    {
+                        await Task.Delay(Timeout.Infinite, token);
+                        throw new InvalidOperationException("a held compile must be cancelled");
+                    },
+                    Checkpoints = new CheckpointSchedule(token =>
+                    {
+                        if (turns++ == 0)
+                        {
+                            return Task.CompletedTask;
+                        }
+
+                        stop.Cancel();
+                        return Task.Delay(Timeout.Infinite, token);
+                    })
+                }, stop.Token);
+                Check(false, "the build must stop");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            finally
+            {
+                Console.SetOut(console);
+            }
+
+            string[] lines = written.ToString().Split('\n');
+            Check(lines.Count(line => line.StartsWith("So far: Compile store (verify): ", StringComparison.Ordinal)) == 1, "a running verify build reports its counts: " + written);
+            Check(lines.Count(line => line.StartsWith("Compile store (verify): ", StringComparison.Ordinal)) == 1, "a stopped verify build reports its counts: " + written);
+        }
+
         // 항목 하나가 다른 출력을 가리키게 한다. 해시는 모두 맞으므로 견주어 봐야만 안다.
         var layout = new StoreLayout(store);
         string[] paths = Directory.GetFiles(Path.Combine(layout.Root, "entries"), "*", SearchOption.AllDirectories);

@@ -116,7 +116,7 @@ action 하나의 판정 순서(`NativeBuildEngine`·`Executor`):
 
 - PCH action은 저장소를 쓰지 않으므로 계획대로 지역에서 만든다. 소비 TU가 모두 저장소에서 왔으면 PCH를 만들 필요가 없지만, 지금은 PCH가 소비 TU보다 먼저 돈다. "소비자가 실행될 때만 PCH를 만든다"는 후속 개선이다(BR18).
 - 빌드 증거(`build-evidence.json`)의 원본 안정 검사(빌드 전후 원본 digest가 다르면 종료 1)는 그대로다. 저장소는 원본 트리에 쓰지 않고, 받은 출력도 지역 의존 검증을 거친다.
-- 방식(`ROCKS_COMPILE_STORE` 또는 `--compile-store`): `off`(기본), `read`(받기만), `on`, `verify`(받을 것이 있어도 컴파일하고 출력 해시를 견준다. 다르면 표준 오류로 알린다). 라이브러리(`NativeBuildRequest.CompileStore`)의 기본은 늘 쓰지 않음이고 환경 변수는 빌드 CLI만 읽는다 — 시험이 사용자의 저장소를 건드리지 않는다.
+- 방식(`ROCKS_COMPILE_STORE` 또는 `--compile-store`): `off`(기본), `read`(받기만), `on`, `verify`(받을 것이 있어도 컴파일하고 출력 해시를 견준다. 다르면 표준 오류로 알린다. 도는 중에도 기록을 저장할 때마다, 그리고 멈췄을 때 그때까지 견준 수를 적는다). 라이브러리(`NativeBuildRequest.CompileStore`)의 기본은 늘 쓰지 않음이고 환경 변수는 빌드 CLI만 읽는다 — 시험이 사용자의 저장소를 건드리지 않는다.
 - 요약: `Native build: PASS; executed=…; cached=…; restored=…`와 `Compile store (on): restored=… (… MiB, … s over all slots); missed=… (no entry …, changed file …, changed include …); published=…`. 액션 보고에는 받은 액션에 `Restored`가 있다.
 
 ### 3.6 동시성·손상·정리

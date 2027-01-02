@@ -239,6 +239,15 @@ internal sealed class CompileStoreSession
         }
     }
 
+    /// <summary>
+    /// 도는 중의 알림에 지금까지의 수를 한 줄 덧붙인다(<see cref="CompileStoreMode.Verify"/>에서만). 강제로 꺼진 빌드에도 그때까지 견준 수가 로그에 남는다.
+    /// </summary>
+    public Action<string> WithProgress(Action<string> write) => settings.Mode != CompileStoreMode.Verify ? write : line =>
+    {
+        write(line);
+        write("So far: " + Report.Summary(settings.Mode));
+    };
+
     /// <summary>결과를 한 줄로 알린다. 저장소와 다른 출력은 표준 오류로 알린다.</summary>
     public void Announce()
     {
