@@ -47,10 +47,15 @@ Result<void> NetStepSubsystem::Initialize(World& world) noexcept {
         return staged;
     }
 
-    return world.SetEngineStage(EngineStage::NetStepEnd, &RunCapture, this);
+    if (auto staged = world.SetEngineStage(EngineStage::NetStepEnd, &RunCapture, this); !staged) {
+        return staged;
+    }
+
+    return world.SetEngineStage(EngineStage::StepView, &RunView, this);
 }
 
 void NetStepSubsystem::Deinitialize(World& world) noexcept {
+    world.ClearEngineStage(EngineStage::StepView);
     world.ClearEngineStage(EngineStage::NetStepEnd);
     world.ClearEngineStage(EngineStage::StepSimulate);
     index_.Clear();
@@ -198,18 +203,21 @@ void NetStepSubsystem::Unregister(ObjectHandle object) noexcept {
     entry->removed = true;
     hasRemoved_ = true;
     (void)index_.Erase(object);
+    ReleaseView(*entry);
 }
 
 void NetStepSubsystem::Prune() noexcept {
-    bool mustDrop = hasRemoved_;
-    for (Entry& entry : entries_) {
+    // 되돌리는 동안 게임 코드가 등록을 바꿀 수 있으므로 번호로 돈다.
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        Entry& entry = entries_[at];
         if (!entry.removed && IsGone(*world_, entry.object, entry.actor)) {
             entry.removed = true;
-            mustDrop = true;
+            hasRemoved_ = true;
+            ReleaseView(entry);
         }
     }
 
-    if (!mustDrop) {
+    if (!hasRemoved_) {
         return;
     }
 
@@ -334,10 +342,18 @@ void NetStepSubsystem::StepRest(const NetStepContext& context) noexcept {
 void NetStepSubsystem::BeginRerun() noexcept {
     ++serial_;
     firstLateOrder_ = nextOrder_;
+    NoteStepBegin();
 }
 
 void NetStepSubsystem::BeginRepair(uint64 tick) noexcept {
     events_.BeginRepair(tick);
+    NoteTeleports();
+    for (Entry& entry : entries_) {
+        if (entry.shown) {
+            entry.shown->isRepaired = false;
+            entry.shown->hasRerun = false;
+        }
+    }
 }
 
 void NetStepSubsystem::TellCancelled(uint64 beforeTick) noexcept {
@@ -356,6 +372,7 @@ void NetStepSubsystem::TellCancelled(uint64 beforeTick) noexcept {
 
 void NetStepSubsystem::EndRepair(bool hasRerun) noexcept {
     events_.EndRepair(hasRerun);
+    CorrectViews();
     // 가장 새 tick의 일은 다음 스텝으로 밀렸을 수 있다. 그 스텝이 끝나면 알린다.
     TellCancelled(lastTick_);
     Array<NetEventLedger::Deferred> later = events_.TakeDeferred();
@@ -405,13 +422,28 @@ bool NetStepSubsystem::Capture(ObjectHandle object) noexcept {
 
 bool NetStepSubsystem::Restore(ObjectHandle object) noexcept {
     const Entry* entry = Find(object);
+    if (entry == nullptr) {
+        return false;
+    }
+
+    const ObjectHandle actor = entry->actor;
+    const Shown* const shown = entry->shown.Get();
+    const Optional<RootState> before = shown != nullptr ? ReadRoot(actor) : Optional<RootState>{};
+    if (shown != nullptr && events_.IsRepairing()) {
+        entry->shown->isRepaired = true;
+    }
+
     ++stepping_;
-    const bool called =
-        entry != nullptr &&
-        Call(
-            *entry, [](NetSteppable& steppable, void*) noexcept { steppable.RestoreState(); },
-            nullptr);
+    const bool called = Call(
+        *entry, [](NetSteppable& steppable, void*) noexcept { steppable.RestoreState(); }, nullptr);
     --stepping_;
+    // 그사이 등록이 풀렸을 수 있다.
+    entry = Find(object);
+    const Optional<RootState> after = before ? ReadRoot(actor) : Optional<RootState>{};
+    if (after && entry != nullptr && entry->shown.Get() == shown) {
+        entry->shown->teleports += after->teleports - before->teleports;
+    }
+
     return called;
 }
 
@@ -421,6 +453,7 @@ Result<void> NetStepSubsystem::RunSimulate(World&, const TickContext& context,
     self.Prune();
     ++self.serial_;
     self.firstLateOrder_ = self.nextOrder_;
+    self.NoteStepBegin();
     if (self.driver_ != nullptr) {
         self.driver_->RunStep(self, context);
     } else {
@@ -449,6 +482,7 @@ Result<void> NetStepSubsystem::RunCapture(World&, const TickContext& context, vo
         self.driver_->EndStep(self, context);
     }
 
+    self.NoteStepEnd();
     self.TellCancelled(self.lastTick_);
     return Result<void>::Success();
 }

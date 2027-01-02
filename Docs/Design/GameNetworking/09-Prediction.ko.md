@@ -135,7 +135,7 @@ public:
 시뮬레이션 상태와 화면에 그리는 transform을 나눈다. 충돌과 게임 로직은 시뮬레이션 상태를 쓴다.
 
 - **스텝 사이 보간**: 예측 객체의 화면 transform은 직전 tick과 지금 tick 상태를 frame의 보간 비율로 섞은 값이다(엔진 런타임 5장의 고정 스텝 보간 비율). 화면 frame rate가 tick rate와 달라도 매끄럽다.
-- **보정 offset**: 보정으로 시뮬레이션 위치가 움직이면 `offset = 보정 전 화면 위치 − 보정 후 시뮬레이션 위치`를 더해 화면은 제자리에 두고, offset을 반감기 `net.predict.smooth_half_life`(기본 50 ms)로 줄인다. offset이 `net.predict.teleport_distance`(기본 300 cm)를 넘으면 바로 놓는다.
+- **보정 offset**: 보정으로 시뮬레이션 위치가 움직여도 그린 것은 마지막으로 그린 자리에서 이어 간다. 그 차이를 반감기 `net.predict.smooth_half_life_ms`(기본 50 ms)로 줄인다. 차이가 `net.predict.teleport_distance`(기본 300 cm)와 0.25초에 가는 거리 가운데 큰 것을 넘으면 바로 놓는다. 자세한 것은 9.24절이다.
 - offset은 화면용 하위 트리(메시 컴포넌트의 상대 transform)에만 적용한다. 카메라는 화면 transform을 따라간다.
 - 서버는 이 단계가 없다.
 

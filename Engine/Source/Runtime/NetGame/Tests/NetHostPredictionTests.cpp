@@ -2,6 +2,7 @@
 #include "NetPlacementTestSupport.h"
 
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Gameplay/NetStepSubsystem.h>
 #include <NetGame/NetGameStats.h>
 #include <NetSocket/NetConditionSimulator.h>
@@ -184,7 +185,12 @@ public:
         MoveComponent(GetWorld(), RootComponent(), location);
     }
 
+    ObjectHandle ViewRoot() const noexcept override {
+        return body;
+    }
+
     Vec3d places[NoteCount];
+    ObjectHandle body;
     uint64 last = 0;
     bool isFrozen = false;
 };
@@ -601,6 +607,55 @@ TEST(NetHostPrediction_MovesItsOwnRoot) {
     games.Run(Second);
     CHECK(client.IsActorMovedByServer(mine));
     CHECK(IsNear(LocationOf(client, mine), LocationOf(server, actor), 0.1));
+}
+
+// 서버가 100 cm를 밀면 루트는 한 번에 가고, 그린 것은 이어서 따라간다. 반감기가 0이면 함께 간다.
+TEST(NetHostPrediction_DrawsACorrectionSmoothly) {
+    for (const bool isSmooth : {true, false}) {
+        SettingsTable settings;
+        settings.Set("net.predict.smooth_half_life_ms", isSmooth ? "50" : "0");
+        PredictionGames games(&settings.fixture.Context());
+        rules = &games.server.state;
+        World& server = *games.server.Current();
+        World& client = *games.client.Current();
+        const ObjectHandle actor =
+            SpawnReplicated<RootRunner>(games.server, ControllerAt(games.server, 0));
+        CHECK(games.server.Host().AddToPredictionGroup(actor));
+        REQUIRE(games.RunUntil([&]() noexcept { return !games.Remote(actor).IsNull(); }));
+        const ObjectHandle mine = games.Remote(actor);
+        const ObjectHandle root = RootOf(client, mine);
+        auto body = client.AddComponent<SceneComponent>(mine);
+        REQUIRE(body);
+        CHECK(client.With<SceneComponent>(
+            body.Value(), [&](SceneComponent& value) noexcept { CHECK(value.AttachTo(root)); }));
+        CHECK(client.With<RootRunner>(
+            mine, [&](RootRunner& value) noexcept { value.body = body.Value(); }));
+        games.Run(3 * Second);
+
+        const auto at = [&](ObjectHandle component) noexcept {
+            const auto found =
+                client.With<SceneComponent>(component, [](const SceneComponent& value) noexcept {
+                    return value.WorldLocation().x;
+                });
+            CHECK(found);
+            return found ? found.Value() : 0.0;
+        };
+        MoveComponent(server, RootOf(server, actor),
+                      LocationOf(server, actor) + Vec3d(100.0, 0.0, 0.0));
+        double rootJump = 0.0;
+        double bodyJump = 0.0;
+        for (uint32 frame = 0; frame < 2 * Second; ++frame) {
+            const double rootBefore = at(root);
+            const double bodyBefore = at(body.Value());
+            games.Run(1);
+            rootJump = math::Max(rootJump, at(root) - rootBefore);
+            bodyJump = math::Max(bodyJump, at(body.Value()) - bodyBefore);
+        }
+
+        CHECK(rootJump > 99.0);
+        CHECK(isSmooth ? bodyJump < 40.0 : bodyJump > 99.0);
+        CHECK(math::Abs(at(root) - at(body.Value())) < 0.2);
+    }
 }
 
 // 예측하는 상태가 한 패킷에 들지 않는 것은 서버만 돌린다.

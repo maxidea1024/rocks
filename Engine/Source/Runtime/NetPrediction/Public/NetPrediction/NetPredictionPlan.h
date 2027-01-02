@@ -12,6 +12,10 @@ struct NetPredictionSettings {
     uint32 maxResimTicks = 60;
     // 한 번 바로잡는 데 이보다 오래 걸리면 그만큼 다음 것을 건너뛴다. 0이면 건너뛰지 않는다.
     uint32 budgetMs = 4;
+    // 바로잡은 만큼 그린 것이 따라가는 시간이다. 이만큼마다 남은 거리가 반으로 준다.
+    uint32 smoothHalfLifeMs = 50;
+    // 이보다 멀리(cm) 바로잡으면 따라가지 않고 바로 놓는다.
+    double teleportDistance = 300.0;
 };
 
 // 지금까지 센 것이다.

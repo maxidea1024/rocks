@@ -180,6 +180,19 @@ public:
         return false;
     }
 
+    // 화면에 그리는 것을 모두 아래에 둔 component다. MovesRoot가 참이고 이것이 루트의 바로 아래면,
+    // 고정 스텝 사이와 예측을 바로잡은 뒤를 이 component가 매끄럽게 움직인다. 메시와 카메라를 이
+    // 아래에 붙인다. null이면 그린 것이 고정 스텝마다 끊겨 움직인다. frame마다 묻는다.
+    //
+    // NetStep은 이 아래의 위치를 읽지 않는다. 서버에는 그 위치가 없다. 충돌도 이 아래에 두지
+    // 않는다. 상대 위치를 바꾸려면 NetStepSubsystem::SetViewBase를 부른다.
+    //
+    // 사용 예:
+    //   ObjectHandle ViewRoot() const noexcept override { return body_; }
+    virtual ObjectHandle ViewRoot() const noexcept {
+        return {};
+    }
+
     // 실제 상태를 Predicted 필드에 옮긴다. 스텝의 끝, 물리가 돈 뒤에 불린다.
     virtual void CaptureState() noexcept {
     }

@@ -124,7 +124,7 @@ public:
     virtual void CaptureState() noexcept {}                               // 실제 상태 → Predicted 필드
     virtual void RestoreState() noexcept {}                               // Predicted 필드 → 실제 상태
     virtual bool MovesRoot() const noexcept { return false; }
-    virtual SceneComponent* ViewRoot() noexcept { return nullptr; }       // 9.24절
+    virtual ObjectHandle ViewRoot() const noexcept { return {}; }        // 9.24절
     virtual void OnPredictionCancelled(NetEventKey key) noexcept {}
     // Predicted Array<uint8> 필드가 서버의 것과 같다고 볼지다. field는 그 필드의 이름이다.
     virtual bool IsSameState(StringView field, Span<const uint8> ours, Span<const uint8> theirs) const noexcept;
@@ -255,12 +255,18 @@ struct NetStepContext {
 
 지금 엔진에는 시뮬레이션의 위치와 그리는 위치가 나뉘어 있지 않다. 그리는 쪽을 따로 만들지 않고, **루트 아래의 component 하나를 옮긴다.**
 
-- `ViewRoot()`가 그 component다. 메시와 카메라 팔을 그 아래에 붙인다. 카메라를 루트에 붙이면 144 Hz 화면에서 60 Hz로 끊겨 움직인다. 없으면 매끄럽게 하지 않는다.
-- `StepView`에서 frame마다 한 번: 앞 tick과 지금 tick의 루트 위치를 `StepPlan::interpolationAlpha`로 섞고, 보정의 나머지(offset)를 더한 월드 위치가 되게 그 component의 상대 위치를 놓는다. 처음의 상대 위치는 적어 두었다가 곱한다. 게임이 상대 위치를 바꾸면(웅크림) `SetViewBase`로 알린다. 앞 tick이 없으면 지금 tick을 쓴다.
+- `ViewRoot()`가 그 component의 핸들을 준다. 루트를 옮기는 객체(`MovesRoot`)의 것만 쓴다. 메시와 카메라 팔을 그 아래에 붙인다. 카메라를 루트에 붙이면 144 Hz 화면에서 60 Hz로 끊겨 움직인다. null이면 매끄럽게 하지 않는다.
+- **루트의 바로 아래여야 한다.** socket이나 앵커(프리팹 인스턴스의 최상위)가 있거나, 절대 플래그를 켰거나, 서버가 배치를 정하거나, 옮길 수 없는 component면 경고를 한 번 남기고 쓰지 않는다. 충돌을 켠 것을 그 아래에 두지 않는다. 그리는 자리는 시뮬레이션의 자리와 다르다.
+- `NetStepSubsystem`이 `StepView`에서 frame마다 한 번: 앞 tick과 지금 tick의 루트 위치를 `StepPlan::interpolationAlpha`로 섞고, 보정의 나머지(offset)를 더한 월드 위치가 되게 그 component의 상대 위치를 놓는다. 처음의 상대 위치는 적어 두었다가 곱한다. 게임이 상대 위치를 바꾸면(웅크림) `SetViewBase`로 알린다. 등록을 풀거나 객체가 꺼지면 적어 둔 상대 위치로 되돌린다.
+- **앞 tick의 위치**는 마지막 고정 스텝이 시작할 때의 루트 위치다. 객체의 차례가 아니라 스텝의 처음이라, 앞서 돈 다른 객체가 민 것도 매끄럽다. 그 스텝에서 순간이동했거나 스텝 밖에서 루트가 움직였으면 섞지 않고 지금 위치를 쓴다.
+- 클라이언트의 시계가 tick을 건너뛰어 그만큼을 한꺼번에 돌리면 그린 것도 그만큼 바로 간다. 시각 자체가 뛴 것이라 숨기지 않는다.
+- 루트가 다른 것에 붙어 있는 동안에는 섞지도, 보정을 줄이지도 않는다. 그때는 부모를 따라 frame마다 움직인다.
 - 단독 실행에서도 돈다. 고정 스텝으로 움직이는 것은 네트워크가 없어도 사이를 메워야 한다. 전용 서버는 하지 않는다.
 - `NetStep`은 `ViewRoot` 아래의 것을 읽지 않는다. 서버에는 이 위치가 없다. 발사의 시작점도 시뮬레이션의 위치로 구한다.
-- **보정**: 지난 frame에 그린 위치와, 새 이력으로 **지난 frame의 alpha**를 써서 다시 구한 위치의 차이를 offset으로 둔다. 이번 frame의 alpha를 쓰면 보정이 없어도 차이가 난다. 위치와 회전을 함께 한다. 남아 있던 offset이 그 차이에 들어 있으므로 잇따른 보정이 따로 쌓이지 않는다.
-- offset은 `0.5^(지난 시간 / net.predict.smooth_half_life)`(기본 50 ms)로 줄인다. `net.predict.teleport_distance`(기본 300 cm)와 `속도 × 0.25초` 가운데 큰 것보다 멀거나 순간이동 횟수가 바뀌었으면 바로 놓는다.
+- **보정**: 지난 frame에 그린 위치와, 새 이력으로 **지난 frame의 alpha**를 써서 다시 구한 위치의 차이를 offset으로 둔다. 이번 frame의 alpha를 쓰면 보정이 없어도 차이가 난다. 위치와 회전을 함께 한다. 남아 있던 offset이 그 차이에 들어 있으므로 잇따른 보정이 따로 쌓이지 않는다. 다시 돌리지 않고 놓기만 했으면 앞 tick도 놓은 자리로 본다.
+- offset은 `0.5^(지난 시간 / net.predict.smooth_half_life_ms)`(기본 50 ms, 0이면 바로 놓음)로 줄인다. 시간은 배율과 멈춤을 타지 않는 실제 시간이다. 차이가 `net.predict.teleport_distance`(기본 300 cm)와 `루트의 속도 × 0.25초` 가운데 큰 것보다 멀거나, 스텝 안이든 밖이든 순간이동했으면 offset을 버린다.
+- 순간이동은 `SceneComponent::TeleportCount`로 안다. `RestoreState`가 순간이동으로 놓은 것과 다시 돌 때의 순간이동은 새것으로 보지 않는다.
+- 계산은 World를 모르는 `NetStepView`에 둔다.
 
 ## 9.25 관찰 객체
 

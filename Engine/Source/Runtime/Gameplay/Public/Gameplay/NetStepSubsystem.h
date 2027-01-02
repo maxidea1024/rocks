@@ -2,7 +2,11 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Optional.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/TypeKey.h>
+#include <Gameplay/NetStepView.h>
 #include <Gameplay/NetSteppable.h>
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectHandle.h>
@@ -90,6 +94,21 @@ public:
         }
     }
 
+    // object의 ViewRoot가 루트 아래에서 쉬는 자리를 바꾼다. 웅크려 메시를 내릴 때처럼 쓴다. 그
+    // component의 상대 변환을 직접 바꾸면 다음 frame에 덮인다. 오류: 등록하지 않았거나 ViewRoot가
+    // 없거나 object가 꺼졌으면 NotFound, base가 유효하지 않으면 InvalidArgument.
+    //
+    // 사용 예:
+    //   Transform crouched = standing;
+    //   crouched.translation.z += 40.0;
+    //   (void)steps.SetViewBase(Handle(), crouched);
+    Result<void> SetViewBase(ObjectHandle object, const Transform& base) noexcept;
+
+    // 바로잡은 예측을 그린 것이 따라가는 방식이다. 세션이 정한다.
+    void SetViewSettings(const NetViewSettings& settings) noexcept {
+        viewSettings_ = settings;
+    }
+
     // null이면 단독 실행이다. driver는 이 World보다 오래 살거나 먼저 뗀다.
     // 바꾸면 tick의 뜻이 달라지므로 Once의 기록을 비운다.
     void SetDriver(NetStepDriver* driver) noexcept {
@@ -146,6 +165,27 @@ private:
 
     static constexpr uint32 NoEntry = 0xFFFF'FFFF;
 
+    // ViewRoot를 둔 객체의 화면 자리다. 첫 StepView에서 만든다.
+    struct Shown {
+        NetStepView view;
+        ObjectHandle component;
+        ObjectHandle root; // component의 부모다
+        Transform base;    // 게임이 정한 상대 변환이다
+        // 마지막으로 센 루트의 순간이동이다. RestoreState의 것은 더해 두어 새것으로 보이지 않는다.
+        uint32 teleports = 0;
+        bool hasTeleported = false; // 마지막으로 그린 뒤에 순간이동했다
+        bool isRepaired = false;    // 지금 바로잡는 객체다
+        bool hasRerun = false;      // 바로잡으며 다시 돌았다
+    };
+
+    struct RootState {
+        NetViewPlace place;
+        Vec3d scale{};
+        double speed = 0.0;
+        uint32 teleports = 0;
+        bool isAttached = false;
+    };
+
     struct Entry {
         ObjectHandle object;
         ObjectHandle actor;
@@ -156,6 +196,8 @@ private:
         uint64 order = 0;   // 등록한 차례다
         uint64 ranStep = 0; // 마지막으로 돈 스텝의 serial_이다
         uint32 nextOfActor = NoEntry;
+        UniquePtr<Shown> shown;
+        ObjectHandle refusedView; // 쓸 수 없다고 알린 ViewRoot다
         bool movesRoot = false;
         bool removed = false;
     };
@@ -168,6 +210,7 @@ private:
 
     static Result<void> RunSimulate(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunCapture(World& world, const TickContext& context, void* user) noexcept;
+    static Result<void> RunView(World& world, const TickContext& context, void* user) noexcept;
 
     Result<void> Add(ObjectHandle object, NetInputType input, bool movesRoot, Visit visit) noexcept;
     bool IsRootSimulated(ObjectHandle actor) const noexcept;
@@ -180,6 +223,26 @@ private:
     // 이 스텝에 아직 돌지 않았고, 이 스텝이 시작하기 앞에 등록했다.
     bool IsDue(const Entry& entry) const noexcept;
     bool RunEntry(uint32 at, const NetStepContext& context) noexcept;
+    // --- 화면 자리(NetStepSubsystemView.cpp) ---
+
+    Optional<RootState> ReadRoot(ObjectHandle actor) const noexcept;
+    ObjectHandle AskViewRoot(const Entry& entry) noexcept;
+    // 아무것도 옮기기 전이다. 스텝의 처음과 다시 돌릴 tick의 처음에 부른다.
+    void NoteStepBegin() noexcept;
+    // 지금까지의 순간이동을 적어 둔다.
+    void NoteTeleports() noexcept;
+    // 고정 스텝의 끝이다.
+    void NoteStepEnd() noexcept;
+    // 바로잡은 객체가 모두 새 자리에 왔다.
+    void CorrectViews() noexcept;
+    void UpdateView(uint32 at, double alpha, double elapsedSeconds) noexcept;
+    // component가 root의 바로 아래에 있고 옮겨도 되는지다. 되면 상대 변환을 준다.
+    Optional<Transform> ReadView(ObjectHandle component, ObjectHandle root) const noexcept;
+    // 쓰는 동안 게임 코드가 돌아 entries_와 Shown이 바뀔 수 있다.
+    void WriteView(ObjectHandle component, ObjectHandle root, const Transform& relative) noexcept;
+    // 그린 자리를 거두고 게임이 정한 상대 변환으로 되돌린다.
+    void ReleaseView(Entry& entry) noexcept;
+
     // beforeTick 앞에서 일어나지 않은 것으로 밝혀진 일을 객체에 알린다.
     void TellCancelled(uint64 beforeTick) noexcept;
     // 풀렸거나 객체가 사라진 것을 뺀다. 스텝의 처음에만 부르므로 도는 동안 자리가 바뀌지 않는다.
@@ -195,6 +258,7 @@ private:
     uint64 firstLateOrder_ = 0;
     uint64 serial_ = 0;
     NetEventLedger events_;
+    NetViewSettings viewSettings_;
     uint64 lastTick_ = 0; // 마지막으로 처음 돈(FirstRun) tick이다
     uint32 stepping_ = 0;
     bool hasRemoved_ = false;

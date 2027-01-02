@@ -223,6 +223,19 @@ constinit CVar<int32> PredictBudgetVar =
               "check of the next states in proportion, at most 4. 0 never skips.")
         .Range(0, 1'000)
         .Clamp();
+constinit CVar<int32> PredictSmoothHalfLifeVar =
+    cvar::Var("net.predict.smooth_half_life_ms",
+              static_cast<int32>(Defaults.prediction.smoothHalfLifeMs))
+        .Help("Milliseconds in which half of the distance between what is drawn and a corrected "
+              "prediction goes away. 0 draws the corrected place at once.")
+        .Range(0, 1'000)
+        .Clamp();
+constinit CVar<double> PredictTeleportVar =
+    cvar::Var("net.predict.teleport_distance", Defaults.prediction.teleportDistance)
+        .Help("Centimeters. A correction that moves an object farther than this, and farther than "
+              "it travels in a quarter of a second, is drawn at once.")
+        .Range(0.0, 1'000'000.0)
+        .Clamp();
 constinit CVar<double> InterestCellSizeVar =
     cvar::Var("net.interest.cell_size", Defaults.interest.cellSize)
         .Help("Size in centimeters of the grid cells a server sorts replicated actors into. A "
@@ -366,10 +379,10 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     }
 
     if (registered) {
-        registered = context.Register(ClockMarginVar, ClockMaxSpeedupVar, ClockMaxSlowdownVar,
-                                      ClockJumpTicksVar, ClockWindowVar, ClockIntervalVar,
-                                      InputRedundancyVar, InputMaxRepeatVar, PredictMaxResimVar,
-                                      PredictBudgetVar);
+        registered = context.Register(
+            ClockMarginVar, ClockMaxSpeedupVar, ClockMaxSlowdownVar, ClockJumpTicksVar,
+            ClockWindowVar, ClockIntervalVar, InputRedundancyVar, InputMaxRepeatVar,
+            PredictMaxResimVar, PredictBudgetVar, PredictSmoothHalfLifeVar, PredictTeleportVar);
     }
 
     if (!registered) {
@@ -493,6 +506,8 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.ticks.maxRepeat = static_cast<uint32>(InputMaxRepeatVar.Get());
     settings.prediction.maxResimTicks = static_cast<uint32>(PredictMaxResimVar.Get());
     settings.prediction.budgetMs = static_cast<uint32>(PredictBudgetVar.Get());
+    settings.prediction.smoothHalfLifeMs = static_cast<uint32>(PredictSmoothHalfLifeVar.Get());
+    settings.prediction.teleportDistance = PredictTeleportVar.Get();
     return settings;
 }
 
