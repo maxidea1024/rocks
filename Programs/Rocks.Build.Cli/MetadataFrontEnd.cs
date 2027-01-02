@@ -6,7 +6,8 @@ namespace Rocks.Build.Cli;
 /// <item><see cref="Clang"/>: clang AST JSON과 탐침(지금까지의 앞단).</item>
 /// <item><see cref="Header"/>: 리플렉션 헤더만 읽는 새 앞단(UHT식 — clang 실행 없음).</item>
 /// <item><see cref="Shadow"/>: clang 앞단의 출력을 게시하고, 같은 모듈을 새 앞단으로 한 번 더 돌려 생성물·descriptor·binding schema·inventory를 byte 단위로
-/// 대조한다. 다르면 빌드가 실패한다(검증 체인이 clang 검사와 두 앞단 일치를 함께 본다).</item>
+/// 대조한다. 다르면 빌드가 실패한다(검증 체인이 clang 검사와 두 앞단 일치를 함께 본다). <c>shadow:&lt;git 리비전&gt;</c>이면 그 리비전과 갈라진 뒤로 리플렉션 헤더나 ID 명세가
+/// 바뀐 모듈만 그렇게 하고, 나머지는 <see cref="Header"/>로 돈다(HP5c).</item>
 /// </list>
 /// </summary>
 public enum MetadataFrontEnd
@@ -32,6 +33,29 @@ public static class MetadataFrontEnds
     /// </summary>
     public const MetadataFrontEnd VerificationDefault = MetadataFrontEnd.Shadow;
 
+    private const string ShadowSincePrefix = "shadow:";
+
+    /// <summary>
+    /// 바뀐 모듈만 대조하라는 값(<c>shadow:&lt;git 리비전&gt;</c>)의 리비전이다. 그 형식이 아니면 null이다. 예: <c>shadow:origin/main</c>은 <c>origin/main</c>이다.
+    /// </summary>
+    public static string? ShadowSince(string? value) => value is not null && value.StartsWith(ShadowSincePrefix, StringComparison.Ordinal) && value.Length > ShadowSincePrefix.Length
+        ? value[ShadowSincePrefix.Length..] : null;
+
+    /// <summary>바뀐 파일에 리플렉션 헤더나 ID 명세가 든 모듈의 이름이다(modules의 순서).</summary>
+    public static IReadOnlyList<string> ChangedModules(IEnumerable<MetadataModule> modules, IReadOnlySet<string> changed) =>
+        [.. modules.Where(module => module.Headers.Select(header => header.Path).Append(module.Manifest).Any(path => changed.Contains(Path.GetFullPath(path))))
+            .Select(module => module.Name)];
+
+    /// <summary>
+    /// changed에 들지 않으면서 그 가운데 하나에 직접 기대는 모듈의 이름이다(modules의 순서). 바뀐 타입을 자기 리플렉션 헤더에서 쓰면 출력이 달라질 수 있는 모듈이다.
+    /// dependencies는 모듈의 직접 의존이다.
+    /// </summary>
+    public static IReadOnlyList<string> Dependents(IEnumerable<MetadataModule> modules, IReadOnlyList<string> changed, Func<string, IEnumerable<string>> dependencies)
+    {
+        var names = changed.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. modules.Select(module => module.Name).Where(name => !names.Contains(name) && dependencies(name).Any(names.Contains))];
+    }
+
     /// <summary>환경 변수의 모드다(없으면 fallback). 모르는 값은 조용히 넘기지 않고 거부한다.</summary>
     /// <exception cref="InvalidOperationException">값이 clang·header·shadow가 아니다.</exception>
     public static MetadataFrontEnd FromEnvironment(MetadataFrontEnd fallback = Default) => Parse(Environment.GetEnvironmentVariable(Variable), fallback);
@@ -44,7 +68,8 @@ public static class MetadataFrontEnds
         "clang" => MetadataFrontEnd.Clang,
         "header" => MetadataFrontEnd.Header,
         "shadow" => MetadataFrontEnd.Shadow,
-        _ => throw new InvalidOperationException($"{Variable}='{value}' is not a metadata front end; use clang, header or shadow " +
+        _ when ShadowSince(value) is not null => MetadataFrontEnd.Shadow,
+        _ => throw new InvalidOperationException($"{Variable}='{value}' is not a metadata front end; use clang, header, shadow or shadow:<git revision> " +
             "(Docs/Design/ReflectionHeaderParser.ko.md HP5).")
     };
 
