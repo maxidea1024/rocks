@@ -496,6 +496,23 @@ Result<BufferHandle> GlesDevice::CreateBuffer(const BufferDesc& desc,
     return Result<BufferHandle>::Success(BufferHandle{added.Value()});
 }
 
+// ES에는 버퍼를 0으로 채우는 명령이 없고, 자료 없이 만든 내용은 정해져 있지 않다.
+Result<BufferHandle> GlesDevice::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 새 원소는 0이다. 장치 한도보다 큰 메모리는 잡지 않는다(오류는 CreateBuffer가 낸다).
+    Array<uint8> zeros(allocator_);
+    if (desc.size <= caps_.limits.bufferBytes) {
+        if (auto sized = zeros.TryResize(static_cast<usize>(desc.size)); !sized) {
+            return Result<BufferHandle>::Failure(sized.Error());
+        }
+    }
+
+    return CreateBuffer(desc, zeros.View());
+}
+
 PixelFormatCaps GlesDevice::GetPixelFormatCaps(PixelFormat format) const noexcept {
     // 장치 생성 때 대응 표(GlesFormats.cpp)와 확장으로 채운 표다(Docs/Design/PixelFormat 7·8.6절).
     const auto number = static_cast<uint32>(format);
@@ -825,6 +842,7 @@ Result<PipelineHandle> GlesDevice::CreatePipeline(const PipelineDesc& desc) noex
         return Result<PipelineHandle>::Failure(owner.Error());
     }
 
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidatePipelineDesc(desc)) {
         Diagnostic message;
         message.Text("pipeline description breaks the pipeline rules");
@@ -1301,13 +1319,13 @@ Result<void> GlesDevice::Fail(const char* message) noexcept {
 
     // 실패는 호출자가 결과로 받는다. 로그는 결정하는 쪽이 남기고(LoggingSystem 13절), 장치는
     // present 실패와 장치 손실만 직접 남긴다.
-    auto assigned = lastError_.TryAssign(text.View());
+    auto assigned = ErrorText().TryAssign(text.View());
     (void)assigned;
     return Result<void>::Failure(ErrorCode::DependencyFailed);
 }
 
 Result<void> GlesDevice::Reject(const Diagnostic& message, ErrorCode error) noexcept {
-    auto assigned = lastError_.TryAssign(message.View());
+    auto assigned = ErrorText().TryAssign(message.View());
     (void)assigned;
     return Result<void>::Failure(error);
 }
@@ -1535,7 +1553,7 @@ GLuint GlesDevice::CreateColorFramebuffer(GLuint texture, GLenum target) noexcep
         gl_.DeleteFramebuffers(1, &framebuffer);
         Diagnostic message;
         message.Text("framebuffer status ").Hex(status);
-        auto assigned = lastError_.TryAssign(message.View());
+        auto assigned = ErrorText().TryAssign(message.View());
         (void)assigned;
         return 0;
     }
@@ -1698,6 +1716,7 @@ Result<void> GlesDevice::UploadImages(const TextureRecord& record, GLenum target
 }
 
 Result<ShaderHandle> GlesDevice::CreateShader(const ShaderCodeDesc& desc) noexcept {
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     const char* reason = "";
     auto created = shaders_.Create(desc, ShaderCodeKind::Essl, &reason);
     if (!created && created.Error() == ErrorCode::InvalidArgument) {
@@ -1873,7 +1892,7 @@ void GlesDevice::StoreLog(GLuint object, bool shader) noexcept {
 
     // 셰이더 컴파일 실패 로그는 파이프라인 생성을 결정하는 쪽이 이 LastError로 남긴다(LoggingSystem
     // 13절).
-    auto assigned = lastError_.TryAssign(StringView(log, static_cast<usize>(written)));
+    auto assigned = ErrorText().TryAssign(StringView(log, static_cast<usize>(written)));
     (void)assigned;
 }
 

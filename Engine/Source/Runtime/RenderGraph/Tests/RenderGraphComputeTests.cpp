@@ -129,6 +129,65 @@ graphics::BufferViewDesc StructureView() noexcept {
 
 } // namespace
 
+// 기록 함수는 그 pass가 선언한 자원과 view만 얻는다. 선언이 많아도, 번호가 64를 넘어도, 그 pass를
+// 넣은 뒤에 만든 자원이어도 같다.
+TEST(RenderGraph_PassesFindOnlyTheirDeclaredResources) {
+    constexpr uint32 BufferCount = 128;
+    GraphBench bench;
+    uint32 wrong = 0;
+    uint32 checked = 0;
+    {
+        RenderGraph graph(bench.Next());
+        GraphBuffer buffers[BufferCount];
+        GraphBufferView views[BufferCount];
+        GraphPassAccesses odd(graph);
+        GraphPassAccesses even(graph);
+        for (uint32 index = 0; index < BufferCount; ++index) {
+            auto buffer = graph.CreateBuffer(ItemsDesc(), "Item");
+            REQUIRE(buffer);
+            auto view = graph.CreateBufferView(
+                buffer.Value(), ViewOf(BufferViewKind::Structured, ViewAccess::ReadWrite));
+            REQUIRE(view);
+            buffers[index] = buffer.Value();
+            views[index] = view.Value();
+            // 같은 접근을 두 번 선언해도 하나로 합친다.
+            GraphPassAccesses& accesses = index % 2 == 0 ? even : odd;
+            accesses.BufferView(view.Value(), ResourceAccess::UavCompute)
+                .Buffer(buffer.Value(), ResourceAccess::UavCompute);
+        }
+
+        GraphBuffer late;
+        const auto check = [&](uint32 remainder) noexcept {
+            return [&, remainder](GraphPassContext& pass) noexcept {
+                for (uint32 index = 0; index < BufferCount; ++index) {
+                    const bool expected = index % 2 == remainder;
+                    wrong += pass.Buffer(buffers[index]).IsNull() == expected ? 1u : 0u;
+                    wrong += pass.View(views[index]).IsNull() == expected ? 1u : 0u;
+                    ++checked;
+                }
+
+                wrong += pass.Buffer(late).IsNull() ? 0u : 1u;
+            };
+        };
+        REQUIRE(graph.AddPass(ItemsName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                              even, check(0)));
+        REQUIRE(graph.AddPass(ReadName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects, odd,
+                              check(1)));
+        auto added = graph.CreateBuffer(ItemsDesc(), "Late");
+        REQUIRE(added);
+        late = added.Value();
+        GraphPassAccesses last(graph);
+        last.Buffer(late, ResourceAccess::UavCompute);
+        REQUIRE(graph.AddPass(EmptyName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                              last, NoBind()));
+        REQUIRE(graph.Execute());
+    }
+
+    CHECK(wrong == 0);
+    CHECK(checked == BufferCount * 2);
+    CHECK(bench.device.ValidationErrorCount() == 0);
+}
+
 // 가속 구조: 이어지는 빌드 둘 사이에도 전이가 있고, 셰이더 파라미터의 가속 구조 멤버는 compute와
 // raster에서 모두 AccelerationStructureRead로 선언된다.
 TEST(RenderGraph_AccelerationStructuresTransitionBetweenBuildsAndReads) {

@@ -327,15 +327,25 @@ struct ShadowViewBatches {
 // 받는다.
 inline constexpr uint32 MaxPolyteShadowViews = 2048;
 
-// 변환이 그대로여도 프레임마다 그림자가 달라질 수 있는 물체인가다: skinned 인스턴스와 입자, 켜진
-// WPO 머티리얼 section이 있는 행(RenderScene::WorldOffsetActive), 화소의 모양이 달라지는
-// 행(RenderScene::AnimatesPixelShape), 거리에 따라 달라지는 인스턴스 묶음(DependsOnViewDistance —
-// 55.5절). row는 살아 있는 행이다.
+// 변환과 카메라가 그대로여도 프레임마다 그림자가 달라질 수 있는 물체인가다: skinned 인스턴스와
+// 입자, 켜진 WPO 머티리얼 section이 있는 행(RenderScene::WorldOffsetActive), 화소의 모양이 달라지는
+// 행(RenderScene::AnimatesPixelShape). row는 살아 있는 행이다. 가상 그림자의 층이 읽는다.
+ROCKS_RENDERER_API bool ShadowCasterAnimates(const RenderScene& scene, uint32 row) noexcept;
+
+// ShadowCasterAnimates이거나, 거리에 따라 달라지는 인스턴스 묶음(DependsOnViewDistance —
+// 55.5절)인가다. atlas의 그림자 캐시가 읽는다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept;
 
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
 // 후보 아님). RenderInstanceMovable이거나 ShadowCasterDeforms이면 참이다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
+
+// 그림자 하나에서 row에 쓸 크기 문턱이다. cachesStatic(정적 물체의 그림자를 저장해 두는 그림자)이면
+// 자주 움직이는 물체에만 threshold를 쓰고 나머지는 0(크기로 빼지 않음)이다. 정적 물체가 잠깐 움직임
+// 몫에 있는 동안(LOD가 바뀌는 중이거나 GPU 행을 기다리는 중)에도 0이다. 그래야 정적 몫으로 옮길 때
+// 그림자가 생겼다 사라지지 않는다. row는 살아 있는 행이다.
+ROCKS_RENDERER_API double ShadowCasterSizeThreshold(const RenderScene& scene, uint32 row,
+                                                    bool cachesStatic, double threshold) noexcept;
 
 // 자주 움직이는 물체로 보는 까닭이 RenderInstanceMovable 하나뿐인가다. Mobility를 바꾸면 그림자
 // 캐시에 들 수 있다(43.5h절). row는 살아 있는 행이다.
@@ -692,6 +702,13 @@ struct RenderViewResult {
 ROCKS_RENDERER_API bool ShadowCasterInDrawDistance(const Vec3d& origin,
                                                    const DrawDistanceRange& range,
                                                    Span<const RenderViewResult> views) noexcept;
+
+// 경계 구(origin, radius)가 그림자를 드리울 만큼 크게 보이는가다(Renderer 26.5절 — UE
+// r.Shadow.RadiusThreshold). views 가운데 하나라도 radius > threshold × 거리 × lodDistanceFactor면
+// 참이다. 직교 view는 거리로 작아지지 않아 늘 참이고, views가 비었거나 threshold가 0이어도 참이다.
+ROCKS_RENDERER_API bool ShadowCasterIsLargeEnough(const Vec3d& origin, double radius,
+                                                  double threshold,
+                                                  Span<const RenderViewResult> views) noexcept;
 
 // views 가운데 Polyte를 그리는 view가 있는가다(Docs/Design/Polyte PYD37). 여러 view가 함께 쓰는
 // 것(그림자, Radia 카드)의 모양을 화면의 표면과 맞추는 데 쓴다.

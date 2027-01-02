@@ -205,6 +205,43 @@ Result<void> GlesDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLev
     return Result<void>::Success();
 }
 
+Result<void> GlesDevice::UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                                BufferHandle source, uint64 sourceOffset,
+                                                uint64 size) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const BufferRecord* to = buffers_.Find(destination.slot);
+    const BufferRecord* from = buffers_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckBufferCopy(to->desc, destinationOffset, from->desc, sourceOffset, size);
+    if (!valid) {
+        return valid;
+    }
+
+    if (!MakeCurrentForResources()) {
+        return Fail("cannot make the OpenGL context current");
+    }
+
+    gl_.BindBuffer(GL_COPY_READ_BUFFER, from->buffer);
+    gl_.BindBuffer(GL_COPY_WRITE_BUFFER, to->buffer);
+    gl_.CopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER,
+                          static_cast<GLintptr>(sourceOffset),
+                          static_cast<GLintptr>(destinationOffset), static_cast<GLsizeiptr>(size));
+    gl_.BindBuffer(GL_COPY_READ_BUFFER, 0);
+    gl_.BindBuffer(GL_COPY_WRITE_BUFFER, 0);
+    return Result<void>::Success();
+}
+
 Result<void> GlesDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                          TextureHandle source, uint32 sourceMip,
                                          uint32 mipCount) noexcept {

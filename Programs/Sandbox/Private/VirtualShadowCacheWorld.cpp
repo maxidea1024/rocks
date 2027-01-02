@@ -53,6 +53,8 @@ constexpr double SlotScale = 0.4;
 constexpr double GroupEndDistance = 1065.0;
 // 렌더러가 거리를 재는 점(bounds 원점)과 여기서 재는 점(인스턴스 원점)의 차이보다 넉넉하다.
 constexpr double GroupDistanceSlack = 60.0;
+// 묶음을 다시 그리게 할 때 거리에 더하는 값이다. 여유 안이라 그리는 자리는 그대로다.
+constexpr double GroupDistanceNudge = 0.5;
 // 처음 자리에서는 WPO가 켜져 있고 LeaveOffsetRange에서는 꺼진다.
 constexpr double OffsetDisableDistance = 2500.0;
 
@@ -216,7 +218,12 @@ VirtualShadowCacheFrame VirtualShadowCacheWorld::Advance() noexcept {
     const bool isLastStep = step_ + 1 == StageFrames(part_, stage_);
     frame.checksFresh =
         isLastStep && (stage_ == Stage::RestAfterScript || stage_ == Stage::RestAfterRandom);
-    frame.compares = !CrossesGroupDistance();
+    // 경계를 지난 것만으로는 그려 둔 페이지를 버리지 않는다(4.1절). 거리를 조금 바꿔 이 프레임에
+    // 다시 그리게 한다. 그러면 모든 프레임을 견줄 수 있다.
+    if (CrossesGroupDistance()) {
+        state_.widensGroup = !state_.widensGroup;
+    }
+
     frame.looksAway = cameraYaw_ == AwayYaw;
 
     render::ViewDesc& view = frame.view;
@@ -741,14 +748,15 @@ void VirtualShadowCacheWorld::CollectGroup(const State* before,
         ++count;
     }
 
-    if (count == 0) {
+    if (count == 0 && before->widensGroup == state_.widensGroup) {
         return;
     }
 
     render::RenderInstanceGroupUpdate& update = out.group;
     update.id = render::RenderInstanceId{SlotHandle{static_cast<uint32>(index), group.generation}};
     update.values.slotCount = VirtualShadowCacheSlots;
-    update.values.fadeEndDistance = static_cast<float>(GroupEndDistance);
+    update.values.fadeEndDistance =
+        static_cast<float>(GroupEndDistance + (state_.widensGroup ? GroupDistanceNudge : 0.0));
     update.transformSlots = Span<const uint32>(out.slots, count);
     update.transforms = Span<const render::RenderInstanceMatrix>(out.slotTransforms, count);
     update.transformFlags = Span<const uint8>(out.slotFlags, count);

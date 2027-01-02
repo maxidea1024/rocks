@@ -17,6 +17,7 @@
 #include <RendererShaders/VirtualShadowShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualShadowShaderTypes.h>
 #include <Shared/VirtualShadowPageLayout.h>
+#include <TraceCapture/TraceCounter.h>
 
 #include "EngineComputeDispatch.h"
 #include "OwnedBuffer.h"
@@ -45,6 +46,25 @@ TraceScopeName PreparePassName("Renderer.VirtualShadowPreparePages");
 TraceScopeName InitPassName("Renderer.VirtualShadowInitPages");
 TraceScopeName MergePassName("Renderer.VirtualShadowMergePages");
 TraceScopeName StatsPassName("Renderer.VirtualShadowStats");
+
+// Trace의 수다(Docs/Design/VirtualShadows 13.6절). GPU가 센 것은 몇 프레임 뒤에 오므로 센 프레임의
+// 번호를 함께 낸다. 그 번호를 프레임의 번호와 견주어 느린 프레임의 수를 찾는다.
+TraceCounter FrameCounter{"virtual_shadow.frame", TraceCounterKind::Integer,
+                          TraceCounterUnit::Count, TraceCounterMode::Always};
+TraceCounter InvalidationCounter{"virtual_shadow.invalidations", TraceCounterKind::Integer,
+                                 TraceCounterUnit::Count, TraceCounterMode::Always};
+TraceCounter StatsFrameCounter{"virtual_shadow.stats.frame", TraceCounterKind::Integer,
+                               TraceCounterUnit::Count, TraceCounterMode::Always};
+TraceCounter UsedPagesCounter{"virtual_shadow.stats.used_pages", TraceCounterKind::Integer,
+                              TraceCounterUnit::Count, TraceCounterMode::Always};
+TraceCounter NewPagesCounter{"virtual_shadow.stats.new_pages", TraceCounterKind::Integer,
+                             TraceCounterUnit::Count, TraceCounterMode::Always};
+TraceCounter InitializedPagesCounter{"virtual_shadow.stats.initialized_pages",
+                                     TraceCounterKind::Integer, TraceCounterUnit::Count,
+                                     TraceCounterMode::Always};
+TraceCounter FailedRequestsCounter{"virtual_shadow.stats.failed_requests",
+                                   TraceCounterKind::Integer, TraceCounterUnit::Count,
+                                   TraceCounterMode::Always};
 
 constexpr char RecordsLabel[] = "VirtualShadowRecords";
 constexpr char OrderLabel[] = "VirtualShadowOrder";
@@ -353,6 +373,11 @@ void VirtualShadowPagesGpu::ReadStats(const StatsBoardInfo& info,
     }
 
     stats_ = stats;
+    virtual_shadow_pages_gpu::StatsFrameCounter.Set(stats.frame);
+    virtual_shadow_pages_gpu::UsedPagesCounter.Set(stats.usedPages);
+    virtual_shadow_pages_gpu::NewPagesCounter.Set(stats.newPages);
+    virtual_shadow_pages_gpu::InitializedPagesCounter.Set(stats.initializedPages);
+    virtual_shadow_pages_gpu::FailedRequestsCounter.Set(stats.failedRequests);
     // 해상도를 낮출 수 있는 동안은 몇 프레임 안에 스스로 풀린다.
     const bool full = stats.failedRequests != 0;
     if (full && !overflowReported_ && stats.poolBias >= VirtualShadowMaxPoolBias) {
@@ -485,6 +510,8 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    FrameCounter.Set(inputs.frame);
+    InvalidationCounter.Set(static_cast<int64>(inputs.invalidations.Size()));
     // 맵을 옮기는 표는 바로 앞 목록에서 잰 것이다. 건너뛴 목록이 있으면 지난 페이지를 옮길 수 없다.
     reset_ = !complete_ || inputs.poolPages != poolPages_ ||
              inputs.maps->Serial() != lastSerial_ + 1 ||

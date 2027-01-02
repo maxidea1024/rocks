@@ -776,6 +776,21 @@ ContentHash ShaderLibraryView::CodeHash(uint32 codeIndex) const noexcept {
                       static_cast<usize>(codeIndex) * ShaderLibraryCodeStride + CodeShaAt);
 }
 
+bool ShaderLibraryView::ContainsCode(const ContentHash& hash) const noexcept {
+    uint32 low = 0;
+    uint32 high = codeCount_;
+    while (low < high) {
+        const uint32 middle = low + (high - low) / 2;
+        if (library_detail::DigestLess(CodeHash(middle), hash)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < codeCount_ && CodeHash(low) == hash;
+}
+
 StringView ShaderLibraryView::TypeName(uint64 nameHash) const noexcept {
     using namespace library_detail;
     uint32 low = 0;

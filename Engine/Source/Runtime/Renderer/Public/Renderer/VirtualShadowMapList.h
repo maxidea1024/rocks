@@ -228,6 +228,9 @@ public:
     // 아직 그리지 않은 변화가 있는 광원의 수다. 0이면 모든 그림자가 지금의 장면과 같다.
     ROCKS_RENDERER_API uint32 DeferredLights() const noexcept;
 
+    // 화면에서 아주 작아 물체의 변화를 미룰 수 있는 광원의 수다. 쉬는 광원은 들지 않는다.
+    ROCKS_RENDERER_API uint32 SmallLights() const noexcept;
+
     // 방향광이 지난 프레임의 표에서 갖던 맵이다. 지역 광원은 늘 없음이다.
     //
     // 사용 예(화면 number의 앞쪽 pass):
@@ -289,11 +292,12 @@ private:
         double distance = 0.0;
         // 지역 광원이 닿는 반경이다. 밖의 물체는 그리지 않으므로 넓어지면 옛 페이지를 못 쓴다.
         double radius = 0.0;
-        // 지역 광원: 풀이 차지 않았다면 원했을 가장 또렷한 mip이다.
+        // 지역 광원: 풀이 차지 않았다면 원했을 가장 또렷한 mip이다. 방향광은 0이라 작은 광원이 되지
+        // 않는다.
         uint32 naturalMip = 0;
         // 아직 그리지 않은 변화가 처음 생긴 serial_이다. 0이면 없다.
         uint64 deferredSince = 0;
-        // 이번 프레임에 물체의 변화를 미루는가, 미룬 것을 그리는가다.
+        // 이번 프레임에 물체의 변화를 미루는가, 미룬 것을 그리는가다. 미루는가는 Finish가 정한다.
         bool frozen = false;
         bool redraws = false;
         VirtualShadowProjection projection;

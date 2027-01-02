@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "RendererTestMaterials.h"
 
 #include <Base/InitializerList.h>
@@ -418,7 +418,7 @@ TEST(IdleMovableShadow_ReportKeepsTheLargest) {
 
 // 문턱에 닿으면 장면마다 한 번 알린다. 문턱 아래에서는 알리지 않는다.
 TEST(IdleMovableShadow_WarnsOnceForAScene) {
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     IdleBench below;
     REQUIRE(below.surface.ready);

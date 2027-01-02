@@ -301,7 +301,7 @@ struct GroupBench {
                 platform::Fatal("GPU Scene uses more rows than the prepared buffer has");
             }
 
-            // 새 버퍼에는 옛 내용이 없다.
+            // 렌더러처럼 옛 행을 새 버퍼로 옮긴다. 나머지는 쓰지 않은 값이다.
             bufferRows = nextRows;
             Refill(bufferRows);
         }
@@ -337,15 +337,16 @@ struct GroupBench {
         gpu.Groups().MarkCustomUploaded();
     }
 
-    // 버퍼를 새로 만들어 알아볼 수 있는 값으로 채운다.
+    // 버퍼를 rowCount행으로 늘린다. 앞의 내용은 그대로 두고 늘어난 행을 알아볼 수 있는 값으로
+    // 채운다.
     void Refill(uint32 rowCount) noexcept {
-        rows.Clear();
+        const usize kept = rows.Size();
         if (!rows.TryResize(usize{rowCount} * render::GpuSceneInstanceFloat4Count)) {
             platform::Fatal("Test buffer could not grow");
         }
 
-        for (shader::ShaderFloat4& value : rows) {
-            value = {Unwritten, Unwritten, Unwritten, Unwritten};
+        for (usize index = kept; index < rows.Size(); ++index) {
+            rows[index] = {Unwritten, Unwritten, Unwritten, Unwritten};
         }
     }
 

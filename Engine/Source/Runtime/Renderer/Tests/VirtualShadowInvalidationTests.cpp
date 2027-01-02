@@ -1,4 +1,5 @@
 #include "VirtualShadowRendererBench.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -52,7 +53,7 @@ struct Lights {
     explicit Lights(Allocator& allocator, bool hasMask = true, int32 firstLevel = 8,
                     int32 lastLevel = 16) noexcept
         : maps(allocator), entries(allocator) {
-        VirtualShadowSettings settings;
+        VirtualShadowSettings settings = PlainVirtualShadowSettings();
         settings.firstClipmapLevel = firstLevel;
         settings.lastClipmapLevel = lastLevel;
         maps.Begin(settings);
@@ -413,7 +414,7 @@ TEST(VirtualShadowPages_StaleCoarsePagesTakeTurns) {
     uint32 redrawn[LevelCount] = {};
     uint32 detailed = 0;
     for (uint32 frame = 0; frame < FrameCount; ++frame) {
-        VirtualShadowSettings settings;
+        VirtualShadowSettings settings = PlainVirtualShadowSettings();
         settings.firstClipmapLevel = 15;
         settings.lastClipmapLevel = 22;
         maps.Begin(settings);

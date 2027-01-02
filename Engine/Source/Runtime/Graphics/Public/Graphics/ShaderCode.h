@@ -12,6 +12,8 @@
 // 셰이더 라이브러리 항목 값 그대로다(ShaderCore ShaderLibrary.h).
 namespace rocks::graphics {
 
+struct PipelineCompileContext;
+
 // 셰이더 단계다.
 enum class ShaderStage : uint8 {
     Vertex,
@@ -58,6 +60,9 @@ struct ShaderCodeDesc {
     Span<const uint8> code;
     Span<const uint8> bindingLayout;
     Span<const uint8> glesBindingHeader;
+    // 걸면 거절한 까닭을 LastError 대신 여기에 적는다(begin과 end는 부르지 않는다). 이 호출
+    // 동안만 쓴다.
+    PipelineCompileContext* compile = nullptr;
 };
 
 // 버퍼 view·compute 쓰기의 고정 slot(CommandContext SetBufferView·SetWritableBufferView·

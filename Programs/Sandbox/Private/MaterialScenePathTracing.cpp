@@ -21,6 +21,7 @@
 #include "MaterialScenePathVolume.h"
 #include "MaterialScenePathVolumeLit.h"
 #include "MaterialSceneRadiaCommon.h"
+#include "VolumetricFogTestSettings.h"
 
 using namespace rocks;
 
@@ -670,6 +671,7 @@ render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
 
 render::RendererSystemSettings PathTracingSceneSettings(PathTracingSceneContent content) noexcept {
     render::RendererSystemSettings settings;
+    settings.volumetricFog = TestVolumetricFogSettings();
     // CPU 답에는 상한도, 튕긴 뒤에 표면을 거칠게 보는 어림도 없다.
     settings.pathTracing.maxPathIntensity = 0.0f;
     settings.pathTracing.approximateCaustics = false;

@@ -1,4 +1,5 @@
 #include "MaterialSceneVirtualShadowCache.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
@@ -57,6 +58,7 @@ const char* VirtualShadowCachePartName(VirtualShadowCachePart part) noexcept {
 
 render::RendererSystemSettings VirtualShadowCacheSettings(bool cache, bool occlusion) noexcept {
     render::RendererSystemSettings settings;
+    settings.virtualShadows = PlainVirtualShadowSettings();
     settings.virtualShadows.enabled = true;
     settings.virtualShadows.cache = cache;
     settings.virtualShadows.occlusion = occlusion;

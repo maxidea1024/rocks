@@ -2,18 +2,16 @@
 
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Text/StringBuilder.h>
 #include <Renderer/PostCanvasText.h>
 #include <Shared/LayeredSurfaceLayout.h>
 #include <Shared/LayeredVisualizeLayout.h>
+
+#include "VisualizationLabelWriter.h"
 
 namespace rocks::render {
 
 namespace layered_visualize_labels {
 
-constexpr LinearColor TitleColor{1.0f, 1.0f, 0.0f, 1.0f};
-constexpr LinearColor TextColor{1.0f, 1.0f, 1.0f, 1.0f};
-constexpr usize LineBytes = 96;
 constexpr int32 StorageY = static_cast<int32>(LayeredVisualizeTitleY) + 14;
 constexpr int32 TileInset = 6;
 
@@ -72,76 +70,53 @@ const char* TitleOf(LayeredVisualization mode) noexcept {
     return "";
 }
 
-class LabelWriter {
-public:
-    explicit LabelWriter(PostCanvasText& canvas) noexcept : canvas_(canvas) {
-    }
-
-    void Add(int32 x, int32 y, StringView text, LinearColor color) noexcept {
-        count_ += canvas_.AddShadowedString(x, y, text, color) ? 1u : 0u;
-    }
-
-    template <class... Arguments>
-    void Format(int32 x, int32 y, StringView format, const Arguments&... arguments) noexcept {
-        char storage[LineBytes];
-        FixedStringBuilder line{Span<char>(storage)};
-        if (line.TryAppendFormat(format, arguments...).IsOk()) {
-            Add(x, y, line.View(), TextColor);
-        }
-    }
-
-    uint32 Count() const noexcept {
-        return count_;
-    }
-
-private:
-    PostCanvasText& canvas_;
-    uint32 count_ = 0;
-};
-
 int32 RowY(uint32 top, uint32 row) noexcept {
     return static_cast<int32>(top + row * LayeredVisualizeRowStep);
 }
 
-void AddTableNames(LabelWriter& writer, const LayeredVisualizeTable& table, bool baked) noexcept {
+void AddTableNames(VisualizationLabelWriter& writer, const LayeredVisualizeTable& table,
+                   bool baked) noexcept {
     constexpr int32 X = static_cast<int32>(LayeredVisualizeTextX);
     for (uint32 row = 0; row < LayeredVisualizePixelRows; ++row) {
         const char* const name = baked && row == LayeredVisualizeRowOcclusion
                                      ? BakedOcclusionRowName
                                      : PixelRowNames[row];
-        writer.Add(X, RowY(LayeredVisualizeTableY, row), StringView(name), TextColor);
+        writer.AddAt(X, RowY(LayeredVisualizeTableY, row), StringView(name),
+                     VisualizationLabelWriter::TextColor);
     }
 
     for (uint32 block = 0; block < table.blocks; ++block) {
         const uint32 top = LayeredVisualizeBlockY + block * LayeredVisualizeBlockHeight;
         for (uint32 row = 0; row < LayeredVisualizeClosureRows; ++row) {
-            writer.Add(X, RowY(top, row), StringView(ClosureRowNames[row]), TextColor);
+            writer.AddAt(X, RowY(top, row), StringView(ClosureRowNames[row]),
+                         VisualizationLabelWriter::TextColor);
         }
     }
 }
 
-void AddLegendNames(LabelWriter& writer, LayeredVisualization mode,
+void AddLegendNames(VisualizationLabelWriter& writer, LayeredVisualization mode,
                     const LayeredVisualizeLegend& legend) noexcept {
     constexpr int32 X = static_cast<int32>(LayeredVisualizeLegendNameX);
     for (uint32 index = 0; index < legend.count; ++index) {
         const int32 y = RowY(LayeredVisualizeTableY, index);
         if (mode == LayeredVisualization::StorageKind) {
-            writer.Add(X, y, StringView(KindNames[legend.firstKind + index]), TextColor);
+            writer.AddAt(X, y, StringView(KindNames[legend.firstKind + index]),
+                         VisualizationLabelWriter::TextColor);
         } else if (mode == LayeredVisualization::ByteCount) {
-            writer.Format(X, y, "{} bytes", LegendBytes[index]);
+            writer.FormatAt(X, y, "{} bytes", LegendBytes[index]);
         } else {
-            writer.Format(X, y, "{}", index + 1);
+            writer.FormatAt(X, y, "{}", index + 1);
         }
     }
 }
 
 // 첫 칸은 원래 화면이고 이름 대신 위의 줄이 있다.
-void AddTileNames(LabelWriter& writer, IntVec2 size) noexcept {
+void AddTileNames(VisualizationLabelWriter& writer, IntVec2 size) noexcept {
     constexpr int32 Columns = static_cast<int32>(LayeredVisualizeTileColumns);
     constexpr int32 Rows = static_cast<int32>(LayeredVisualizeTileRows);
     for (int32 tile = 1; tile < Columns * Rows; ++tile) {
-        writer.Format(tile % Columns * size.x / Columns + TileInset,
-                      tile / Columns * size.y / Rows + TileInset, "Closure {}", tile);
+        writer.FormatAt(tile % Columns * size.x / Columns + TileInset,
+                        tile / Columns * size.y / Rows + TileInset, "Closure {}", tile);
     }
 }
 
@@ -191,15 +166,15 @@ uint32 AddLayeredVisualizationLabels(PostCanvasText& canvas, LayeredVisualizatio
     }
 
     constexpr int32 X = static_cast<int32>(LayeredVisualizeTextX);
-    LabelWriter writer(canvas);
-    writer.Add(X, static_cast<int32>(LayeredVisualizeTitleY), StringView(TitleOf(mode)),
-               TitleColor);
+    VisualizationLabelWriter writer(canvas);
+    writer.AddAt(X, static_cast<int32>(LayeredVisualizeTitleY), StringView(TitleOf(mode)),
+                 VisualizationLabelWriter::TitleColor);
     if (storage.layered) {
-        writer.Format(X, StorageY, "Layered storage: {} bytes per pixel, up to {} closures",
-                      storage.bytesPerPixel, storage.closures);
+        writer.FormatAt(X, StorageY, "Layered storage: {} bytes per pixel, up to {} closures",
+                        storage.bytesPerPixel, storage.closures);
     } else {
-        writer.Format(X, StorageY, "GBuffer storage: {} bytes per pixel, one closure",
-                      storage.bytesPerPixel);
+        writer.FormatAt(X, StorageY, "GBuffer storage: {} bytes per pixel, one closure",
+                        storage.bytesPerPixel);
     }
 
     if (mode == LayeredVisualization::Properties) {

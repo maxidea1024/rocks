@@ -143,11 +143,11 @@ void PosixSetCurrentThreadName(const char* name) noexcept {
 // 쓴다). 보통은 대역 가운데((최소 + 최대) / 2)로 고정한다. 부모에서 물려받은 값을 기준으로 삼으면
 // 같은 단계가 만든 스레드마다 달라지기 때문이다. 정책은 늘 SCHED_OTHER로 둔다(실시간 정책은 쓰지
 // 않는다).
-void PosixSetCurrentThreadPriority(ThreadPriority priority) noexcept {
+bool PosixSetThreadPriority(pthread_t thread, uint64, ThreadPriority priority) noexcept {
     const int minimum = sched_get_priority_min(SCHED_OTHER);
     const int maximum = sched_get_priority_max(SCHED_OTHER);
     if (minimum < 0 || maximum < minimum) {
-        return;
+        return false;
     }
 
     const int normal = (minimum + maximum) / 2;
@@ -160,7 +160,7 @@ void PosixSetCurrentThreadPriority(ThreadPriority priority) noexcept {
         value = (minimum + normal) / 2;
         break;
     case ThreadPriority::Normal:
-        return;
+        break;
     case ThreadPriority::AboveNormal:
         value = (normal + maximum) / 2;
         break;
@@ -171,10 +171,10 @@ void PosixSetCurrentThreadPriority(ThreadPriority priority) noexcept {
 
     sched_param parameters{};
     parameters.sched_priority = value;
-    static_cast<void>(pthread_setschedparam(pthread_self(), SCHED_OTHER, &parameters));
+    return pthread_setschedparam(thread, SCHED_OTHER, &parameters) == 0;
 }
 
-// SCHED_OTHER 우선순위 값을 PosixSetCurrentThreadPriority의 다섯 눈금 중 가장 가까운 단계로 바꾼다.
+// SCHED_OTHER 우선순위 값을 PosixSetThreadPriority의 다섯 눈금 중 가장 가까운 단계로 바꾼다.
 bool PosixGetCurrentThreadPriority(ThreadPriority& priority) noexcept {
     const int minimum = sched_get_priority_min(SCHED_OTHER);
     const int maximum = sched_get_priority_max(SCHED_OTHER);

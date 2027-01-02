@@ -116,6 +116,10 @@ bool VirtualShadowMaskBench::Open() noexcept {
                                                shaders::Host().SharedConstantSlots(), mask_)
                      .IsOk(),
                  "the mask shaders open") &&
+           Check(render::OpenVirtualShadowVisualize(
+                     allocator_, shaders_, shaders::Host().SharedConstantSlots(), visualize_)
+                     .IsOk(),
+                 "the visualization shader opens") &&
            Check(viewBlock_.Initialize().IsOk() && bindings_.Bind("View", &viewBlock_).IsOk(),
                  "the view constants are bound");
 }
@@ -161,8 +165,8 @@ Result<render::GraphTexture> VirtualShadowMaskBench::UploadScreen(
         name);
 }
 
-bool VirtualShadowMaskBench::AddMasks(render::RenderGraph& graph, const Frame& frame,
-                                      render::VirtualShadowMaskTargets& out) noexcept {
+bool VirtualShadowMaskBench::Upload(render::RenderGraph& graph, const Frame& frame,
+                                    Uploads& out) noexcept {
     using namespace virtual_shadow_mask_bench;
     using Texels = VirtualShadowMaskWorld::Texels;
     const VirtualShadowMaskWorld& world = *frame.world;
@@ -173,11 +177,6 @@ bool VirtualShadowMaskBench::AddMasks(render::RenderGraph& graph, const Frame& f
     auto pool = UploadPixels(
         graph, IntVec2(static_cast<int32>(PoolTexels), static_cast<int32>(PoolTexels)),
         graphics::PixelFormat::R32Uint, true, BytesOf(frame.pages->Depths()), "MaskTestPool");
-    auto noise = UploadPixels(graph,
-                              IntVec2(static_cast<int32>(render::BlueNoise2DExtent),
-                                      static_cast<int32>(render::BlueNoise2DExtent)),
-                              graphics::PixelFormat::R8Unorm, false, render::BlueNoise2DTexels(),
-                              "MaskTestNoise");
     auto depth = UploadScreen(graph, world, graphics::PixelFormat::R32Float, "MaskTestDepth", false,
                               [](const Texels& pixel) noexcept { return pixel.depth; });
     auto gbufferA = UploadScreen(graph, world, render::RendererGBufferAFormat, "MaskTestGBufferA",
@@ -185,7 +184,70 @@ bool VirtualShadowMaskBench::AddMasks(render::RenderGraph& graph, const Frame& f
     auto gbufferB =
         UploadScreen(graph, world, render::RendererGBufferBFormat, "MaskTestGBufferB", false,
                      [](const Texels& pixel) noexcept { return PackBytes(pixel.b); });
-    if (!words || !lights || !pool || !noise || !depth || !gbufferA || !gbufferB) {
+    if (!words || !lights || !pool || !depth || !gbufferA || !gbufferB) {
+        return false;
+    }
+
+    out.reads.pages = words.Value();
+    out.reads.pool = pool.Value();
+    out.lightData = lights.Value();
+    out.depth = depth.Value();
+    out.gbufferA = gbufferA.Value();
+    out.gbufferB = gbufferB.Value();
+    return true;
+}
+
+bool VirtualShadowMaskBench::AddColors(render::RenderGraph& graph, const Frame& frame,
+                                       render::GraphTexture& out) noexcept {
+    using namespace virtual_shadow_mask_bench;
+    // light grid가 없는 장면은 지역 광원의 수가 0이라 읽지 않는다.
+    constexpr uint32 EmptyGrid[4] = {};
+    Uploads uploads;
+    if (!Upload(graph, frame, uploads)) {
+        return false;
+    }
+
+    auto records = UploadBuffer(graph, BytesOf(frame.pages->Records()),
+                                graphics::PixelFormat::Unknown, "MaskTestRecords");
+    auto grid = UploadBuffer(
+        graph, BytesOf(frame.layout != nullptr ? frame.grid : Span<const uint32>(EmptyGrid)),
+        graphics::PixelFormat::R32Uint, "MaskTestGrid");
+    if (!records || !grid) {
+        return false;
+    }
+
+    render::VirtualShadowVisualizeInputs inputs;
+    inputs.mode = frame.visualization;
+    inputs.reads = uploads.reads;
+    inputs.records = records.Value();
+    inputs.bindings = &bindings_;
+    inputs.lightData = uploads.lightData;
+    inputs.lightGrid = grid.Value();
+    inputs.depth = uploads.depth;
+    inputs.gbufferA = uploads.gbufferA;
+    inputs.gbufferB = uploads.gbufferB;
+    inputs.targetSize = frame.colorSize;
+    auto added = render::AddVirtualShadowVisualizePass(graph, cache_, shaders_, visualize_, inputs);
+    if (!added) {
+        return false;
+    }
+
+    out = added.Value();
+    return true;
+}
+
+bool VirtualShadowMaskBench::AddMasks(render::RenderGraph& graph, const Frame& frame,
+                                      render::VirtualShadowMaskTargets& out) noexcept {
+    using namespace virtual_shadow_mask_bench;
+    using Texels = VirtualShadowMaskWorld::Texels;
+    const VirtualShadowMaskWorld& world = *frame.world;
+    auto noise = UploadPixels(graph,
+                              IntVec2(static_cast<int32>(render::BlueNoise2DExtent),
+                                      static_cast<int32>(render::BlueNoise2DExtent)),
+                              graphics::PixelFormat::R8Unorm, false, render::BlueNoise2DTexels(),
+                              "MaskTestNoise");
+    Uploads uploads;
+    if (!noise || !Upload(graph, frame, uploads)) {
         return false;
     }
 
@@ -211,13 +273,12 @@ bool VirtualShadowMaskBench::AddMasks(render::RenderGraph& graph, const Frame& f
         inputs.lightGrid = grid.Value();
     }
 
-    inputs.reads.pages = words.Value();
-    inputs.reads.pool = pool.Value();
+    inputs.reads = uploads.reads;
     inputs.bindings = &bindings_;
-    inputs.lightData = lights.Value();
-    inputs.depth = depth.Value();
-    inputs.gbufferA = gbufferA.Value();
-    inputs.gbufferB = gbufferB.Value();
+    inputs.lightData = uploads.lightData;
+    inputs.depth = uploads.depth;
+    inputs.gbufferA = uploads.gbufferA;
+    inputs.gbufferB = uploads.gbufferB;
     inputs.blueNoise = noise.Value();
     inputs.renderSize = ViewSize;
     inputs.directionalLights = frame.directionalLights;
@@ -261,8 +322,12 @@ bool VirtualShadowMaskBench::Run(const Frame& frame) noexcept {
 
         return exported.IsOk();
     };
-    const bool ok = AddMasks(graph, frame, targets) && keep(targets.directional, directional_) &&
-                    keep(targets.local, local_) && graph.Execute().IsOk();
+    render::GraphTexture colors;
+    const bool added = frame.visualization != render::VirtualShadowVisualization::None
+                           ? AddColors(graph, frame, colors)
+                           : AddMasks(graph, frame, targets);
+    const bool ok = added && keep(targets.directional, directional_) &&
+                    keep(targets.local, local_) && keep(colors, colors_) && graph.Execute().IsOk();
     if (!ok) {
         printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
                graph.LastError().Data());
@@ -300,6 +365,12 @@ bool VirtualShadowMaskBench::ReadLocal(Array<uint16>& out) noexcept {
            Read(local_, Span<uint8>(reinterpret_cast<uint8*>(out.Data()), Count * sizeof(uint16)));
 }
 
+bool VirtualShadowMaskBench::ReadColors(const IntVec2& size, Array<uint32>& out) noexcept {
+    const usize count = static_cast<usize>(size.x) * static_cast<usize>(size.y);
+    return Check(out.TryResize(count).IsOk(), "the colors allocate") &&
+           Read(colors_, Span<uint8>(reinterpret_cast<uint8*>(out.Data()), count * sizeof(uint32)));
+}
+
 void VirtualShadowMaskBench::Release(render::RenderHandle& handle) noexcept {
     if (handle.IsNull()) {
         return;
@@ -317,6 +388,7 @@ void VirtualShadowMaskBench::Release(render::RenderHandle& handle) noexcept {
 void VirtualShadowMaskBench::EndRound() noexcept {
     Release(directional_);
     Release(local_);
+    Release(colors_);
     (void)Check(arena_.Reset().IsOk(), "the arena resets");
 }
 
