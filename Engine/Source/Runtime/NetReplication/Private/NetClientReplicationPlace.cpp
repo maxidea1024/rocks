@@ -728,7 +728,7 @@ bool NetClientReplication::UseFinalPlace(uint32 index, Slot& slot,
         NoteStep("took the last place of", id);
         // host가 바꾼 배치를 받은 값으로 다시 덮지 않는다.
         slot.finalPlace = true;
-        uses_.RemoveState(slot.parts[slot.placement].ref);
+        ForgetWrites(slot.parts[slot.placement].ref);
         store_.KeepDirty(slot.parts[slot.placement].ref, NetFieldMask{});
         return false;
     }

@@ -33,6 +33,9 @@ internal sealed record NetFieldSpec
 
     public bool Predicted { get; init; }
 
+    // 클라이언트가 이 값을 보낸 tick을 화면에 보일 때 쓴다(9.25절).
+    public bool AtViewTime { get; init; }
+
     public bool Split { get; init; }
 
     // struct 필드의 갱신에서 바뀌지 않은 멤버를 뺀다(7.72절).
@@ -51,7 +54,7 @@ internal sealed record NetFieldSpec
         MaxElementBytes != 0;
 
     // 클래스 필드에만 쓰는 지정자가 하나라도 있는지다.
-    public bool HasFieldSpecifier => Replicated || Condition.Length != 0 || Group.Length != 0 || Predicted || Split || Delta || OnReplicated.Length != 0;
+    public bool HasFieldSpecifier => Replicated || Condition.Length != 0 || Group.Length != 0 || Predicted || AtViewTime || Split || Delta || OnReplicated.Length != 0;
 }
 
 // 복제 지정자의 해석·검사·생성·descriptor다. 오류 번호는 6.16절의 표를 따른다.
@@ -64,7 +67,7 @@ internal static partial class NetSpecifiers
     private const int MaxGroups = 8;
     private const double MaxFixedSteps = 4294967295.0;
 
-    private static readonly string[] FlagKeys = ["Replicated", "Predicted", "NetSplit", "NetDelta", "NetEdge"];
+    private static readonly string[] FlagKeys = ["Replicated", "Predicted", "NetAtViewTime", "NetSplit", "NetDelta", "NetEdge"];
     private static readonly string[] TextKeys = ["OnReplicated", "NetCondition", "NetGroup", "NetRange", "NetQuantize"];
     private static readonly string[] NumberKeys = ["NetPrecision", "NetBits", "NetMaxCount", "NetMaxElementBytes"];
     private static readonly string[] Conditions = ["OwnerOnly", "SkipOwner", "InitialOnly"];
@@ -77,7 +80,7 @@ internal static partial class NetSpecifiers
 
     private static readonly string[] DescriptorKeys =
         ["replicated", "order", "condition", "group", "rangeMinimum", "rangeMaximum", "precision", "quantize", "bits", "maxCount", "maxElementBytes",
-            "predicted", "split", "delta", "edge"];
+            "predicted", "atViewTime", "split", "delta", "edge"];
 
     // 입력 struct에 둘 수 있는 값 종류다(RMC3508). 크기가 늘 같고, 잃어도 되는 frame에 이름 표 없이 실을 수 있는 것이다.
     private static readonly string[] InputKinds = ["Bool", .. IntegerKinds, "Float32", "Float64", "Enum", "Guid", "Struct", "WeakObjectReference"];
@@ -158,6 +161,7 @@ internal static partial class NetSpecifiers
         {
             Replicated = flags.Contains("Replicated"),
             Predicted = flags.Contains("Predicted"),
+            AtViewTime = flags.Contains("NetAtViewTime"),
             Split = flags.Contains("NetSplit"),
             Delta = flags.Contains("NetDelta"),
             Edge = flags.Contains("NetEdge"),
@@ -452,6 +456,12 @@ internal static partial class NetSpecifiers
                 "The connection that controls the object predicts the field, so it must always receive it.");
         }
 
+        if (net.AtViewTime && net.Condition == "InitialOnly")
+        {
+            throw Rejected(field, "NetAtViewTime cannot be combined with InitialOnly", "RMC3503",
+                "The field is sent only with the object and never changes, so there is nothing to wait for; remove NetAtViewTime.");
+        }
+
         if (net.Split && (field.Kind != "Struct" || net.HasValueSpecifier))
         {
             throw Rejected(field, "NetSplit needs a struct field without value specifiers", "RMC3503",
@@ -513,6 +523,7 @@ internal static partial class NetSpecifiers
         Cell(net.Condition.Length != 0, "condition", $"NetFieldCondition::{net.Condition}");
         Cell(net.Quantize.Length != 0, "quantize", $"NetQuantizeMode::{net.Quantize}");
         Cell(net.Predicted, "predicted", "true");
+        Cell(net.AtViewTime, "atViewTime", "true");
         Cell(net.Split, "split", "true");
         Cell(net.Delta, "delta", "true");
         Cell(net.Edge, "edge", "true");
@@ -576,6 +587,7 @@ internal static partial class NetSpecifiers
         json.WriteNumber("maxCount", net.MaxCount);
         json.WriteNumber("maxElementBytes", net.MaxElementBytes);
         json.WriteBoolean("predicted", net.Predicted);
+        json.WriteBoolean("atViewTime", net.AtViewTime);
         json.WriteBoolean("split", net.Split);
         json.WriteBoolean("delta", net.Delta);
         json.WriteBoolean("edge", net.Edge);
@@ -629,6 +641,7 @@ internal static partial class NetSpecifiers
 
         Flag("Replicated", "replicated");
         Flag("Predicted", "predicted");
+        Flag("NetAtViewTime", "atViewTime");
         Flag("NetSplit", "split");
         Flag("NetDelta", "delta");
         Flag("NetEdge", "edge");

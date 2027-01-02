@@ -145,7 +145,7 @@ public:
 - `NetInterpolate` 단계에서 보간 tick(9.1절) 양옆의 두 표본으로 위치는 선형, 회전은 구면 보간해서 객체에 쓴다. 속도가 있으면 Hermite 보간을 쓸 수 있다(`NetTransform` 옵션).
 - 표본이 모자라면 마지막 표본의 속도로 `net.interp.max_extrapolate_ms`(기본 100 ms)까지 외삽하고 그 뒤에는 멈춘다(`net.interp.extrapolated`·`net.interp.starved`).
 - 순간이동: `NetTransform`의 순간이동 카운터가 바뀐 표본 사이는 보간하지 않고 건너뛴다.
-- transform이 아닌 필드는 기본적으로 받은 즉시 적용된다. 화면과 시점을 맞춰야 하는 필드(발사 중, 자세)는 `NetApplyAtViewTime` 지정자를 붙이면 보간 tick이 그 값의 tick에 닿을 때 적용되고 `OnReplicated`도 그때 불린다.
+- transform이 아닌 필드는 기본적으로 받은 즉시 적용된다. 화면과 시점을 맞춰야 하는 필드(발사 중, 자세)는 `NetAtViewTime` 지정자를 붙이면 보간 tick이 그 값의 tick에 닿을 때 적용되고 `OnReplicated`도 그때 불린다.
 - 다른 플레이어의 입력을 전달받아 앞으로 예측하는 방식(FishNet state forwarding)은 하지 않는다. 필요가 확인되면 입력 stream을 관찰 연결에 중계하는 것으로 더할 수 있다(후속).
 
 ## 9.10 되감기 판정

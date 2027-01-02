@@ -437,6 +437,8 @@ struct Forged {
             writeNoFields(added);
         }
 
+        bits.WriteBool(false); // RPC가 없다
+        bits.WriteBits(static_cast<uint8>(NetRecordKind::End), NetRecordKindBits);
         CHECK(packet.EndFrame());
         return ReadPacket(client, packet.Body());
     }

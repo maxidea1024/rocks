@@ -69,7 +69,7 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, Door::PlayOpenEffect)
 | `caller` | 호출한 플레이어(`Player*` — `NetPlayer`와 `LocalPlayer`의 공통 기반, 5.3절). 서버 RPC에만 있다. Sparks의 `Caller`(타입 `SessionPlayer?` — `Player`의 Sparks 이름은 `SessionPlayer`다, Sparks SD88. 엔진 타입 이름을 게임 타입 이름으로 쓸 수 없어 게임의 `class Player`와 부딪치지 않게 했다) |
 | `connection` | 보낸 연결의 번호. 네트워크로 온 호출에만 있다(아니면 0) |
 | `fromNetwork` | 네트워크로 온 호출이면 참이다. 플레이어가 보낸 요청과 권한 측이 스스로 부른 호출을 가른다(권한 검사, 감사 로그). Sparks는 서버 RPC 본문의 문맥 이름 `FromNetwork: bool`로 드러낸다(`connection`과 `serverTick`은 Sparks에 드러내지 않는다) |
-| `time` | `NetRpcTime { NetTick tick; float fraction; NetViewTime viewTime; }` — 보낸 쪽이 호출한 tick, tick 안 진행률(0–1), 그때 화면에 보던 관찰 객체의 보간 시각(되감기 판정에 넘긴다 — 9.10절). Sparks의 `RpcTime`(`Tick`·`Fraction`·`ViewTime`) |
+| `time` | `RpcTime { uint64 tick; float fraction; uint64 viewTick; float viewFraction; }` — 보낸 쪽이 호출한 tick, tick 안 진행률(0–1), 그때 화면에 보던 관찰 객체의 보간 시각(되감기 판정에 넘긴다 — 9.10절). Sparks의 `RpcTime`(`Tick`·`Fraction`·`ViewTime`) |
 | `serverTick` | 서버가 받은 tick |
 
 - `time`은 클라이언트가 주장한 값이다. 서버는 허용 범위로 자른 뒤 넘긴다(9.10절).
@@ -122,7 +122,7 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, Door::PlayOpenEffect)
 - 조건: `@net(OwnerOnly)`에 더해 `SkipOwner`·`InitialOnly`·`Group(이름)`(6.10절).
 - `@rpc`의 `SkipOwner`, `RateLimit:`·`Burst:`(8.5절의 `NetRateLimit`·`NetBurst`), `Validate:`.
 - 신뢰 RPC의 순서 보장은 "같은 루트 객체 안"임을 명시(8.3절).
-- 문맥 이름 `Caller`(`Player?`)에 더해 `RpcTime`(8.4절의 `NetRpcTime`).
+- 문맥 이름 `Caller`(`Player?`)에 더해 `RpcTime`(8.4절의 `RpcTime`).
 - 빌드별 본문 제거(8.6절)와 그 진단: 제거된 구역에서만 쓰는 import는 경고하지 않는다.
 - `@deterministic`과 예측 실행 문맥의 연결(9.6절).
 - `@net` 표준 타입: `NetArray`·`NetList`·`NetMap`·`NetSet`·`NetTimer`·`NetStopwatch`(6.12절).
@@ -136,7 +136,7 @@ Sparks 14.10절의 질문 Q1–Q11에 대한 답(개정 3. 개정 5에서 Q2·Q3
 | Q3 권한 구역 제거의 범위 | 복제 클래스에서만 뺀다. 클라이언트에서 `HasAuthority()`는 로컬 묶음만 참이고 판정 단위는 루트 Actor다(개정 5 — `keepOnClients`로 남은 객체, 로컬 Actor에 붙인 복제 component 포함. 막지 않고 개발 빌드가 경고한다) | 8.6·6.14절 |
 | Q4 초기 상태의 통지 시점 | BeginPlay 앞이 맞다. 초기 적용은 `OnReplicated`만 부르고 변경 통지를 내지 않는다. 통지 문맥에 적용 종류(`Initial`·`Update`·`Reconcile`)가 있다 | 6.6·7.11절 |
 | Q5 보통 `Array`·`Map`·`Set` | 필드 전체를 보내는 직렬화기 | 6.12절 |
-| Q6 `RpcTime` | `NetRpcTime { tick, fraction, viewTime }` | 8.4절 |
+| Q6 `RpcTime` | `RpcTime { tick, fraction, viewTick, viewFraction }` | 8.4절 |
 | Q7 보정 뒤 `Changed` 묶기 | 재실행 중 통지를 미루고 `NetReconcile` 끝에 필드마다 한 번 | 9.5절 |
 | Q8 정적 토큰 표 | 두지 않는다. 에셋·클래스는 ID를 연결마다 한 번 보내고 그 뒤로 번호를 쓴다(개정 34) | 6.9절 |
 | Q9 RPC 객체 인자의 범위 검사 | 받는 쪽 검사에 더했다. 풀리지 않으면 호출을 버린다 | 8.5절 |

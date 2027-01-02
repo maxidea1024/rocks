@@ -2616,6 +2616,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ShownActor::pose",
+      "id": "19ba2359c01c4038a70f3e668f833b6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SpawnCollisionCrate::postAwakeCalls",
       "id": "64905f5acf3f48d289ab68ff5605163a",
       "aliases": [],
@@ -4571,6 +4578,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SettingsProbeWorldSettings",
       "id": "4d2497505f704da59233f9ed8e847d3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ShownActor",
+      "id": "28755f255b514d76916c18c585b08dd0",
       "aliases": [],
       "retired": false
     },

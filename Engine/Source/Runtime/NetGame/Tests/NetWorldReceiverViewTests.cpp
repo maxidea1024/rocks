@@ -5,6 +5,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 
 // 받은 자리를 보는 시각에 놓는 시험이다(Docs/Design/GameNetworking 9.25절). 서버는 Step마다 tick
 // 하나를 보내고, 보는 시각은 손으로 정한다.
@@ -362,6 +363,55 @@ TEST(NetWorldReceiverView_TakesOverWhileAnAttachWaits) {
     MoveActor(bed.Client(), remote, {50.0, 0.0, 0.0});
     bed.Run(8);
     CHECK(IsNear(bed.X(actor), 50.0));
+}
+
+// NetAtViewTime 필드도 같은 시각을 따른다. 나머지 필드는 받은 대로 쓴다.
+TEST(NetWorldReceiverView_WritesTimedFieldsWithTheirTick) {
+    ViewBed bed;
+    const ObjectHandle actor = bed.Add(ObjectTypeIdOf<world_fixture::ShownActor>());
+    bed.Run(8);
+    const auto shown = [&]() noexcept {
+        struct Seen {
+            int32 pose = 0;
+            int32 calls = 0;
+            int32 score = 0;
+        } seen;
+        CHECK(bed.Client().With<world_fixture::ShownActor>(
+            bed.Remote(actor), [&](const world_fixture::ShownActor& value) noexcept {
+                seen = {value.pose, value.poseCalls, value.score};
+            }));
+        return seen;
+    };
+    const auto pose = [&](int32 value) noexcept {
+        CHECK(bed.Server().With<world_fixture::ShownActor>(
+            actor, [&](world_fixture::ShownActor& target) noexcept {
+                target.pose = value;
+                target.score = value;
+            }));
+        MarkField(bed.Server(), actor, "pose");
+        MarkField(bed.Server(), actor, "score");
+    };
+    const int32 calls = shown().calls;
+    pose(5);
+    bed.Next();
+    CHECK((shown().pose == 0 && shown().score == 5 && shown().calls == calls));
+    uint32 waited = 1;
+    while (shown().pose == 0 && waited < 10) {
+        bed.Next();
+        ++waited;
+    }
+
+    // delay만큼 뒤를 본다.
+    CHECK((shown().pose == 5 && shown().calls == calls + 1));
+    CHECK((waited >= static_cast<uint32>(Delay) && waited <= static_cast<uint32>(Delay) + 1));
+
+    // 보는 시각이 없어지면 바로 쓴다.
+    pose(6);
+    bed.Next();
+    CHECK(shown().pose == 5);
+    bed.Receiver().SetView({}, {});
+    CHECK(bed.Step());
+    CHECK((shown().pose == 6 && shown().calls == calls + 2));
 }
 
 } // namespace net_world_receiver_view_tests_file

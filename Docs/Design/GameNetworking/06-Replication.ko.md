@@ -54,6 +54,7 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 | `NetQuantize = "Full" \| "Direction" \| "Scale"` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
 | `NetBits = N` | 회전 성분(4–20)과 방향 성분(4–20)의 bit 수 | 없음 |
 | `Predicted` | 예측 대상 필드(9.4절). 예측 정밀도로 저장한다(6.3절) | NetworkPrediction sync state |
+| `NetAtViewTime` | 서버만 옮기는 객체의 화면과 시각을 맞춰야 하는 필드(발사 중, 자세). 새 값을 실은 tick을 화면에 보일 때 객체에 쓰고 `OnReplicated`도 그때 부른다(9.25절). `InitialOnly`와 함께 쓸 수 없다 | 없음 |
 | `NetMaxCount = N` | 컨테이너의 원소 수, 문자열의 byte 수 상한 | 없음 |
 | `NetMaxElementBytes = N` | 컨테이너에 든 문자열 하나(`Map`의 키 포함)의 byte 상한 | 없음 |
 | `NetSplit` | struct 필드의 멤버마다 변경 bit를 준다 | 없음(UE는 멤버 단위 비교) |

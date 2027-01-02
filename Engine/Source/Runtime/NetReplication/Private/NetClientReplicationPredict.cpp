@@ -100,6 +100,7 @@ void NetClientReplication::SetPredicted(Span<const NetObjectReference> parts) no
 
         if (!part->predicted) {
             part->predicted = true;
+            (void)FinishTimed(reference.object.Index(), *FindSlot(reference.object.Index()));
             // 지금까지 받은 것이 어느 tick의 것인지 따로 적지 않았다. 가장 늦게 잡는다.
             predictedTick_ = math::Max(predictedTick_, lastServerTick_);
         }

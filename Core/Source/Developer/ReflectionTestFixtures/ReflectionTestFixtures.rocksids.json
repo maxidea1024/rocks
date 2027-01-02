@@ -5949,6 +5949,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedShown::aim",
+      "id": "932210bee064408fbc7ead67cc49c754",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedShown::charge",
+      "id": "5e9a5429a80245a88a4a5158392d3d5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedShown::hit",
+      "id": "7cd62f3e5aa9495ea4d64f40f8a0ff76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedShown::pose",
+      "id": "0d9e2f0b77c94bca9afd602fc15dc212",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedShown::score",
+      "id": "a092c1b4775142fba882bad7e77329e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedShown::shots",
+      "id": "8cd94be5231941a48147a414f6951d4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedSlot::count",
       "id": "75738cf0fcb04ad4a224325341e81e5d",
       "aliases": [],
@@ -10685,6 +10727,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedRunner",
       "id": "f77e614baa2440979d44206cda0f88f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedShown",
+      "id": "c6af64156ea243c38868179ea82a0b54",
       "aliases": [],
       "retired": false
     },

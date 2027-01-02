@@ -15,7 +15,7 @@ NW7에서 만드는 것의 세부다. 8장이 게임이 보는 규칙이고, 이
 
 단계마다 리뷰하고, 빌드와 push는 넷을 한 묶음으로 한다. `NetProtocolVersion`은 이 묶음에서 한 번 올린다(3).
 
-뒤로 미루는 것과 그 자리: 보낸 쪽의 tick·진행률·보간 시각(`NetRpcTime`)은 tick 시계가 생기는 NW11에서 frame과 문맥에 함께 더한다. 지금은 뜻이 정해지지 않은 값을 싣지 않는다. Sparks의 `@rpc`와 문맥 이름은 NW15다. 연결 작업의 병렬화는 NW9다.
+뒤로 미루는 것과 그 자리: 보낸 쪽의 tick·진행률·보간 시각(`RpcTime`)은 tick 시계가 생기는 NW11f에서 RPC와 문맥에 함께 더한다(9.26절). Sparks의 `@rpc`와 문맥 이름은 NW15다. 연결 작업의 병렬화는 NW9다.
 
 ## 8.10 선언과 생성(NW7a)
 
@@ -255,11 +255,13 @@ seq·live는 신뢰 RPC만 싣는다. part부터 끝까지는 비신뢰이거나
 
 ```text
 Rpc  := worldEpoch(4) indexBits(5) (1 item)* 0
-item := index generation(8) stream(8) reliable(1) [seq(6) live(1)] [part number(8) length(14) args(length bit)]
+item := index generation(8) stream(8) reliable(1) [seq(6) live(1)] [time part number(8) length(14) args(length bit)]
+time := same(1) | tick(32) [fraction(8) hasView(1) [behind(12) viewFraction(8)]]     (same이면 앞 항목의 것이고, tick이 0이면 뒤가 없다)
 part := added(1) (serial(16) | base(8))
 ```
 
 - 대괄호의 앞은 신뢰 RPC만, 뒤는 비신뢰이거나 `live`인 것만 싣는다. 서버는 부분의 수를 모르고도 읽을 수 있어야 하므로 폭이 모두 정해져 있다.
+- `time`은 부른 때다(9.26절). 한 frame에서 부른 것들은 같으므로 둘째부터 1 bit다. 앞 항목이 없는 `same`은 틀린 형식이다. `behind`는 보던 tick이 부른 tick보다 얼마나 앞인지다. 12 bit를 넘으면 보던 시각이 없는 것으로 싣는다. 빈도를 셀 때의 크기(`NetRpcCost`)에는 넣지 않는다. 엔진이 붙이는 것이고 앞 항목에 따라 달라지기 때문이다.
 - `Rpc` frame은 `NetClientRpcs`(`NetReplication`)가 쓴다. `NetClientHost::WriteFrames`가 부른다. 신뢰 RPC를 순번 순서로 먼저, 비신뢰를 뒤에 싣는다. 객체 사이에는 돌아가며 싣는다. 다음 패킷은 앞 패킷이 마지막으로 실은 객체의 뒤부터 시작한다. 자리가 모자라 멈춘 것도 같고, 비신뢰에서 멈춘 것도 같다. 그러지 않으면 많이 부르는 객체 하나가 다른 객체를 굶긴다.
 - **번호가 없는 값.** 클라이언트는 토큰의 번호를 만들 수 없다. 이름은 글자, 에셋과 클래스는 ID, 레벨에 저장된 객체는 배치 이름 그대로 싣는다. 객체는 서버가 준 번호로 가리킨다. 번호가 없을 때만 배치 이름을 쓴다. 서버가 모르는 객체는 null로 가고, 타입마다 한 번 경고한다.
 - **배치 이름으로 온 객체.** 이름은 번호와 달리 추측할 수 있으므로 서버가 범위를 따로 본다. 그 레벨을 이 연결이 올렸고, 그 객체가 복제하지 않는 것일 때만 푼다(문 앞의 표식처럼 두 쪽에 똑같이 놓여 있는 것). 복제하는 객체면 번호로 온 것과 같은 검사를 한다. 이 연결의 기록이 있어야 한다. 아니면 `arg_unresolved`다. 이름을 적어 보내는 것으로 범위 밖의 객체에 닿을 수 없다. 이름과 그 레벨의 key는 World가 준 `NetPlacedDirectory`로 찾는다. 레벨을 올렸는지는 받을 때 본다. 돌기 직전에는 그 객체가 아직 있는지만 본다.
@@ -320,10 +322,10 @@ part := added(1) (serial(16) | base(8))
 보통 크기를 넘는 신뢰 RPC는 레코드나 `Rpc` frame 대신 제어 흐름의 메시지로 간다. 보통 크기는 클라이언트 → 서버가 `NetRpcMaxArgumentBits`, 서버 → 클라이언트가 `NetStateRpcMaxArgumentBits`다. 둘 다 언제나 한 패킷에 들어가는 크기다. 비신뢰는 이 크기를 넘으면 부른 자리에서 `too_large`다.
 
 ```text
-Message := kind(8) worldEpoch(4) indexBits(5) [serverTick(32)]
+Message := kind(8) worldEpoch(4) indexBits(5) (serverTick(32) | time)
            index generation(8) stream(8) seq(16) part number(8) length(20) args(length bit)
 part    := added(1) (serial(16) | base(8))
-serverTick은 서버가 보낼 때만 있다. 끝은 byte로 맞추고, 남는 byte가 있으면 틀린 것이다
+serverTick은 서버가 보낼 때, time(8.16절, same 없이)은 클라이언트가 보낼 때 있다. 끝은 byte로 맞추고, 남는 byte가 있으면 틀린 것이다
 ```
 
 - 종류는 22(`NetRpcMessageKind`)다. 이름과 ID는 번호 없이 내용을 싣는다. 제어 흐름과 패킷은 서로의 순서를 모르므로 토큰의 정의에 기대지 않는다.

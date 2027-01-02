@@ -373,7 +373,16 @@ Result<void> NetClientLevels::ReadClosed(Level& level, const NetValueContext& co
 
         return any;
     };
-    if (choose()) {
+    // 이쪽 레벨이 그대로면 객체도 남는다. 기다리던 값을 쓰고 놓는다.
+    bool waited = false;
+    for (const uint32 index : level.bound) {
+        const NetClientReplication::Slot* slot = owner_->SlotAt(index);
+        if (slot != nullptr && slot->level == level.serial && !level.IsGone()) {
+            waited |= owner_->FinishTimed(index, *slot);
+        }
+    }
+
+    if (choose() || waited) {
         // 앞에서 쓰지 못한 마지막 값을 한 번 더 쓴다. 놓을 것이 아직 만들지 못한 부모를 기다릴 수
         // 있으므로 모두 적용한다. 게임 코드가 돌므로 다시 고른다.
         owner_->ApplyGroup(NetClientReplication::Reach::All, context);

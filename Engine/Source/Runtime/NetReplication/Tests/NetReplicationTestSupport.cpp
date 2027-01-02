@@ -58,6 +58,7 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(GeneratedType<ReplicatedStep>::Register(types));
     REQUIRE(GeneratedType<ReplicatedMover>::Register(types));
     REQUIRE(GeneratedType<ReplicatedRunner>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedShown>::Register(types));
     auto child = GeneratedType<ReplicatedWriterChild>::Register(types);
     REQUIRE(child);
     childToken = child.Value();
@@ -87,6 +88,7 @@ ReplicationTypes::ReplicationTypes() noexcept
                           TypeIdOf<ReplicatedWriter>(),
                           TypeIdOf<ReplicatedMover>(),
                           TypeIdOf<ReplicatedRunner>(),
+                          TypeIdOf<ReplicatedShown>(),
                           TypeIdOf<ReplicatedWriterChild>(),
                           TypeIdOf<ReplicatedInventory>(),
                           TypeIdOf<ReplicatedBulk>(),

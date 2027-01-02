@@ -104,6 +104,37 @@ TEST(NetLevel_UntouchedObjectsAreSentWholeOnceTheyChange) {
     }
 }
 
+// 레벨의 객체는 처음 받은 값도 그 tick을 볼 때 쓴다. 이미 보이는 객체다. 서버만 레벨을 닫으면
+// 객체가 남으므로 기다리던 값을 쓰고 놓는다.
+TEST(NetLevel_FirstValuesWaitUntilTheyAreSeen) {
+    ReplicationTypes types;
+    UntouchedRig rig(types);
+    rig.Join();
+    ReplicatedWriter& there = rig.server.Get(rig.level.members[0].writer);
+    const NetObjectId id = rig.IdOf(1, 0);
+    const ObjectHandle object = rig.Placed(rig.serial, 0);
+    auto borrow = rig.client.registry.Resolve<ReplicatedWriter>(rig.client.host.access, object);
+    REQUIRE(borrow);
+    const ReplicatedWriter& here = *borrow.Value().Get().Value();
+    rig.client.replication.SetViewTick(1);
+    there.rank = 5;
+    rig.server.Mark(rig.level.members[0].Root(), "rank");
+    CHECK(there.SetSpeed(7));
+    rig.Exchange();
+    CHECK((rig.HasArrived(0) && here.speed == 7 && here.rank == 0));
+    rig.client.replication.SetViewTick(rig.client.replication.LastServerTick());
+    (void)rig.client.replication.ApplyPending(rig.client.context, 0);
+    CHECK(here.rank == 5);
+
+    there.rank = 6;
+    rig.server.Mark(rig.level.members[0].Root(), "rank");
+    rig.Exchange();
+    CHECK(here.rank == 5);
+    rig.Shut(1);
+    rig.Exchange();
+    CHECK((rig.client.replication.Find(id).IsNull() && here.rank == 6));
+}
+
 // 값이 아닌 것이 바뀌어도 보낸다. 바뀐 것이 없으면 보내지 않는다.
 TEST(NetLevel_ChangesOtherThanValuesTouch) {
     struct Case {

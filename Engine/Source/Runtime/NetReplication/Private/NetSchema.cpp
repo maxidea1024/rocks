@@ -230,13 +230,17 @@ bool NetSchema::DropObjects(usize field, Span<uint8> state,
 Result<void> NetSchema::Dequantize(usize field, Span<const uint8> state, void* value,
                                    const NetValueContext& context) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);
+    return DequantizeCell(field, state.Data() + FieldNode(field).stateOffset, value, context);
+}
+
+Result<void> NetSchema::DequantizeCell(usize field, const uint8* cell, void* value,
+                                       const NetValueContext& context) const noexcept {
     const NetValueNode& node = FieldNode(field);
     const NetSchemaField& target = fields_[field];
     NetValueOps ops(nodes_.View(), *allocator_, context);
     void* const member = target.memberAddress != nullptr ? target.memberAddress(value) : value;
     auto done = Result<void>::Success();
-    WithExactReals(
-        [&]() noexcept { done = ops.Dequantize(node, state.Data() + node.stateOffset, member); });
+    WithExactReals([&]() noexcept { done = ops.Dequantize(node, cell, member); });
     return done;
 }
 

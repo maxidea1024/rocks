@@ -155,8 +155,10 @@ TEST(NetSchema_RejectsWhatCannotBeReplicated) {
     const FieldNetMeta skipped{.condition = NetFieldCondition::SkipOwner, .predicted = true};
     const FieldNetMeta initial{.condition = NetFieldCondition::InitialOnly, .predicted = true};
     const FieldNetMeta grouped{.predicted = true, .group = Group("Team")};
+    const FieldNetMeta neverShown{.condition = NetFieldCondition::InitialOnly, .atViewTime = true};
     const FieldNetMeta split{.split = true};
     const NetValueShape bad[] = {shape(ValueKind::Int32, &precision),
+                                 shape(ValueKind::Int32, &neverShown),
                                  shape(ValueKind::Bool, &wideRange),
                                  shape(ValueKind::Float32, &negative),
                                  shape(ValueKind::Float32, &bits),
@@ -358,6 +360,12 @@ TEST(NetSchema_HashChangesOnlyWithTheWire) {
     NetValueShape renamed = base;
     renamed.name = "other";
     CHECK(HashOf(renamed) == hash);
+
+    // 받는 쪽이 언제 쓰는지만 바꾼다. 양쪽이 달라도 읽을 수 있다.
+    const FieldNetMeta shown{.atViewTime = true};
+    NetValueShape waiting = base;
+    waiting.net = &shown;
+    CHECK(HashOf(waiting) == hash);
 
     const FieldNetMeta metas[] = {
         {.condition = NetFieldCondition::OwnerOnly},

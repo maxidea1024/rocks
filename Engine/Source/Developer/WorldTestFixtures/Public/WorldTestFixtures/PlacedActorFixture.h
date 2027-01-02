@@ -129,6 +129,25 @@ public:
     InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
 };
 
+// 보는 시각에 맞춰 쓰는 필드를 둔 Actor다.
+ROCKS_CLASS()
+class ShownActor final : public PlacedActor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ShownActor(Allocator& allocator) noexcept : PlacedActor(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, NetAtViewTime, OnReplicated = "OnPose") int32 pose = 0;
+
+    ROCKS_NATIVE() int32 poseCalls = 0;
+
+private:
+    void OnPose() noexcept {
+        ++poseCalls;
+    }
+};
+
 // 루트를 스스로 만드는 Actor다.
 ROCKS_CLASS()
 class LateRootActor final : public Actor {

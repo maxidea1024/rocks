@@ -37,7 +37,7 @@ namespace {
 // 2026-12-30 RpcModel·RpcModelChild·RpcCommands·RpcEvents·ReplicatedBulk 추가 — NetReplication
 // NW7, 2027-01-01 SubobjectSoftOwner·SubobjectSoftPart 추가 — AssetSystem 5.8절,
 // 2027-01-02 ReplicatedMover 추가 — NetReplication NW10, 같은 날 ReplicatedRunner 추가 —
-// NetReplication NW11).
+// NetReplication NW11, 2027-01-03 ReplicatedShown 추가 — NetReplication NW11).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -463,6 +463,9 @@ constexpr const char* GoldenLines[] = {
     "c2ddddd7-99e3-4373-97ec-faf0bef7f698 present "
     "8a12a40b49833358a4eadb7931fc19e27094224cfbc346b3710a05a127805335 "
     "d56fc356f19deb9b44903d0c08dcc5f12bb04ab1a9c94704253e1536161ea830",
+    "c6af6415-6ea2-43c3-8868-179ea82a0b54 present "
+    "f48bc7d7112e8b8f0b070925fcec06ab8585c53b062c852b751a24110e670369 "
+    "528b8b023cadc1a43b4fe37fc91e89a4283b7fa775641989f75756b20a5c62c0",
     "c6ff6992-9d92-4ef8-8b0e-92b8bb30f9e7 present "
     "2fa3ce600af490b91e66ecee1acfb8caaa92e31297260c73545b28012768fa27 "
     "0aee7b1d23734ced5d780e72aa127f99820dc4f7a926092a8ddaeb5255564228",

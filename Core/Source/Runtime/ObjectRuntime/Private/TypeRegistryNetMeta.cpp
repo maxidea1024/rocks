@@ -28,8 +28,8 @@ StringView MetaProblem(const FieldNetMeta& net, bool valueOnly) noexcept {
         return "the condition or quantize mode is unknown";
     }
 
-    if (valueOnly && (net.condition != NetFieldCondition::None || net.predicted || net.split ||
-                      net.delta || net.order != 0 || net.group.Size() != 0)) {
+    if (valueOnly && (net.condition != NetFieldCondition::None || net.predicted || net.atViewTime ||
+                      net.split || net.delta || net.order != 0 || net.group.Size() != 0)) {
         return "a struct member or RPC parameter takes only value specifiers";
     }
 
@@ -41,6 +41,10 @@ StringView MetaProblem(const FieldNetMeta& net, bool valueOnly) noexcept {
         (net.condition == NetFieldCondition::SkipOwner ||
          net.condition == NetFieldCondition::InitialOnly || net.group.Size() != 0)) {
         return "a predicted field must always reach the owning connection";
+    }
+
+    if (net.atViewTime && net.condition == NetFieldCondition::InitialOnly) {
+        return "a field that never changes cannot wait for its view time";
     }
 
     if (!math::IsFinite(net.realMinimum) || !math::IsFinite(net.realMaximum) ||
@@ -187,9 +191,10 @@ bool SameFieldNetMeta(const FieldNetMeta* left, const FieldNetMeta* right) noexc
     }
 
     return left->condition == right->condition && left->quantize == right->quantize &&
-           left->predicted == right->predicted && left->split == right->split &&
-           left->delta == right->delta && left->edge == right->edge &&
-           left->hasRange == right->hasRange && left->order == right->order &&
+           left->predicted == right->predicted && left->atViewTime == right->atViewTime &&
+           left->split == right->split && left->delta == right->delta &&
+           left->edge == right->edge && left->hasRange == right->hasRange &&
+           left->order == right->order &&
            StringView(left->group.Data(), left->group.Size()) ==
                StringView(right->group.Data(), right->group.Size()) &&
            left->integerMinimum == right->integerMinimum &&

@@ -7,6 +7,7 @@
 #include "NetRpcInbox.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
+#include "NetTimedFields.h"
 
 #include <Core/Containers/InlineArray.h>
 #include <NetBase/NetMemory.h>
@@ -914,6 +915,9 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
             SetStream(index, slot, static_cast<uint8>(reader.ReadBits(NetRpcStreamBits)));
             slot.owned = reader.ReadBool();
             slot.controlling = reader.ReadBool();
+            if (slot.controlling) {
+                (void)FinishTimed(index, slot); // 곧 예측할 수 있다. 낡은 값에서 시작하지 않는다
+            }
         }
 
         if (reader.ReadBool()) {
@@ -1162,6 +1166,12 @@ Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index
 
         // 만들기 레코드에는 단위의 mask가 없다.
         const bool isFirst = store_.FieldRevisions(ref)[field] == 0;
+        // 지금 값을 그때까지 객체에 둔다. 처음 받은 것이면 저장소의 값은 객체의 값이 아니므로 비워
+        // 둔다. 메모리가 없으면 바로 쓴다.
+        const bool waits = IsTimed(slot, slot.parts[part], field);
+        auto before = waits && !isFirst ? schema.CopyValue(field, store_.State(ref))
+                                        : Result<NetComparedValue>::Success(NetComparedValue());
+
         auto changed =
             whole ? schema.Read(field, reader, store_.State(ref), audience, context)
                   : schema.ReadUpdate(field, reader, store_.State(ref), audience, context, isFirst);
@@ -1177,7 +1187,12 @@ Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index
         }
 
         // 처음 받은 값은 상태의 처음 값과 같아도 객체의 값과 다를 수 있다.
-        if (changed.Value() || isFirst) {
+        if ((changed.Value() || isFirst) &&
+            (!waits || !before || !KeepUntilSeen(index, ref, field, Move(before.Value())))) {
+            if (timed_) {
+                timed_->Remove(ref, field);
+            }
+
             store_.MarkDirty(ref, NetTypeSchema::FieldRange{.first = field, .count = 1});
         }
 
@@ -1390,6 +1405,8 @@ Result<void> NetClientReplication::ReadDestroy(NetBitReader& reader, uint32 inde
     // 남은 값을 다 쓰고 알린 뒤에 놓는다(ReleaseSettled). 만들지 못했거나 다 쓰지 못했으면 다음
     // 수신 단계로 미룬다. 이 레코드를 거절하면 frame의 다른 객체까지 멈춘다.
     slot->detaching = true;
+    // 놓으면 더 쓰지 않는다. 기다리던 것의 마지막 값을 쓰고 놓는다.
+    (void)FinishTimed(index, *slot);
     slot->detachedIn = frame_;
     Enqueue(index, *slot);
     return Result<void>::Success();
@@ -1477,7 +1494,7 @@ void NetClientReplication::Loosen(uint32 index, Slot& slot, bool keepTypes) noex
         stale.parts = Move(slot.parts);
         for (Part& part : stale.parts) {
             if (part.ref.IsValid()) {
-                uses_.RemoveState(part.ref);
+                ForgetWrites(part.ref);
                 store_.SetObject(part.ref, ObjectHandle{});
                 store_.KeepDirty(part.ref, NetFieldMask{});
             }
@@ -1528,7 +1545,7 @@ void NetClientReplication::RemovePart(uint32 index, Slot& slot, const Part& part
 
 void NetClientReplication::DropState(NetStateRef ref) noexcept {
     UnwatchState(ref);
-    uses_.RemoveState(ref);
+    ForgetWrites(ref);
     store_.Remove(ref);
 }
 

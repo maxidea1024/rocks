@@ -34,6 +34,7 @@ class NetCompareReferences;
 class NetRecordGuardReader;
 class NetRpcInbox;
 class NetSumReferences;
+class NetTimedFields;
 struct NetFieldChange;
 struct NetFieldChanges;
 
@@ -156,6 +157,11 @@ public:
 
     // 받았지만 아직 돌지 않은 RPC의 수다.
     ROCKS_NETREPLICATION_API usize WaitingRpcCount() const noexcept;
+
+    // 화면에 보이는 서버의 tick이다(Docs/Design/GameNetworking 9.25절). NetAtViewTime 필드의 새
+    // 값은 이것이 그 값을 실은 레코드의 tick에 닿은 뒤의 적용에서 객체에 쓴다. 0이면 보는 시각이
+    // 없다: 받은 대로 쓰고, 기다리던 것도 다음 적용에서 모두 쓴다. 적용하기 앞에 부른다.
+    ROCKS_NETREPLICATION_API void SetViewTick(uint32 tick) noexcept;
 
     // 이쪽이 예측하는 부분들이다(Docs/Design/GameNetworking 9.22절). NetMaxPredictedParts개까지다.
     // 받은 Predicted 필드는 저장소에만 두고 객체에 쓰지 않는다. 아직 끝나지 않은 부분의 처음 값은
@@ -1088,9 +1094,22 @@ private:
     void StopPredicting(const NetObjectReference& reference, Part& part) noexcept;
     Result<void> PlacePredicted(uint32 index, Slot& slot, Part& part,
                                 const NetValueContext& context) noexcept;
+    // 기다리던 값을 모두 버리고 마지막에 받은 것을 쓰게 한다. 그런 것이 있었으면 참이다.
+    bool FinishTimed(uint32 index, const Slot& slot) noexcept;
+    // 지금 읽는 레코드의 이 필드를 그 tick을 볼 때까지 쓰지 않을 것인지다.
+    bool IsTimed(const Slot& slot, const Part& part, uint32 field) const noexcept;
+    // 새 값을 실은 tick을 볼 때까지 before를 객체에 둔다. 거짓이면 바로 써야 한다.
+    bool KeepUntilSeen(uint32 index, NetStateRef ref, uint32 field,
+                       NetComparedValue&& before) noexcept;
+    void MarkTimed(uint32 index, NetStateRef ref, uint32 field) noexcept;
+    // 상태의 값을 더 쓰지 않을 때 부른다. 가리키던 것과 기다리던 값을 잊는다.
+    void ForgetWrites(NetStateRef ref) noexcept;
     // 받은 값을 객체에 쓰지 않을 필드인지다.
     bool IsHeldBack(const Slot& slot, const Part& part, uint32 number) const noexcept;
 
+    // 보는 시각을 기다리는 값이다. 처음 쓸 때 만든다.
+    UniquePtr<NetTimedFields> timed_;
+    uint32 viewTick_ = 0;
     PredictedFilter predictedFilter_{*this};
     // FindMispredicted가 받은 값을 바꿔 담는 자리다.
     NetPredictedState renumbered_;

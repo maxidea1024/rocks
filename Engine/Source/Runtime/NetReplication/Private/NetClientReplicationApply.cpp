@@ -6,6 +6,7 @@
 #include "NetRpcInbox.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
+#include "NetTimedFields.h"
 
 #include <Core/Containers/InlineArray.h>
 #include <Core/Guid.h>
@@ -529,6 +530,13 @@ Result<void> NetClientReplication::WriteField(uint32 index, NetStateRef ref, usi
                                               NetValueContext& context) noexcept {
     const NetTypeSchema& type = *store_.Type(ref);
     const bool refers = type.Schema().FieldNode(field).hasObjects;
+    // 더 새 값은 그 tick을 볼 때까지 기다린다.
+    const NetComparedValue* shown =
+        timed_ ? timed_->Find(ref, static_cast<uint32>(field)) : nullptr;
+    if (shown != nullptr && shown->IsEmpty()) {
+        return Result<void>::Success(); // 처음 받은 값을 아직 보지 않는다
+    }
+
     targets_.Clear();
     context.targets = refers ? &targets_ : nullptr;
     auto written = Result<void>::Success();
@@ -540,8 +548,10 @@ Result<void> NetClientReplication::WriteField(uint32 index, NetStateRef ref, usi
         const NotifySuppression quiet =
             registry_->SuppressNotifications(access_, store_.Object(ref), fieldId);
         const NetClientWriteGuard::Pause ours(writeGuard_.Get());
-        written =
-            type.Schema().Dequantize(field, store_.State(ref), type.Value(object, field), context);
+        void* const value = type.Value(object, field);
+        written = shown != nullptr
+                      ? type.Schema().Dequantize(*shown, value, context)
+                      : type.Schema().Dequantize(field, store_.State(ref), value, context);
         unexpected = quiet.Unexpected();
         unexpectedObject = quiet.UnexpectedObject();
         unexpectedField = quiet.UnexpectedField();
@@ -704,7 +714,7 @@ void NetClientReplication::DiscardPart(uint32 index, Slot& slot, usize number) n
     }
 
     UnwatchState(part.ref);
-    uses_.RemoveState(part.ref);
+    ForgetWrites(part.ref);
     store_.SetObject(part.ref, ObjectHandle{});
     store_.KeepDirty(part.ref, NetFieldMask{});
     RewriteUsers(NetObjectReference{.object = NetObjectId(index, slot.generation),
@@ -998,6 +1008,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     }
 
     uses_.Clear();
+    timed_.Reset();
     levels_.Clear();
     mismatches_.Clear();
     mismatchesFull_ = false;
@@ -1012,6 +1023,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     predictedCount_ = 0;
     predictedTick_ = 0;
     readServerTick_ = 0;
+    viewTick_ = 0;
     failure_ = ErrorCode::None;
     typeMismatch_ = false;
     if (context.stats != nullptr) {

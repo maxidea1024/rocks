@@ -280,6 +280,11 @@ public:
         return initialFields_;
     }
 
+    // 받는 쪽이 보는 시각에 맞춰 쓸 필드다(NetAtViewTime). 형식과 해시에는 들지 않는다.
+    const NetFieldMask& ViewTimeFields() const noexcept {
+        return viewTimeFields_;
+    }
+
     const NetFieldMask& PredictedFields() const noexcept {
         return predictedFields_;
     }
@@ -352,6 +357,13 @@ public:
     // Registry의 쓰기 오류(Busy면 나중에 다시 할 수 있다).
     ROCKS_NETREPLICATION_API Result<void> Dequantize(usize field, Span<const uint8> state,
                                                      void* value,
+                                                     const NetValueContext& context) const noexcept;
+
+    // 상태의 필드 하나를 따로 담는다. 오류: OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<NetComparedValue>
+    CopyValue(usize field, Span<const uint8> state) const noexcept;
+    // CopyValue로 담아 둔 값을 쓴다. 나머지는 상태를 쓰는 것과 같다.
+    ROCKS_NETREPLICATION_API Result<void> Dequantize(const NetComparedValue& kept, void* value,
                                                      const NetValueContext& context) const noexcept;
 
     // 게임 값을, 상대가 받아 되돌린 값으로 바꾼다. 예측하는 쪽과 서버가 스텝마다 불러 같은 값에서
@@ -479,6 +491,10 @@ private:
     // 필드 하나의 계수 칸 수다: 잘린 횟수, 거절한 횟수, 표시를 놓친 횟수.
     static constexpr usize CounterCount = 3;
 
+    // 필드의 칸 하나를 0으로 채워 잡는다.
+    Result<NetComparedValue> MakeCell(usize field) const noexcept;
+    Result<void> DequantizeCell(usize field, const uint8* cell, void* value,
+                                const NetValueContext& context) const noexcept;
     void ReportRejected(usize field, ErrorCode error,
                         const NetValueContext& context) const noexcept;
     // scratch(새 값)로 상태를 바꾼다. 같으면 새 값을 버리고 거짓이다.
@@ -503,6 +519,7 @@ private:
     NetFieldMask otherFields_{};
     NetFieldMask initialFields_{};
     NetFieldMask predictedFields_{};
+    NetFieldMask viewTimeFields_{};
     NetFieldMask roundedFields_{};
     uint64 predictedBits_ = 0;
     uint64 plainFields_ = 0;

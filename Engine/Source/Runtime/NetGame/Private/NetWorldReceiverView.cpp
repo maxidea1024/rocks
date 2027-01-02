@@ -141,6 +141,7 @@ bool NetWorldReceiver::FinishTrack(ObjectHandle actor) noexcept {
 void NetWorldReceiver::SetView(const NetViewTime& view, const NetTrackSettings& settings) noexcept {
     view_ = view;
     trackSettings_ = settings;
+    replication_->SetViewTick(view.tick.ToWire());
     tracks_.ForEach([&](const ObjectHandle& actor, UniquePtr<NetPlacementTrack>& track) noexcept {
         const Received* entry = received_.Find(actor);
         if (entry == nullptr || entry->releasing) {

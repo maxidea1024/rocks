@@ -36,6 +36,8 @@ struct FieldNetMeta {
     NetFieldCondition condition = NetFieldCondition::None;
     NetQuantizeMode quantize = NetQuantizeMode::Default;
     bool predicted = false;
+    // 클라이언트가 이 값을 보낸 tick을 화면에 보일 때 객체에 쓴다(NetAtViewTime, 9.25절).
+    bool atViewTime = false;
     // struct 필드의 멤버마다 변경 bit를 따로 준다(NetSplit).
     bool split = false;
     // struct 필드의 갱신에서 상대가 이미 가진 멤버를 뺀다(NetDelta, 7.72절). 받는 쪽에서는 언제나

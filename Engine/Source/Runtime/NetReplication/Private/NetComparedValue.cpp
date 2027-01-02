@@ -59,17 +59,13 @@ void NetComparedValue::Reset() noexcept {
     order_.Clear();
 }
 
-Result<NetComparedValue>
-NetSchema::QuantizeForCompare(usize field, const void* value,
-                              const NetValueContext& context) const noexcept {
-    using Made = Result<NetComparedValue>;
-    ROCKS_ASSERT(context.targets == nullptr);
-    const NetValueNode& node = FieldNode(field);
+Result<NetComparedValue> NetSchema::MakeCell(usize field) const noexcept {
     // 복제할 멤버가 없는 struct는 크기가 0이다. 그래도 칸이 있어야 견줄 수 없는 값과 구별된다.
-    const usize bytes = node.stateSize == 0 ? 1 : node.stateSize;
+    const usize size = FieldNode(field).stateSize;
+    const usize bytes = size == 0 ? 1 : size;
     auto memory = allocator_->Allocate(bytes, NetStateAlignment);
     if (!memory) {
-        return Made::Failure(memory.Error());
+        return Result<NetComparedValue>::Failure(memory.Error());
     }
 
     platform::MemoryZero(memory.Value(), bytes);
@@ -77,6 +73,42 @@ NetSchema::QuantizeForCompare(usize field, const void* value,
     made.schema_ = this;
     made.cell_ = static_cast<uint8*>(memory.Value());
     made.field_ = field;
+    return Result<NetComparedValue>::Success(Move(made));
+}
+
+Result<NetComparedValue> NetSchema::CopyValue(usize field, Span<const uint8> state) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    auto made = MakeCell(field);
+    if (!made) {
+        return made;
+    }
+
+    const NetValueNode& node = FieldNode(field);
+    const NetValueContext context;
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    // 도중에 실패하면 made가 만들던 블록을 돌려준다.
+    auto done = ops.Copy(node, state.Data() + node.stateOffset, made.Value().cell_);
+    return done ? Move(made) : Result<NetComparedValue>::Failure(done.Error());
+}
+
+Result<void> NetSchema::Dequantize(const NetComparedValue& kept, void* value,
+                                   const NetValueContext& context) const noexcept {
+    ROCKS_ASSERT(kept.schema_ == this && kept.cell_ != nullptr);
+    return DequantizeCell(kept.field_, kept.cell_, value, context);
+}
+
+Result<NetComparedValue>
+NetSchema::QuantizeForCompare(usize field, const void* value,
+                              const NetValueContext& context) const noexcept {
+    using Made = Result<NetComparedValue>;
+    ROCKS_ASSERT(context.targets == nullptr);
+    const NetValueNode& node = FieldNode(field);
+    auto cell = MakeCell(field);
+    if (!cell) {
+        return cell;
+    }
+
+    NetComparedValue made = Move(cell.Value());
     Array<uint32> order(*allocator_);
     NetValueOps ops(nodes_.View(), *allocator_, context);
     if (IsKeyedForm(node.form)) {

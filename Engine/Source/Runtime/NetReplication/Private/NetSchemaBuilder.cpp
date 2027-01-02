@@ -21,8 +21,8 @@ bool HasValueSpecifier(const FieldNetMeta& meta) noexcept {
 }
 
 bool HasFieldSpecifier(const FieldNetMeta& meta) noexcept {
-    return meta.condition != NetFieldCondition::None || meta.predicted || meta.split ||
-           meta.delta || !meta.group.IsEmpty();
+    return meta.condition != NetFieldCondition::None || meta.predicted || meta.atViewTime ||
+           meta.split || meta.delta || !meta.group.IsEmpty();
 }
 
 uint32 AlignUp(uint32 value, uint32 alignment) noexcept {
@@ -244,6 +244,11 @@ Result<void> NetSchemaBuilder::AddSourceField(const NetValueShape& shape, uint32
                     "a predicted field must reach the controlling connection");
     }
 
+    if (meta.atViewTime && meta.condition == NetFieldCondition::InitialOnly) {
+        return Fail(ErrorCode::InvalidArgument,
+                    "a field that never changes cannot wait for its view time");
+    }
+
     if (!meta.split) {
         return AddField(FieldInput{shape, meta, meta, source, nullptr});
     }
@@ -378,6 +383,10 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
         if (schema_.nodes_[field.node].isRounded) {
             schema_.roundedFields_.Set(index);
         }
+    }
+
+    if (input.meta.atViewTime) {
+        schema_.viewTimeFields_.Set(index);
     }
 
     if (field.group != NetSchemaField::NoGroup) {

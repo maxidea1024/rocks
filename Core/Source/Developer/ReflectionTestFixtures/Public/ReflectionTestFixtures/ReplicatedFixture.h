@@ -205,6 +205,32 @@ private:
     }
 };
 
+// 보는 시각에 맞춰 쓰는 값을 둔다.
+ROCKS_CLASS()
+class ReplicatedShown : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedShown(Allocator& allocator) noexcept : pose(allocator), hit(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, NetAtViewTime, Notify, OnReplicated = "OnShots") int32 shots = 0;
+    ROCKS_PROPERTY(Replicated, NetAtViewTime, NetMaxCount = 32) String pose;
+    ROCKS_PROPERTY(Replicated, NetAtViewTime, NetDelta) ReplicatedHit hit;
+    ROCKS_PROPERTY(Replicated, NetAtViewTime, Transient) WeakObjectRef<Object> aim;
+    ROCKS_PROPERTY(Replicated, NetAtViewTime, Predicted) int32 charge = 0;
+    ROCKS_PROPERTY(Replicated) int32 score = 0;
+
+    ROCKS_NATIVE() int32 shotCalls = 0;
+    ROCKS_NATIVE() int32 previousShots = -1;
+
+private:
+    void OnShots(int32 previous) noexcept {
+        ++shotCalls;
+        previousShots = previous;
+    }
+};
+
 // bit 멤버는 주소가 없어 복제할 수 없다.
 ROCKS_STRUCT()
 struct ReplicatedBits {
@@ -232,7 +258,7 @@ public:
 
     ROCKS_PROPERTY(Replicated) int32 speed = 0;
     ROCKS_PROPERTY(Replicated, Notify) int32 gold = 0;
-    ROCKS_PROPERTY(Replicated, Notify) int32 rank = 0;
+    ROCKS_PROPERTY(Replicated, NetAtViewTime, Notify) int32 rank = 0;
     ROCKS_PROPERTY(Replicated, Apply = "Settle") int32 height = 0;
     ROCKS_PROPERTY(Replicated, NetMaxCount = 8) String title;
     ROCKS_PROPERTY(Replicated) Array<int32> marks;
