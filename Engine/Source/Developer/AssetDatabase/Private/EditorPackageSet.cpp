@@ -131,7 +131,7 @@ EditorPackageSet::EditorPackageSet(Allocator& allocator,
                                    const EditorPackageSetConfig& config) noexcept
     : allocator_(&allocator), config_(config), open_(allocator), roots_(allocator),
       packageIds_(allocator), edges_(allocator), pendingEdges_(allocator),
-      outsideReadStops_(allocator) {
+      cleanedFolders_(allocator), outsideReadStops_(allocator) {
 }
 
 EditorPackageSet::~EditorPackageSet() {
@@ -3411,8 +3411,8 @@ Result<void> EditorPackageSet::WriteVerified(const EditorPackageInfo& info,
         diagnostic = editor_package_detail::EditorDiagnostic(code, error, id);
         return Result<void>::Failure(error);
     };
-    // 실패하면 임시 파일을 지운다(지우기 실패는 무시 — 다음 쓰기의 고아 정리가 지운다).
-    auto discard = [&]() noexcept { (void)files.Delete(temp.Data(), temp.ByteCount()); };
+    // 실패하면 임시 파일을 지운다.
+    auto discard = [&]() noexcept { DiscardTemporary(temp); };
     {
         platform::File file;
         if (auto opened =
@@ -3535,10 +3535,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         }
     }
 
-    // 실패하면 임시 파일을 지운다(지우기 실패는 무시 — 다음 저장의 고아 정리가 지운다).
-    auto discard = [&]() noexcept {
-        (void)files.Delete(temp.View().Data(), temp.View().ByteCount());
-    };
+    // 실패하면 임시 파일을 지운다.
+    auto discard = [&]() noexcept { DiscardTemporary(temp.View()); };
     PackageWriteOptions write;
     FillWriteOptions(info, plan, write);
     // 제자리 문구 재발급(Docs/Design/Localization 7.3절 LZ5c3e2b1c — 복제가 아닌 쓰기에 목록이
@@ -3891,10 +3889,20 @@ uint64 EditorPackageSet::RetainedBulkBytes(uint64 oldest) const noexcept {
     return bytes;
 }
 
+void EditorPackageSet::DiscardTemporary(StringView temp) noexcept {
+    const platform::FileStatus removed = config_.files->Delete(temp.Data(), temp.ByteCount());
+    if (!removed && removed.code != platform::FileCode::NotFound) {
+        (void)cleanedFolders_.Erase(
+            StringView(temp.Data(), editor_package_detail::EditorParentBytes(temp)));
+    }
+}
+
 void EditorPackageSet::DeleteOrphans(AssetId id, StringView target,
                                      Array<EditorWarning>* warnings) noexcept {
     platform::FileSystem& files = *config_.files;
     auto warn = [&](ErrorCode error) noexcept {
+        (void)cleanedFolders_.Erase(
+            StringView(target.Data(), editor_package_detail::EditorParentBytes(target)));
         if (warnings != nullptr) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::OrphanNotDeleted;
@@ -3904,10 +3912,28 @@ void EditorPackageSet::DeleteOrphans(AssetId id, StringView target,
         }
     };
 
-    // 같은 디렉터리의 고아 임시 파일(정확한 모양만 — 5.5절 8)을 지운다. 정리는 저장의 일부가 아니라
-    // 실패는 경고다(첫 실패 하나 — 자리는 WriteAndReplace가 잡았다). 지우기 실패 뒤에도 나머지를
+    // 같은 디렉터리의 고아 임시 파일(정확한 모양만 — 5.5절 8)을 지운다. 앞서 죽은 실행이 남긴
+    // 것이라 폴더마다 한 번이면 된다. 정리는 저장의 일부가 아니라 실패는 경고이고(첫 실패 하나 —
+    // 자리는 WriteAndReplace가 잡았다), 다음 저장이 다시 정리한다. 지우기 실패 뒤에도 나머지를
     // 지운다.
     const usize parentBytes = editor_package_detail::EditorParentBytes(target);
+    const StringView folder(target.Data(), parentBytes);
+    if (cleanedFolders_.Contains(folder)) {
+        return;
+    }
+
+    String cleaned(*allocator_);
+    Result<void> recorded = cleaned.TryAssign(folder);
+    if (recorded) {
+        auto added = cleanedFolders_.Add(Move(cleaned));
+        recorded = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }
+
+    if (!recorded) {
+        warn(recorded.Error());
+        return;
+    }
+
     Array<String> names(*allocator_);
     EditorOrphanContext context{&names};
     if (auto listed =

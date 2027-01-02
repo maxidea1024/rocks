@@ -18,6 +18,7 @@
 #include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
@@ -1395,7 +1396,10 @@ private:
     Result<void> WriteAndReplace(EditorPackageInfo& info, SavePlan& plan,
                                  Array<EditorWarning>* warnings, AssetDiagnostic& diagnostic,
                                  const DuplicateWrite* duplicate = nullptr) noexcept;
+    // target의 폴더에 남은 임시 파일을 지운다. 이 집합이 이미 정리한 폴더면 아무것도 하지 않는다.
     void DeleteOrphans(AssetId id, StringView target, Array<EditorWarning>* warnings) noexcept;
+    // 쓰다 만 임시 파일을 지운다. 지우지 못하면 다음 저장이 그 폴더를 다시 정리한다.
+    void DiscardTemporary(StringView temp) noexcept;
     Result<void> PreparePending(Pending& pending, AssetDiagnostic& diagnostic) noexcept;
     usize LowerBound(AssetId id) const noexcept;
 
@@ -1430,6 +1434,8 @@ private:
     Array<ReferenceEdgeDelta> pendingEdges_;
     // Create의 초기화나 파생 에셋의 생성기를 부르는 동안이다(그 안의 Create·Save는 Busy).
     bool creating_ = false;
+    // 남은 임시 파일을 정리한 폴더다(절대 경로). 저장마다 폴더를 열거하지 않게 한다(7.1절 34.6).
+    HashSet<String> cleanedFolders_;
     // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
     EditorPackageCloseGuard* closeGuard_ = nullptr;
     // 파일을 옮기기 전에 집합 밖의 읽기를 멈춘다(AddOutsideReadStop).
