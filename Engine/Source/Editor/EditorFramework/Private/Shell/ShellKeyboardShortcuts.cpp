@@ -3,12 +3,14 @@
 #include "KeyboardShortcutsView.h"
 #include "ShellContent.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
+#include <UiFramework/Application/Commands.h>
 
 namespace rocks::editor {
 
@@ -58,6 +60,20 @@ Result<void> RegisterShellKeyboardShortcuts(PanelRegistry& panels, EditorCommand
     }
 
     return Result<void>::Success();
+}
+
+Result<void> MapKeyboardShortcutsCommand(ui::CommandList& commands,
+                                         PanelRegistry& panels) noexcept {
+    PanelRegistry* registry = &panels;
+    return commands.Map(MainFrameKeyboardShortcutsCommand,
+                        {.execute = Delegate<void()>::CreateLambda([registry]() noexcept {
+                             if (auto opened = registry->Open(KeyboardShortcutsPanelId); !opened) {
+                                 Log::Warning(
+                                     LogEditorFramework,
+                                     "The Keyboard Shortcuts panel could not be opened ({Error})",
+                                     ErrorCodeName(opened.Error()));
+                             }
+                         })});
 }
 
 } // namespace rocks::editor

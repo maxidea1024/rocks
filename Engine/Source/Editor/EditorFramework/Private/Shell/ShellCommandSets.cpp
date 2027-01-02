@@ -144,6 +144,15 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
         }
 
         if (added) {
+            added = mainFrame_.Add(MainFrameKeyboardShortcutsCommand,
+                                   Loc("Shell.Commands.KeyboardShortcuts", "Keyboard Shortcuts..."),
+                                   Loc("Shell.Commands.KeyboardShortcutsToolTip",
+                                       "Configure the keyboard shortcuts of this editor"),
+                                   {.primary = KeyboardShortcutsChord, .secondary = {}},
+                                   MainFrameCommandCategory);
+        }
+
+        if (added) {
             added = mainFrame_.Add(
                 MainFrameOpenElementTreeCommand,
                 Loc("Shell.Commands.OpenElementTree", "Open Element Tree"),

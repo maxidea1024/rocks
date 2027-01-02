@@ -1,5 +1,7 @@
 #include "ShellSelfTest.h"
 
+#include "ShellAboutWindow.h"
+
 #include <cstdio>
 
 #include "../Console/ConsoleInput.h"
@@ -171,6 +173,7 @@ constexpr StringView MenuSelfTestMenuName = "Shell.MainMenu.SelfTest";
 constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
 // 배치에 자리가 없어 새 창에 연 패널 캡처 파일이다(20.12절 STD167 — 직접 본다).
 constexpr StringView PanelWindowFileName = "PanelWindow.ppm";
+constexpr StringView AboutWindowFileName = "AboutWindow.ppm";
 // 상태 표시줄 진행 영역 캡처 파일 이름이다(28장 28.6절 — 사람 대신 직접 보는 그림).
 constexpr StringView StatusBarProgressFileName = "StatusBarProgress.ppm";
 constexpr StringView StatusBarProgressListFileName = "StatusBarProgressList.ppm";
@@ -841,6 +844,27 @@ void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     expect(panels.Close(KeyboardShortcutsPanelId).IsOk() && DrawShellFrames(windows) &&
                windowCount() == before && !panels.IsOpen(KeyboardShortcutsPanelId),
            "closing the panel closes its window");
+}
+
+// 정보 창이 모달로 한 번만 열리고, 그려지고, 닫히는지 본다.
+void CheckAboutWindow(Allocator& allocator, ui::UiWindowSet& windows, const ShellContent& content,
+                      const SharedPtr<ui::TextShaper>& shaper, const auto& expect) noexcept {
+    ShellAboutWindow about(allocator, shaper);
+    expect(!about.Open(), "the About window needs a main window");
+    about.AttachWindow(content.root);
+    expect(about.Open() && about.IsOpen() && DrawShellFrames(windows), "the About window opens");
+    const ui::ModalWindowId opened = about.ModalId();
+    ui::UiWindow* modal = windows.FindModalWindow(opened);
+    expect(modal != nullptr && windows.ActiveModalWindow() == modal,
+           "the About window is the active modal window");
+    expect(about.Open() && about.ModalId() == opened, "the About window opens only once");
+    ShellImage image(allocator);
+    expect(modal != nullptr && CaptureShellWindow(windows, *modal, image) &&
+               WriteShellCapture(allocator, image, AboutWindowFileName),
+           "the About window is captured");
+    about.Close();
+    expect(!about.IsOpen() && DrawShellFrames(windows) && windows.ActiveModalWindow() == nullptr,
+           "the About window closes");
 }
 
 // Build 메뉴와 기능 모듈 막대 메뉴(셸 메뉴가 아닌 것)를 하나씩 열어 그려지는지 보고 `MainMenu<이름
@@ -4906,6 +4930,7 @@ int32 RunShellSelfTest(
 
     if (plan.Begin("Shell.Menus")) {
         CheckMenuRegistry(windows, primary, menuBar, menus, allocator, expect);
+        CheckAboutWindow(allocator, windows, content, shaper, expect);
     }
 
     if (plan.Begin("Shell.Commands")) {

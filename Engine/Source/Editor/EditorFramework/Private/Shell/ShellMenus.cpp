@@ -1,5 +1,6 @@
 #include "ShellMenus.h"
 
+#include "ShellAboutWindow.h"
 #include "ShellFileNotices.h"
 #include "ShellLayout.h"
 #include "ProjectsWindow.h"
@@ -33,9 +34,12 @@ constexpr TextLiteral MenuHelpText = Loc("Shell.Menu.Help", "Help");
 constexpr TextLiteral FileOpenHeadingText = Loc("Shell.Menu.File.OpenHeading", "Open");
 constexpr TextLiteral FileSaveHeadingText = Loc("Shell.Menu.File.SaveHeading", "Save");
 constexpr TextLiteral FileProjectHeadingText = Loc("Shell.Menu.File.ProjectHeading", "Project");
+constexpr TextLiteral EditHistoryHeadingText = Loc("Shell.Menu.Edit.HistoryHeading", "History");
 constexpr TextLiteral FileExitText = Loc("Shell.Menu.File.Exit", "Exit");
 constexpr TextLiteral FileExitToolTipText =
     Loc("Shell.Menu.File.ExitToolTip", "Closes Rocks Strata");
+constexpr TextLiteral HelpAboutToolTipText =
+    Loc("Shell.Menu.Help.AboutToolTip", "Version and platform information");
 constexpr TextLiteral HelpAboutText = Loc("Shell.Menu.Help.About", "About Rocks Strata");
 constexpr TextLiteral WindowSaveLayoutText = Loc("Shell.Menu.Window.SaveLayout", "Save Layout");
 constexpr TextLiteral WindowSaveLayoutToolTipText =
@@ -64,10 +68,11 @@ Delegate<void()> MakeOpenProjects(ProjectsWindow& window, ProjectsWindowMode mod
 
 ShellMenus::ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
                        ShellLevels& levels, ShellFileNotices& fileNotices, RecentProjects& recent,
-                       ShellProjectSwitch& projects, ProjectsWindow& projectsWindow) noexcept
+                       ShellProjectSwitch& projects, ProjectsWindow& projectsWindow,
+                       ShellAboutWindow& about) noexcept
     : registry_(registry), panels_(panels), layout_(layout), levels_(levels),
       fileNotices_(fileNotices), recent_(recent), projects_(projects),
-      projectsWindow_(projectsWindow) {
+      projectsWindow_(projectsWindow), about_(about) {
 }
 
 Result<void> ShellMenus::Register() noexcept {
@@ -339,7 +344,8 @@ Result<void> ShellMenus::RegisterEdit() noexcept {
     // Edit: 레벨 Undo·Redo(글이 기록부 다음 제목을 따른다 — 동적 묶음).
     const ShellLevels* levels = &levels_;
     auto added = registry_.AddDynamicSection(
-        owner_, ShellEditMenuName, {.name = ShellEditHistorySection},
+        owner_, ShellEditMenuName,
+        {.name = ShellEditHistorySection, .heading = EditHistoryHeadingText},
         {.menu = MenuDynamicFill::CreateLambda(
              [levels](ui::MenuBuilder& menu, const MenuFillContext&) noexcept -> Result<void> {
                  levels->AddEditEntries(menu);
@@ -430,14 +436,21 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
 }
 
 Result<void> ShellMenus::RegisterHelp() noexcept {
-    return registry_.AddEntry(owner_, ShellHelpMenuName, ShellHelpAboutSection,
-                              {.kind = MenuEntryKind::Action,
-                               .name = "About",
-                               .label = HelpAboutText,
-                               .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {
-                                              Log::Info(LogEditorFramework,
-                                                        "Rocks Strata (editor shell)");
-                                          })}});
+    ShellAboutWindow* about = &about_;
+    return registry_.AddEntry(
+        owner_, ShellHelpMenuName, ShellHelpAboutSection,
+        {.kind = MenuEntryKind::Action,
+         .name = "About",
+         .label = HelpAboutText,
+         .action = {.execute = Delegate<void()>::CreateLambda([about]() noexcept {
+                        if (auto opened = about->Open(); !opened) {
+                            Log::Warning(LogEditorFramework,
+                                         "The About window could not be "
+                                         "opened ({Error})",
+                                         ErrorCodeName(opened.Error()));
+                        }
+                    }),
+                    .toolTip = HelpAboutToolTipText}});
 }
 
 void ShellMenus::AttachWindow(platform::Window& window) noexcept {

@@ -33,6 +33,7 @@
 #include "Shell/ShellElementTree.h"
 #include "Shell/ShellMessageLog.h"
 #include "Shell/ShellExitPrompts.h"
+#include "Shell/ShellAboutWindow.h"
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
@@ -92,6 +93,7 @@
 #include "Shell/ShellUnsavedWork.h"
 #include "Thumbnails/ShellThumbnails.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
@@ -1063,8 +1065,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         levels.SetTitleHandler({});
         projectSwitch.SetCurrentProjectAction({});
     };
+    ShellAboutWindow about(allocator, shaper.Value());
     ShellMenus shellMenus(menus, panels, layout, levels, fileNotices, recent, projectSwitch,
-                          projectsWindow);
+                          projectsWindow, about);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
@@ -1679,6 +1682,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
     };
+    about.AttachWindow(content.Value().root);
+    ROCKS_ON_SCOPE_EXIT {
+        about.DetachWindow();
+    };
     missingObjects.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
         missingObjects.DetachWindow();
@@ -1952,6 +1959,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    if (auto mapped = MapKeyboardShortcutsCommand(*levels.MainFrameCommands(), panels); !mapped) {
+        Log::Error(LogEditorFramework, "Keyboard Shortcuts could not be mapped ({Error})",
+                   ErrorCodeName(mapped.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)levels.MainFrameCommands()->Unmap(MainFrameKeyboardShortcutsCommand);
+    };
 
     // Element Tree 패널이다(28장 STD105 — 기본 배치에 열지 않는다, Window 메뉴에 든다).
     if (auto registered = RegisterShellElementTree(panels, windows, elementTree); !registered) {

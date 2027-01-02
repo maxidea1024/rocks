@@ -53,6 +53,8 @@ inline constexpr Guid MainFrameExplainCommand{MainFrameCommandDomain, 9};
 // File › Save All과 Choose Files to Save...다(UE FMainFrameCommands::SaveAll·ChooseFilesToSave).
 inline constexpr Guid MainFrameSaveAllCommand{MainFrameCommandDomain, 10};
 inline constexpr Guid MainFrameChooseFilesToSaveCommand{MainFrameCommandDomain, 11};
+// Edit › Configuration의 Keyboard Shortcuts...다.
+inline constexpr Guid MainFrameKeyboardShortcutsCommand{MainFrameCommandDomain, 12};
 
 // Strata.AssetEditor 명령이다(UE FAssetEditorCommonCommands::SaveAsset — 창의 에셋을 저장한다).
 inline constexpr Guid AssetEditorSaveCommand{AssetEditorCommandDomain, 1};
