@@ -1,6 +1,6 @@
 # 화면에 바로 그리기(ScreenCanvas)
 
-설계일 2027-01-02, 개정 8(SC5 세부 제안). SC1·SC2·SC3·SC4는 구현했다(11장). 담당은 UI 세션이다.
+설계일 2027-01-02, 개정 8(SC5 세부). SC1·SC2·SC3·SC4는 구현했다(11장). 담당은 UI 세션이다.
 
 게임 코드가 위젯을 만들지 않고 프레임마다 글자, 선, 상자, 그림을 플레이어의 화면에 바로 그리는 기능이다. 조준선, 표적 표시, 머리 위 이름, 드래그로 고르는 사각형, 시제품 HUD에 쓴다. UE의 `AHUD::DrawHUD`와 `UCanvas`에 대응한다. 글꼴 설계의 [FP5](Font/10-Stages.ko.md)가 이 문서다.
 
@@ -220,7 +220,7 @@ public:
 
 `DrawToRenderTarget(target, options, draw)`. `draw`는 같은 `ScreenCanvas`를 받고, 시점이 없어 `Project`는 쓸 수 없다. UE의 `BeginDrawCanvasToRenderTarget`과 `UCanvasRenderTarget2D`에 대응한다.
 
-아래 세부는 제안이다. 줄을 맡은 Terrain 세션의 의견을 반영했다. 렌더러 쪽은 Rendering 세션과 정한 뒤 구현한다.
+아래 세부는 줄을 맡은 Terrain 세션, 렌더러를 맡은 Rendering 세션과 정했다.
 
 **부르는 쪽.** `ScreenCanvasSubsystem::DrawToRenderTarget(target, options, draw, done) → 번호`. `draw`는 그 자리에서 한 번 불리고, 기록은 사본으로 남는다. 부른 뒤에 게임의 값이 바뀌어도 그림은 부른 때의 것이다. 크기는 부른 때의 대상 크기이고, 좌표 1은 픽셀 하나다(UI 배율을 곱하지 않는다). 눌림 영역은 넣을 수 없다. 취소와 `done`, 바로 돌려주는 오류는 `RenderTargetScene::DrawMaterial`과 같다.
 
@@ -246,9 +246,12 @@ public:
 
 **줄의 다른 자리.** `OpenTarget`은 `Material`과 같은 검사(2D, 정수가 아닌 형식, 블렌드)를 한다. `Finish`, `CountWait`, `ReportFailure`, `ActionName`은 `Passes`의 갈래와 로그 문장을 따로 둔다.
 
-UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다. "적었다"(7.4절)는 그 pass가 실행될 때 남긴다.
+UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다. `RenderTargetPasses`는 RenderGraph 모듈에 두고, RenderData의 요청은 전방 선언한 포인터만 갖는다. `RenderTargetPassSource`는 줄이 있는 WorldIntegration에 둔다.
 
-**색.** 대상에는 선형 값을 쓴다. UI 셰이더의 선형 출력을 쓰고, sRGB 형식은 장치가 부호화한다. 화면용 파이프라인은 8 bit 형식 둘뿐이라, 대상의 형식마다 처음 쓸 때 파이프라인을 만든다. 알파는 덮은 정도다(7.2절의 표와 같다). `Additive`와 `Modulate`는 알파를 그대로 둔다.
+장면 렌더러는 지금 `RenderLaneContext`를 받지 않는다. `SceneRenderer::Record`와 `RendererGpu::AddScenePasses`의 마지막 인자로 더하고(기본 null) `SceneLaneRenderer`가 넘긴다. 부르는 동안만 쓰고, pass의 람다는 잡지 않는다. null이면 `Passes` 요청만 `InvalidState`로 끝내고 로그를 한 번 남긴다. 대상은 `ImportTargetDrawTarget`이 가져온 것을 넘긴다. 따로 가져오면 같은 대상을 쓰는 앞뒤 요청의 순서가 끊긴다.
+ "적었다"(7.4절)는 그 pass가 실행될 때 남긴다.
+
+**색.** 대상에는 선형 값을 쓴다. UI 셰이더의 선형 출력을 쓰고, sRGB 형식은 장치가 부호화한다. 화면용 파이프라인은 8 bit 형식 둘뿐이라, 대상의 형식마다 처음 쓸 때 파이프라인을 만든다. 렌더 lane을 세우지 않고, 만드는 동안 `NotReady`를 돌려준다. 알파는 덮은 정도다(7.2절의 표와 같다). `Additive`와 `Modulate`는 알파를 그대로 둔다.
 
 **글자.** 글리프 아틀라스는 프레임이 지나면 바뀔 수 있다. 줄에서 기다리는 기록은 글리프의 UV가 아니라 글 배치를 갖고, 보낼 때마다 UV를 다시 찾는다.
 
@@ -298,7 +301,7 @@ UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다.
 
 ## 11. 개정 기록
 
-- 개정 8(2027-01-02): 7장에 SC5의 세부 제안을 적었다. render target의 줄에 pass를 더하는 요청을 새로 두고, 대상의 형식마다 선형 출력 파이프라인을 만든다.
+- 개정 8(2027-01-02): 7장에 SC5의 세부를 적었다. render target의 줄에 pass를 더하는 요청을 새로 두고, 대상의 형식마다 선형 출력 파이프라인을 만든다.
 - 개정 7(2027-01-02): SC4를 구현하며 맞췄다. 판정하는 쪽을 거는 곳은 PlayerController가 아니라 World의 `GameplayWorldSubsystem`이다(PlayerController가 재생성되어도 다시 걸 필요가 없다). 같은 priority면 위에 그린 소스가 먼저다. 포인터마다 사건을 따로 보내고, 영역에서 시작한 누름의 놓음은 Actor에 보내지 않는다.
 - 개정 6(2027-01-02): SC3 리뷰를 반영했다. 한 채널 텍스처를 압축 설정에 맞게 읽고, 거리장 글자의 칸을 외곽선만큼 넓히고, 유한하지 않은 글자 값을 거절한다.
 - 개정 5(2027-01-02): SC3을 구현하며 맞췄다. 글꼴을 쥐는 곳과 놓는 때, 외곽선 두께의 단위와 한도, 마스크 글자를 삼각형으로 기록하는 까닭, 화소 시험의 자리를 적었다.
