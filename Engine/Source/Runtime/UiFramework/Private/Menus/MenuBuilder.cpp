@@ -5,6 +5,7 @@
 #include <UiFramework/Menus/MenuHeading.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/UniformGrid.h>
 #include <UiFramework/Menus/MenuSeparator.h>
 #include <UiFramework/Menus/MenuWidgetSlot.h>
 
@@ -13,6 +14,8 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogMenuBuilder{"UiFramework.MenuBuilder"};
+// 아이콘 칸 폭은 아이콘 + 2다(UE WidthOverride(MenuIconSize + 2)).
+constexpr float IconColumnExtra = 2.0f;
 
 } // namespace
 
@@ -153,7 +156,8 @@ void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind
     AddEntry(label, Move(action), FirstValidChord(commands.Bindings().Chords(*info)));
 }
 
-void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget) noexcept {
+void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget,
+                            VectorImageKey icon) noexcept {
     FlushPending();
     if (!status_) {
         return;
@@ -210,11 +214,70 @@ void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget)
     status_ = row.Value()->Construct(
         {.slots = Span<const StackPanel::SlotArgs>(slots + first, 2 - first)});
     if (status_) {
-        status_ = holder.Value()->SetPadding(style.rowPadding);
+        Vec4 padding = style.rowPadding;
+        if (icon != VectorImageKey{}) {
+            // 아이콘 칸은 명령 항목과 같다(아이콘 폭에 2를 더한 칸의 가운데).
+            const float left = padding.x + style.iconPadding.x;
+            holder.Value()->SetIcon(icon, left + IconColumnExtra * 0.5f, style.iconSize);
+            padding.x = left + style.iconSize + IconColumnExtra + style.iconPadding.z;
+        }
+
+        status_ = holder.Value()->SetPadding(padding);
     }
 
     if (status_) {
         status_ = holder.Value()->TryAddChild(row.Value());
+    }
+
+    if (status_) {
+        status_ = panel_->AddItem(holder.Value());
+    }
+
+    hasItems_ = hasItems_ || static_cast<bool>(status_);
+}
+
+void MenuBuilder::AddColumns(Span<const MenuFill> columns) noexcept {
+    FlushPending();
+    if (!status_) {
+        return;
+    }
+
+    Allocator& allocator = context_->GetAllocator();
+    auto grid = SharedPtr<UniformGrid>::TryMake(allocator, allocator);
+    auto holder = SharedPtr<MenuWidgetSlot>::TryMake(allocator, allocator, panel_.Get());
+    if (!grid || !holder) {
+        status_ = Result<void>::Failure(ErrorCode::OutOfMemory);
+        return;
+    }
+
+    MenuPanel* previous = nullptr;
+    for (usize index = 0; index < columns.Size(); ++index) {
+        MenuBuilder column(context_, panel_->Owner());
+        if (columns[index].IsBound()) {
+            status_ = columns[index].Execute(column);
+        }
+
+        auto made = column.MakePanel();
+        if (status_ && !made) {
+            status_ = Result<void>::Failure(made.Error());
+        }
+
+        if (!status_) {
+            return;
+        }
+
+        made.Value()->JoinColumn(*panel_, previous);
+        previous = made.Value().Get();
+        status_ = grid.Value()->TryAddSlot(made.Value(), 0, static_cast<uint32>(index));
+        if (!status_) {
+            return;
+        }
+    }
+
+    status_ = holder.Value()->TryAddChild(grid.Value());
+    if (status_) {
+        // UE SWidgetBlock — 라벨이 없는 위젯의 둘레 1이다.
+        status_ = holder.Value()->SetPadding({1.0f, 1.0f, 1.0f, 1.0f});
     }
 
     if (status_) {
@@ -306,7 +369,8 @@ void MenuBuilder::AddSubMenu(const Text& label, MenuFill fill, MenuAction action
 }
 
 void MenuBuilder::AddCommandSubMenu(Guid id, const CommandList& commands, MenuFill fill,
-                                    MenuCheckKind check, VectorImageKey icon) noexcept {
+                                    MenuCheckKind check, VectorImageKey icon,
+                                    const Text& labelOverride) noexcept {
     const CommandInfo* info = commands.Definitions().Find(id);
     if (!info) {
         if (status_) {
@@ -316,15 +380,25 @@ void MenuBuilder::AddCommandSubMenu(Guid id, const CommandList& commands, MenuFi
         return;
     }
 
+    // 단축키는 대문자로 보인다(UE FToolMenuEntry InputBindingLabel — GetInputText().ToUpper()).
+    Text keys;
+    const KeyChord chord = FirstValidChord(commands.Bindings().Chords(*info));
+    if (chord.IsValid() && chord != KeyChord{}) {
+        if (auto shown = KeyChordText(chord); shown) {
+            keys = shown.Value().ToUpper();
+        }
+    }
+
     CommandDelegates delegates = MakeCommandAction(commands, id);
-    AddSubMenu(commands.LabelOf(id), Move(fill),
+    AddSubMenu(labelOverride.IsEmpty() ? commands.LabelOf(id) : labelOverride.Clone(), Move(fill),
                MenuAction{.execute = Move(delegates.execute),
                           .canExecute = Move(delegates.canExecute),
                           .isChecked = Move(delegates.isChecked),
                           .check = check,
                           .icon = icon,
                           .toolTip = info->description.Clone(),
-                          .describe = Move(delegates.describe)});
+                          .describe = Move(delegates.describe),
+                          .keybinding = Move(keys)});
 }
 
 Result<SharedPtr<MenuPanel>> MenuBuilder::MakePanel() noexcept {

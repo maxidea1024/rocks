@@ -8,6 +8,7 @@
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportGizmoDrag.h>
+#include <EditorViewport/EditorViewportSnapping.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <Object/ObjectHandle.h>
@@ -78,6 +79,11 @@ public:
     // 끌기 가이드를 그릴 요소다(null이면 가이드가 없다 — 42.8절 8). 이 객체보다 오래 산다.
     void SetGuideView(EditorViewportGizmoGuideView* view) noexcept {
         guide_ = view;
+    }
+
+    // 끌기에 적용할 스냅과 기즈모 크기다(42.11절 — null이면 맞추지 않는다). 이 객체보다 오래 산다.
+    void SetSnapping(const EditorViewportSnapping* snapping) noexcept {
+        snapping_ = snapping;
     }
 
     // 활성 모드를 물을 관리자다(null이면 늘 선택을 움직인다 — 시험). 이 객체보다 오래 산다.
@@ -202,7 +208,8 @@ private:
     // 끄는 동안 게임이 지웠거나 움직일 수 없게 한 대상을 뺀다. 남은 것은 계속 끌린다.
     void DropLostTargets(World& world) noexcept;
     // 시작 대비 변화를 대상마다 쓴다(열린 Transaction 안 — 실패는 Warning 뒤 거짓).
-    bool ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept;
+    // scaleGrid가 0보다 크면 선택의 결과 크기를 잡은 축마다 그 격자에 맞춘다.
+    bool ApplyDelta(const EditorViewportGizmoDelta& delta, double scaleGrid) noexcept;
     // pixel까지 끈 변화를 쓴다(앞 걸음이 실패했으면 버린다). 복제 끌기면 문턱을 넘은 첫 걸음에서
     // 먼저 복제한다.
     void StepDrag(const Vec2d& pixel) noexcept;
@@ -245,6 +252,7 @@ private:
     EditorWorldSource& worldSource_;
     EditorViewportView& viewport_;
     EditorViewportGizmoGuideView* guide_ = nullptr;
+    const EditorViewportSnapping* snapping_ = nullptr;
     const EditorModeManager* modes_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
     const ShellTryoutState* tryout_ = nullptr;

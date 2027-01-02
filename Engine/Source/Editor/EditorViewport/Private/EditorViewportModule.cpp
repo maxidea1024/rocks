@@ -20,6 +20,8 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
+#include <EditorViewport/EditorViewportSettings.generated.h>
+#include <EditorViewport/EditorViewportSettings.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <Inspector/InspectorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -41,9 +43,15 @@ namespace {
 
 class EditorViewportModule final : public EditorViewportModuleApi {
 public:
-    // 에셋 미리보기 사용자 설정(Editor branch AssetPreview 절 — 48.3절 STD309)을 등록한다.
+    // 에셋 미리보기(Editor branch AssetPreview 절 — 48.3절 STD309)와 viewport 조작·스냅
+    // (LevelViewportControls 절 — 42.11절 1) 사용자 설정을 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return context.RegisterSettings<AssetPreviewSettings>();
+        Result<void> registered = context.RegisterSettings<AssetPreviewSettings>();
+        if (registered) {
+            registered = context.RegisterSettings<EditorViewportSettings>();
+        }
+
+        return registered;
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {

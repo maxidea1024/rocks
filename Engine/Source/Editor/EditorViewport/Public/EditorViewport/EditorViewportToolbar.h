@@ -19,6 +19,7 @@ class ToolBarBuilder;
 namespace rocks::editor {
 
 class EditorViewportDisplay;
+class EditorViewportSnapping;
 class EditorViewportView;
 class MenuRegistry;
 
@@ -53,6 +54,8 @@ struct EditorViewportToolbarTarget {
     // 선택 — Show 메뉴의 공용 묶음 앞을 채우는 함수의 자리다. 메뉴를 열 때 비어 있으면 부르지
     // 않는다.
     const ui::MenuFill* showMenu = nullptr;
+    // 선택 — 스냅과 기즈모 크기다. 기즈모가 있는 viewport만 준다.
+    EditorViewportSnapping* snapping = nullptr;
 };
 
 // viewport 툴바 오른쪽 콤보 다섯을 더한다(Docs/Design/RocksStrata 37.12절 6·44.4.7절·48.4절 4 — UE
@@ -102,16 +105,26 @@ AppendEditorViewportSettingsCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
 
 // Transform 묶음을 더한다(Docs/Design/RocksStrata 44.4.7절 — UE CreateTransformsSubmenu). 아이콘만
 // 있는 Transform 콤보가 먼저 서고, 그 메뉴의 단추들(Select · Translate · Rotate · Scale | 좌표계)이
-// 바로 뒤에 펼쳐진다. 좁아지면 펼친 단추가 먼저 사라지고 콤보가 남는다. commands는
+// 바로 뒤에 펼쳐진다. 좁아지면 펼친 단추가 먼저 사라지고 콤보가 남는다. target.commands는
 // EditorViewportGizmoModeCommands를 이은 목록이다. EditorViewportCycleCoordinateSystemCommand를
-// 잇지 않았으면 좌표계가 없다. gizmoMenu는 메뉴 끝의 "Gizmo" 묶음을 채우는 함수의 자리다(null이거나
-// 비면 묶음이 없다). 둘 다 툴바보다 오래 산다.
+// 잇지 않았으면 좌표계가 없다. target.snapping이 있으면
+// 메뉴 끝에 "Gizmo" 묶음(기즈모 크기, 축 비 지키기)이 온다. allocator와 target은 툴바보다 오래
+// 산다. target.commands가 null이면 아무것도 더하지 않는다.
 //
 // 사용 예(툴바 동적 묶음):
 //   bar.BeginSection("Transform", false);
-//   AppendEditorViewportTransform(bar, *viewport.Commands());
+//   AppendEditorViewportTransform(bar, allocator, viewport.ToolbarTarget());
+//   AppendEditorViewportSnapping(bar, allocator, viewport.ToolbarTarget());
 ROCKS_EDITORVIEWPORT_API void
-AppendEditorViewportTransform(ui::ToolBarBuilder& bar, const ui::CommandList& commands,
-                              const ui::MenuFill* gizmoMenu = nullptr) noexcept;
+AppendEditorViewportTransform(ui::ToolBarBuilder& bar, Allocator& allocator,
+                              const EditorViewportToolbarTarget& target) noexcept;
+
+// Snapping 묶음을 더한다(Docs/Design/RocksStrata 42.11절 2 — UE CreateSnappingSubmenu). 아이콘만
+// 있는 Snapping 콤보 뒤에 Surface · Location · Rotation · Scale이 펼쳐진다: 왼쪽은 켜고 끄기,
+// 오른쪽은 지금 값이고 누르면 값을 고른다. Actor 스냅을 이은 viewport는 메뉴에 그 항목이 더 있다.
+// 계약은 위와 같다. target.snapping이 null이거나 스냅 명령을 잇지 않았으면 아무것도 더하지 않는다.
+ROCKS_EDITORVIEWPORT_API void
+AppendEditorViewportSnapping(ui::ToolBarBuilder& bar, Allocator& allocator,
+                             const EditorViewportToolbarTarget& target) noexcept;
 
 } // namespace rocks::editor

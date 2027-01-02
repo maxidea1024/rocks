@@ -124,7 +124,8 @@ Result<void> FillTransformSection(ui::ToolBarBuilder& bar, const MenuFillContext
     }
 
     bar.BeginSection(MeshPreviewTransformSection, false);
-    AppendEditorViewportTransform(bar, *viewport->Commands());
+    AppendEditorViewportTransform(bar, window->GetAllocator(), viewport->ToolbarTarget());
+    AppendEditorViewportSnapping(bar, window->GetAllocator(), viewport->ToolbarTarget());
     return Result<void>::Success();
 }
 

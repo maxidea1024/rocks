@@ -117,13 +117,14 @@ Result<void> LevelViewportToolbar::FillLeft(ui::ToolBarBuilder& bar,
     }
 
     // 명령 목록이 없으면 빠진다(패널이 이미 Warning을 남겼다).
-    const ui::CommandList* commands = context->panel->Commands();
-    if (commands == nullptr) {
+    const EditorViewportToolbarTarget& target = context->panel->ToolbarTarget();
+    if (target.commands == nullptr) {
         return Result<void>::Success();
     }
 
     bar.BeginSection(LevelViewportToolbarLeftSection, false);
-    AppendEditorViewportTransform(bar, *commands);
+    AppendEditorViewportTransform(bar, allocator_, target);
+    AppendEditorViewportSnapping(bar, allocator_, target);
     return Result<void>::Success();
 }
 

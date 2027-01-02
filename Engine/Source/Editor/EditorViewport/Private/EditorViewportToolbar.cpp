@@ -1,6 +1,7 @@
 #include <EditorViewport/EditorViewportToolbar.h>
 
 #include "EditorViewportLog.h"
+#include "ViewportToolbarParts.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -30,6 +31,9 @@
 
 // 편집 viewport 툴바의 공용 콤보다(Docs/Design/RocksStrata 37.12절 6·48.4절 4).
 namespace rocks::editor {
+
+using detail::AddRaisedGap;
+using detail::MakeViewportSpin;
 
 namespace {
 
@@ -170,8 +174,6 @@ constexpr TextLiteral EditorViewportEv100ToolTip =
 constexpr TextLiteral EditorViewportScrollSpeedLabel =
     Loc("EditorViewport.Toolbar.MouseScrollCameraSpeed", "Mouse Scroll Camera Speed");
 
-// 숫자 칸 폭이다(UE 메뉴 숫자 칸 MinDesiredWidth 100 — 슬레이트 단위).
-constexpr float EditorViewportSpinWidth = 100.0f;
 // 이 속도 아래면 되돌리는 경고 단추를 낸다(UE LowSpeedWarningThreshold).
 constexpr float EditorViewportLowCameraSpeed = 0.01f;
 // 카메라 속도 메뉴의 여백이다(UE CreateCameraSpeedWidget — 속도 줄과 그 아래 설명).
@@ -180,45 +182,6 @@ constexpr Vec4 EditorViewportSpeedLabelMargin{0.0f, 0.0f, 4.0f, 0.0f};
 constexpr Vec4 EditorViewportSpeedValueMargin{4.0f, 0.0f, 4.0f, 0.0f};
 constexpr Vec4 EditorViewportSpeedNoteMargin{24.0f, 4.0f, 8.0f, 4.0f};
 constexpr float EditorViewportSpeedNoteWidth = 260.0f;
-
-// 숫자 칸을 만든다(값·범위를 두고 바뀔 때마다 onChanged — 끌기 중에도 넣는다, 37.12절 6).
-Result<SharedPtr<ui::SpinBox>> MakeViewportSpin(Allocator& allocator,
-                                                const SharedPtr<ui::TextShaper>& shaper,
-                                                ui::NumericKind kind, double value, double minimum,
-                                                double maximum,
-                                                Delegate<void(double)>&& onChanged) noexcept {
-    const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
-                                .writeClipboardText = &platform::WriteClipboardText};
-    auto made = SharedPtr<ui::SpinBox>::TryMake(allocator, allocator, shaper, platform);
-    if (!made) {
-        return Result<SharedPtr<ui::SpinBox>>::Failure(made.Error());
-    }
-
-    ui::SpinBox& spin = *made.Value();
-    Result<void> ready = spin.Initialize(ui::NormalFontSize);
-    if (ready) {
-        ready = spin.SetNumericKind(kind);
-    }
-
-    if (ready) {
-        ready = spin.SetValueRange(minimum, maximum);
-    }
-
-    if (ready) {
-        ready = spin.SetMinDesiredWidth(EditorViewportSpinWidth);
-    }
-
-    if (ready) {
-        ready = spin.SetValue(value);
-    }
-
-    if (!ready) {
-        return Result<SharedPtr<ui::SpinBox>>::Failure(ready.Error());
-    }
-
-    spin.SetOnChanged(Move(onChanged));
-    return Result<SharedPtr<ui::SpinBox>>::Success(made.Value());
-}
 
 // 쓰는 쪽 목록의 명령 항목이다(목록이 없거나 동작을 넣지 않은 명령은 빠진다).
 void AddDisplayCommand(ui::MenuBuilder& menu, const ui::CommandList* commands, Guid id,
@@ -705,14 +668,6 @@ void AddShowCombo(ui::ToolBarBuilder& bar, ui::MenuFill fill) noexcept {
                            Text(EditorViewportShowToolTip));
 }
 
-// 메뉴에서 꺼내 펼친 단추 뒤의 빈칸이다. style은 접힌 콤보의 스타일이다(빈칸의 폭을 정한다).
-void AddRaisedGap(ui::ToolBarBuilder& bar, StringView style,
-                  Delegate<bool()> isVisible = {}) noexcept {
-    bar.SetBlockResize({.priority = EditorViewportSpacerPriority});
-    bar.SetNextBlockStyle(style);
-    bar.AddRaisedSpacer(Move(isVisible));
-}
-
 // Camera 메뉴에서 꺼낸 속도 콤보와 속도가 매우 낮다는 경고다(UE CreateCameraSpeedMenu).
 void AddRaisedCameraSpeed(ui::ToolBarBuilder& bar, Allocator& allocator,
                           const EditorViewportToolbarTarget& target) noexcept {
@@ -808,8 +763,9 @@ ui::MenuFill MakeSpaceMenu(const ui::CommandList& commands) noexcept {
     });
 }
 
-Result<void> FillTransform(ui::MenuBuilder& menu, const ui::CommandList& commands,
-                           const ui::MenuFill* gizmoMenu) noexcept {
+Result<void> FillTransform(ui::MenuBuilder& menu, Allocator& allocator,
+                           const EditorViewportToolbarTarget& target) noexcept {
+    const ui::CommandList& commands = *target.commands;
     menu.BeginSection(Text(EditorViewportTransformHeading));
     for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
         menu.AddCommand(command.id, commands, ui::MenuCheckKind::Radio,
@@ -826,12 +782,12 @@ Result<void> FillTransform(ui::MenuBuilder& menu, const ui::CommandList& command
                              [list]() noexcept { return DescribeSpace(*list); })});
     }
 
-    if (gizmoMenu == nullptr || !gizmoMenu->IsBound()) {
+    if (target.snapping == nullptr) {
         return Result<void>::Success();
     }
 
     menu.BeginSection(Text(EditorViewportGizmoHeading));
-    return gizmoMenu->Execute(menu);
+    return detail::FillGizmoOptions(menu, allocator, target);
 }
 
 } // namespace
@@ -910,15 +866,22 @@ Result<void> AppendEditorViewportSettingsCombo(ui::ToolBarBuilder& bar, Allocato
     return Result<void>::Success();
 }
 
-void AppendEditorViewportTransform(ui::ToolBarBuilder& bar, const ui::CommandList& commands,
-                                   const ui::MenuFill* gizmoMenu) noexcept {
+void AppendEditorViewportTransform(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                   const EditorViewportToolbarTarget& target) noexcept {
+    if (target.commands == nullptr) {
+        return;
+    }
+
+    const ui::CommandList& commands = *target.commands;
     const ui::CommandList* list = &commands;
+    Allocator* memory = &allocator;
+    const EditorViewportToolbarTarget* shown = &target;
     bar.SetBlockResize({.priority = EditorViewportTransformPriority});
     bar.SetNextBlockStyle(ui::ViewportTransformToolBarStyleName);
     bar.AddIconComboButton(
         Text(EditorViewportTransformLabel), EditorViewportGizmoModeIcons[0],
-        ui::MenuFill::CreateLambda([list, gizmoMenu](ui::MenuBuilder& menu) noexcept {
-            return FillTransform(menu, *list, gizmoMenu);
+        ui::MenuFill::CreateLambda([memory, shown](ui::MenuBuilder& menu) noexcept {
+            return FillTransform(menu, *memory, *shown);
         }),
         Text(EditorViewportTransformToolTip));
     bar.SetBlockResize({.appearsInOverflow = false});

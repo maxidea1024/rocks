@@ -397,7 +397,7 @@ UE 확인(개정 11):
    - UE의 크기 조절(배치 고르기)과 최대화는 뷰포트를 여러 개 두는 기능이 생길 때 넣는다. 지금은 칠 내용이 없는 단추가 되기 때문이다.
 8. 에셋 미리보기와 Tryout 동안의 툴바도 같은 스타일이다.
 
-**Rocks 쪽 모양.** `ClippingRow`는 항목마다 `ClippingRowRule`(우선순위, 잘림 허용, 늘어남, 넘침 메뉴에 나옴)을 받는다. `ToolBarBuilder`는 `SetNextBlockResize`, `AddStretch`, `AddSpacer`, `AddSplitComboButton`을 더하고, 콤보의 살아 있는 글자·아이콘·보이기를 `ToolBarComboOptions`로 받는다. 값은 `UiCore/Private/Styles/ViewportToolBarStyle.cpp`에 있다.
+**Rocks 쪽 모양.** `ClippingRow`는 항목마다 `ClippingRowRule`(우선순위, 잘림 허용, 늘어남, 넘침 메뉴에 나옴)을 받는다. `ToolBarBuilder`는 `SetBlockResize`(뒤의 블록 모두에 적용되고 `BeginSection`이 되돌린다), `SetNextBlockVisibility`, `AddStretch`, `AddRaisedSpacer(isVisible)`, `AddSplitComboButton`을 더하고, 콤보의 살아 있는 글자·아이콘·보이기를 `ToolBarComboOptions`로 받는다. 접힌 메뉴에서 분할 콤보와 같은 일을 하는 줄은 `MenuBuilder::AddCommandSubMenu`다(누르면 명령, 머물면 선택지). viewport 툴바는 `AppendEditorViewportTransform`, `AppendEditorViewportSnapping`, `AppendEditorViewportToolbar`를 차례로 부른다. 값은 `UiCore/Private/Styles/ViewportToolBarStyle.cpp`에 있다.
 
 ### 44.5 시험
 

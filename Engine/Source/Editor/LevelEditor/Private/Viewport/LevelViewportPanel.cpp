@@ -40,13 +40,14 @@
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportGrid.h>
+#include <EditorViewport/EditorViewportSnapCommands.h>
 #include <EditorViewport/EditorViewportViewCommands.h>
 #include <EditorViewport/EditorViewportWorldView.h>
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeCall.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <LevelEditor/LevelEditorIds.h>
-#include <LevelEditor/LevelViewportControlSettings.generated.h>
+#include <EditorViewport/EditorViewportSettings.generated.h>
 #include <Platform/File.h>
 #include <PlatformWindow/RemoteSession.h>
 #include <UiCore/DragEvent.h>
@@ -100,6 +101,10 @@ constexpr Guid LevelViewportForwardedCommands[] = {
     EditorViewportScaleModeCommand,
     EditorViewportCycleGizmoModeCommand,
     EditorViewportCycleCoordinateSystemCommand,
+    EditorViewportLocationGridSnapCommand,
+    EditorViewportRotationGridSnapCommand,
+    EditorViewportScaleGridSnapCommand,
+    EditorViewportActorSnappingCommand,
 };
 
 // Show 메뉴에서 Grid 뒤에 오는 명령이다(37.19절).
@@ -146,7 +151,7 @@ LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession&
                                        const LevelViewportPanelArgs& args) noexcept
     : Element(allocator), allocator_(allocator), session_(session), worldSource_(&session),
       shaper_(Move(shaper)), args_(args), toolbarContext_{this}, deletion_(allocator),
-      picking_(allocator), outline_(allocator), navigationDisplay_(allocator),
+      snapping_(allocator), picking_(allocator), outline_(allocator), navigationDisplay_(allocator),
       assetDrop_(allocator, MakeDropArgs()), dropPreview_(allocator, MakeDropArgs()) {
     views_ = args_.views != nullptr ? args_.views
                                     : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
@@ -336,6 +341,12 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     gizmo_->SetModes(args_.modes);
     gizmo_->SetNotifications(args_.notifications);
     gizmo_->SetTryout(args_.tryout);
+    // 설정이 없는 실행(시험)에는 스냅이 없다. 붙지 못하면 로그에 남고 자기 값을 쓴다.
+    if (args_.settings != nullptr) {
+        (void)snapping_.Attach(*args_.settings, platform::PhysicalFileSystem());
+        gizmo_->SetSnapping(&snapping_);
+    }
+
     auto interaction =
         UniquePtr<LevelViewportInteraction>::TryMake(allocator_, *viewport_, *gizmo_, args_.modes);
     if (!interaction) {
@@ -470,7 +481,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
                       .commands = commands_.Get(),
                       .shaper = shaper_,
                       .menus = args_.menus,
-                      .viewModesMenu = LevelViewportViewModesMenuName};
+                      .viewModesMenu = LevelViewportViewModesMenuName,
+                      .snapping = args_.settings != nullptr ? &snapping_ : nullptr};
     if (built) {
         built = BuildGenericCommands();
     }
@@ -731,8 +743,7 @@ void LevelViewportPanel::OnGizmoChanged() noexcept {
 }
 
 void LevelViewportPanel::ApplyControlSettings() noexcept {
-    const void* value =
-        args_.settings->FindSettings(GeneratedType<LevelViewportControlSettings>::Id());
+    const void* value = args_.settings->FindSettings(GeneratedType<EditorViewportSettings>::Id());
     if (value == nullptr) {
         if (!controlSettingsMissingNoted_) {
             controlSettingsMissingNoted_ = true;
@@ -744,14 +755,17 @@ void LevelViewportPanel::ApplyControlSettings() noexcept {
         return;
     }
 
-    const auto& controls = *static_cast<const LevelViewportControlSettings*>(value);
+    const auto& controls = *static_cast<const EditorViewportSettings*>(value);
     viewport_->Navigation().SetInvertMiddleMousePan(controls.invertMiddleMousePan);
 }
 
 void LevelViewportPanel::OnSettingsSynced() noexcept {
     ApplyControlSettings();
-    // Realtime이 꺼져도 켜고 끈 navmesh가 바로 보인다(메뉴, 단축키, 콘솔 어디서 바꿔도 같다).
-    if (navigationDisplay_.HasChanged()) {
+    // Realtime이 꺼져도 켜고 끈 navmesh와 바꾼 기즈모 크기가 바로 보인다(메뉴, 단축키, 콘솔 어디서
+    // 바꿔도 같다).
+    const bool isResized = shownGizmoScale_ != snapping_.GizmoScale();
+    shownGizmoScale_ = snapping_.GizmoScale();
+    if (navigationDisplay_.HasChanged() || isResized) {
         viewport_->RequestRedraw();
     }
 }
@@ -1489,6 +1503,13 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
         mapped = MapEditorViewportLevelCommands(*list.Value(), *viewport_);
     }
 
+    if (mapped && args_.settings != nullptr) {
+        mapped = MapEditorViewportSnapCommands(*list.Value(), snapping_);
+        if (mapped) {
+            mapped = MapEditorViewportLevelSnapCommands(*list.Value(), snapping_);
+        }
+    }
+
     if (mapped) {
         // 레벨 viewport의 Show 메뉴에는 Navigation이 더 있다(37.19절). 처음 값은 꺼짐이다.
         list.Value()->Unmap(EditorViewportUseDefaultShowFlagsCommand);
@@ -1581,6 +1602,10 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
 
     commands_ = Move(list.Value());
     forwardedCommands_ = Move(forwarded.Value());
+    if (args_.settings != nullptr) {
+        interaction_->SetSnapKeys(snapKeys_, *commands_);
+    }
+
     return Result<void>::Success();
 }
 
