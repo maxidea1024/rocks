@@ -155,7 +155,7 @@ struct MenuBench {
                                                       [this]() noexcept { ++recent; })});
                                     return Result<void>::Success();
                                 }));
-                // action을 받는 하위 메뉴 행이다(라디오·툴팁 — execute는 부르지 않는다).
+                // action을 받는 하위 메뉴 행이다(라디오·툴팁 — 누르면 execute를 부른다).
                 menu.AddSubMenu(
                     Text::FromValue("Other"), MenuFill::CreateLambda([](MenuBuilder& sub) noexcept {
                         sub.AddEntry(Text::FromValue("Item"), {});
@@ -341,19 +341,20 @@ TEST(ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections) {
     // 아이콘과 설명 툴팁이 항목에 붙는다.
     CHECK(RowAt(*panel, 0)->Icon() == SaveIcon && RowAt(*panel, 0)->HasToolTip());
     CHECK(!RowAt(*panel, 3)->HasToolTip());
-    // action을 받은 하위 메뉴 행은 라디오 체크·툴팁을 보이고, 누르면 열기만 한다(UE AddSubMenu
-    // FUIAction — execute는 부르지 않는다).
+    // action을 받은 하위 메뉴 행은 라디오 체크·툴팁을 보인다.
     MenuRow* other = RowAt(*panel, 4);
     CHECK(other->HasSubMenu() && other->CheckKind() == MenuCheckKind::Radio && other->IsChecked() &&
           other->HasToolTip());
     CHECK(RowAt(*panel, 3)->CheckKind() == MenuCheckKind::None);
-    other->Invoke();
-    REQUIRE(bench.Frame());
-    CHECK(other->IsOpen() && bench.subMenuExecuted == 0);
     // 단축키 없는 항목은 단축키 칸이 없다("None"을 쓰지 않는다 — 빈 단축키 글자는
     // UiFramework_KeyChordTextEmptyAndInvalidChords).
     CHECK(RowAt(*panel, 3)->ChildCount() == 1);
     CHECK(!RowAt(*panel, 3)->KeybindingText().IsValid());
+    // action을 받은 하위 메뉴 행을 누르면 메뉴를 닫고 실행한다(UE SMenuEntryBlock::OnClicked).
+    // 행과 패널은 여기서 해제된다.
+    other->Invoke();
+    REQUIRE(bench.Frame());
+    CHECK(bench.subMenuExecuted == 1 && bench.bar->OpenIndex() == IndexNone);
 }
 
 // 명령 항목의 바꾼 글(UiToolkit 32.6절 — UE LabelOverride): 바꾼 글이 명령 이름 대신 보이고 툴팁·
@@ -951,14 +952,19 @@ TEST(ToolElements_MenuTypeAheadJumpsAndExecutesUniqueMatch) {
     REQUIRE(bench.Frame());
     MenuPanel* panel = bench.FilePanel();
     REQUIRE(panel);
-    // "O"로 시작하는 항목은 Other 하나 — 실행(하위 메뉴 열기)한다.
-    REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('O')));
+    // "R"로 시작하는 항목은 Recent 하나 — 동작이 없는 하위 메뉴라 연다.
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('R')));
     REQUIRE(bench.Frame());
-    CHECK(RowAt(*panel, 4)->IsOpen());
+    CHECK(RowAt(*panel, 3)->IsOpen());
     // "T"로 시작하는 항목은 Toggle 하나 — 실행하면 메뉴가 닫힌다.
     REQUIRE(bench.Key(input::Key::Left));
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('t')));
     CHECK(bench.bar->OpenIndex() == IndexNone);
+    // "O"로 시작하는 항목은 Other 하나 — 동작이 있는 하위 메뉴라 실행하고 메뉴가 닫힌다.
+    REQUIRE(bench.bar->OpenMenu(0, true));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('O')));
+    CHECK(bench.subMenuExecuted == 1 && bench.bar->OpenIndex() == IndexNone);
     // 맞는 항목이 없는 글자는 아무것도 하지 않는다.
     REQUIRE(bench.bar->OpenMenu(0, true));
     REQUIRE(bench.Frame());
@@ -1123,10 +1129,11 @@ TEST(ToolElements_MenuTypeAheadUsesTypedCharacter) {
     REQUIRE(bench.Frame());
     MenuPanel* panel = bench.FilePanel();
     REQUIRE(panel);
-    // 글자 점프는 입력 문자 기준이다(물리 키 O가 아니라 문자 'o'): Other 하나 — 하위 메뉴를 연다.
-    REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('o')));
+    // 글자 점프는 입력 문자 기준이다(물리 키 R이 아니라 문자 'r'): Recent 하나 — 하위 메뉴를
+    // 연다.
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('r')));
     REQUIRE(bench.Frame());
-    CHECK(RowAt(*panel, 4)->IsOpen());
+    CHECK(RowAt(*panel, 3)->IsOpen());
 }
 
 } // namespace rocks::ui
