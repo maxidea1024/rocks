@@ -18,5 +18,6 @@ public sealed class PoseRetargetTools : EngineModuleRules
     protected override string[] PublicDependencies => ["PoseRetarget", "Animation", "AnimationRuntime", "AssetDatabase", "AssetRuntime", "Mesh"];
 
     // Task and Progress: the clips of a group are computed on worker threads and reported to the caller.
-    protected override string[] PrivateDependencies => ["Progress", "Task"];
+    // AnimationTools: reading a child composition merged with its parent.
+    protected override string[] PrivateDependencies => ["AnimationTools", "Progress", "Task"];
 }

@@ -6,6 +6,8 @@
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
+#include <Animation/Skeleton.generated.h>
+#include <AnimationTools/ChildAnimationComposition.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 
@@ -36,23 +38,37 @@ Result<void> AddClip(EditorPackageSet& set, ObjectHandle clip, CompositionClips&
 
 Result<void> ReadCompositionClips(EditorPackageSet& set, ObjectHandle composition,
                                   CompositionClips& out) noexcept {
-    return ReadAsset<AnimationComposition>(
-        set, composition, [&](const AnimationComposition& value) noexcept -> Result<void> {
-            out.skeleton = value.skeleton.Handle();
-            for (usize index = 0; index < value.clips.Size(); ++index) {
-                const ObjectHandle clip = value.clips[index];
-                if (clip.IsNull()) {
-                    out.isMissing = true;
-                    continue;
-                }
-
-                if (auto added = AddClip(set, clip, out); !added) {
-                    return added;
-                }
-            }
-
+    auto looked = ReadAsset<AnimationComposition>(
+        set, composition, [&out](const AnimationComposition& value) noexcept {
+            out.isChild = IsChildAnimationComposition(value);
             return Result<void>::Success();
         });
+    if (!looked) {
+        return looked;
+    }
+
+    const auto read = [&set, &out](const AnimationComposition& value) noexcept -> Result<void> {
+        out.skeleton = value.skeleton.Handle();
+        for (usize index = 0; index < value.clips.Size(); ++index) {
+            const ObjectHandle clip = value.clips[index];
+            if (clip.IsNull()) {
+                out.isMissing = true;
+                continue;
+            }
+
+            if (auto added = AddClip(set, clip, out); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    Array<AnimationCompositionDiagnostic> issues(out.ids.GetAllocator());
+    auto done =
+        ReadMergedAnimationComposition(set.Registry(), set.Access(), composition,
+                                       AnimationCompositionReader::CreateLambda(read), &issues);
+    out.isMissing = out.isMissing || !issues.IsEmpty();
+    return done;
 }
 
 ClipRetargetIssue FindCopyIssue(const EditorPackageSet& set, AssetId source,

@@ -34,7 +34,9 @@ constexpr StringView DwarfSkeleton = "/Game/Bodies/DwarfSkeleton";
 struct FieldComparer {
     template <class T>
     void Field(StringView name, const T& value) noexcept {
-        if (name == "assetId_" || name == "skeleton" || name == "clips") {
+        // parent와 substitutions는 파생 컴포지션의 시험이 본다.
+        if (name == "assetId_" || name == "skeleton" || name == "clips" || name == "parent" ||
+            name == "substitutions") {
             return;
         }
 
@@ -183,6 +185,77 @@ TEST(ClipRetargetComposition_ChangesOnlyTheReferences) {
     REQUIRE(kept != nullptr);
     CHECK(kept->skeleton.Handle() == project.Open("/Game/Bodies/HumanSkeleton"));
     CHECK(kept->clips[0] == project.Open("/Game/Anims/Walk"));
+}
+
+// 파생 컴포지션은 부모와 합친 독립 컴포지션이 된다. 바뀐 클립만 옮기고 원본은 그대로다.
+TEST(ClipRetargetComposition_MakesAChildIndependent) {
+    using namespace clip_retarget_composition_tests_file;
+    ClipRetargetBatchScene scene("clip-composition-child");
+    AnimationComposition* const parent = AddAttack(scene);
+    (void)scene.AddClip("Run", 7);
+    AnimationComposition* const child = AddChild(scene, "Attack_Child", "Attack", "Walk", "Run");
+    REQUIRE(scene.ready && child != nullptr);
+    AddTrack(scene, *parent, "Arm");
+    AddSlot(scene, scene.SkeletonOf(RetargetSide::Source), "DefaultGroup", "Arm");
+    scene.Write();
+    REQUIRE(scene.ready);
+    ClipRetargetProject project(scene);
+    REQUIRE(project.ready);
+    ClipRetargetPlan plan(scene.Memory());
+    const AssetId assets[] = {scene.Id("Attack_Child")};
+    REQUIRE(PlanClipRetarget(*project.service, scene.Request(assets), scene.Memory(), plan));
+    REQUIRE(plan.items.Size() == 3 && plan.newSlots.Size() == 1);
+    CHECK(FindItem(plan, scene.Id("Run")) != nullptr &&
+          FindItem(plan, scene.Id("Idle")) != nullptr);
+    CHECK(FindItem(plan, scene.Id("Walk")) == nullptr);
+    REQUIRE(RunClipRetarget(project.Context(), plan, scene.Memory()));
+    const ClipRetargetItem& item = *FindItem(plan, assets[0]);
+    CHECK(item.state == ClipRetargetState::Written && item.source == assets[0] &&
+          item.compositionIssues.IsEmpty());
+    CHECK(project.AssetCount() == scene.entries.Size() + 3);
+    Array<AssetId> open(scene.Memory());
+    REQUIRE(project.service->Packages().CollectOpen(open));
+    CHECK(open.IsEmpty());
+
+    project.Reopen();
+    const auto* const made = project.Asset<AnimationComposition>("/Game/Anims/Attack_Child_Dwarf");
+    REQUIRE(project.ready && made != nullptr);
+    CHECK(made->parent.Handle().IsNull() && made->substitutions.IsEmpty());
+    CHECK(made->skeleton.Handle() == project.Open(DwarfSkeleton));
+    REQUIRE(made->clips.Size() == 2 && made->slotTracks.Size() == 2);
+    CHECK(made->clips[0] == project.Open("/Game/Anims/Run_Dwarf"));
+    CHECK(made->clips[1] == project.Open("/Game/Anims/Idle_Dwarf"));
+    CHECK(made->sections.Size() == parent->sections.Size());
+    const auto* const kept = project.Asset<AnimationComposition>("/Game/Anims/Attack_Child");
+    REQUIRE(kept != nullptr);
+    CHECK(kept->parent.Handle() == project.Open("/Game/Anims/Attack") &&
+          kept->substitutions.Size() == 1 && kept->clips.IsEmpty());
+}
+
+// 부모를 쓸 수 없거나 쓸 수 없는 바꾸기가 있는 파생 컴포지션은 옮기지 않는다.
+TEST(ClipRetargetComposition_RefusesABrokenChild) {
+    using namespace clip_retarget_composition_tests_file;
+    for (const bool hasBadParent : {false, true}) {
+        ClipRetargetBatchScene scene("clip-composition-broken-child");
+        (void)AddAttack(scene);
+        AnimationClip* const run = scene.AddClip("Run", 7);
+        (void)AddChild(scene, "Attack_Child", "Attack", "Walk", "Run");
+        REQUIRE(scene.ready);
+        if (hasBadParent) {
+            scene.SetSkeleton("Attack", scene.Find("DwarfSkeleton").asset);
+        } else {
+            run->rateScale = 0.0f;
+        }
+
+        scene.Write();
+        REQUIRE(scene.ready);
+        ClipRetargetProject project(scene);
+        REQUIRE(project.ready);
+        const AssetId child = scene.Id("Attack_Child");
+        const AssetId assets[] = {child};
+        CHECK(PlanIssue(project, scene.Request(assets), child) ==
+              (hasBadParent ? ClipRetargetIssue::Unreadable : ClipRetargetIssue::DependencyFailed));
+    }
 }
 
 // 여러 컴포지션이 쓰는 클립은 한 번만 옮긴다. 그 기준 클립도 따라온다. 작업 스레드가 있어도 같다.
