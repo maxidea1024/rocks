@@ -42,6 +42,10 @@ EditorAssetSession* MeshEditorWindowHost::Assets() const noexcept {
     return args_.assets;
 }
 
+uint32 MeshEditorWindowHost::LodCount() const noexcept {
+    return CountSourceLods(target_);
+}
+
 bool MeshEditorWindowHost::CanEditLod(uint32 lod) const noexcept {
     return args_.assets != nullptr && CanEditLodSource(target_, lod);
 }
@@ -108,6 +112,10 @@ Result<void> MeshEditorWindowHost::SetMeshShown(bool shown) noexcept {
 uint32 MeshEditorWindowHost::Lod() const noexcept {
     const MeshPreviewState& state = *args_.previewState;
     return state.Lod() == MeshPreviewState::AutoLod ? state.MinimumLod() : state.DrawnLod();
+}
+
+void MeshEditorWindowHost::SetLod(uint32 lod) noexcept {
+    args_.previewState->SetLod(static_cast<int32>(lod));
 }
 
 MulticastDelegate<void()>& MeshEditorWindowHost::OnPreviewChanged() noexcept {

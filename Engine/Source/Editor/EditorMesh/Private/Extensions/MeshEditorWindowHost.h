@@ -45,6 +45,7 @@ public:
     EditCommands& Commands() const noexcept override;
     ObjectHandle Mesh() const noexcept override;
     EditorAssetSession* Assets() const noexcept override;
+    uint32 LodCount() const noexcept override;
     bool CanEditLod(uint32 lod) const noexcept override;
     Result<void> ReadLodSource(uint32 lod, MeshSource& source) const noexcept override;
     Result<void> WriteLodSource(uint32 lod, const MeshSource& source) noexcept override;
@@ -60,6 +61,7 @@ public:
     Result<void> VisitMesh(const MeshVisit& visit) const noexcept override;
     Result<void> SetMeshShown(bool shown) noexcept override;
     uint32 Lod() const noexcept override;
+    void SetLod(uint32 lod) noexcept override;
     MulticastDelegate<void()>& OnPreviewChanged() noexcept override;
     Result<void> SetViewportOverlay(const SharedPtr<ui::Element>& overlay) noexcept override;
     const SkeletonModel& Skeleton() const noexcept override;

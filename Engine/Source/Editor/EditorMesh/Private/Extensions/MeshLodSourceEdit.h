@@ -21,6 +21,9 @@ class MeshEditTarget;
 // 고칠 수 있는 문서이고 LOD lod에 원본이 있는가다. 메시를 읽지 못하면 거짓이다.
 bool CanEditLodSource(const MeshEditTarget& target, uint32 lod) noexcept;
 
+// 메시의 LOD 수다(원본이 없는 LOD도 센다). 메시를 읽지 못하면 0이다.
+uint32 CountSourceLods(const MeshEditTarget& target) noexcept;
+
 // LOD lod의 원본을 source에 읽는다. 오류: 없는 LOD이거나 원본이 없음 NotFound, 메시와 패키지
 // 읽기의 오류.
 Result<void> ReadLodSource(const MeshEditTarget& target, uint32 lod, MeshSource& source) noexcept;

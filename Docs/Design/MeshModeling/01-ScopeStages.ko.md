@@ -41,7 +41,7 @@ UE가 등록하는 도구는 `SKM/SkeletalMeshModelingToolsEditorMode.cpp` 354�
 | MM1 | 도구 틀과 기록부의 단계 떼기(2장). 구현, 빌드 전. 등록부를 모듈이 갖고 내놓는 것은 MM4와 함께 한다 | — |
 | MM2 | 스킨 가중치와 morph를 아는 편집 메시와 변환(3.1절). 구현, 빌드 전 | — |
 | MM3 | 편집 중인 메시: 자세를 따르는 미리보기, 적용, 버리기(3장) | MM1, MM2 |
-| MM4 | Toolbox와 첫 도구 둘: Smooth, Offset(4장) | MM3 |
+| MM4 | Toolbox와 첫 도구 둘: Smooth, Offset(4장). 구현, 빌드 전 | MM3 |
 | MM5 | Edit Skin Weights, Bind Skin | MM4 |
 | MM6 | Edit Skeleton | MM4 |
 | MM7 | 속성: Attribute Editor, Paint Maps, Vertex Paint, 삼각형 묶음 만들기와 칠하기 | MM4 |
