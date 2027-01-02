@@ -230,7 +230,9 @@ float PublishedSpeed(CookLoadRig& rig, ObjectHandle values) noexcept {
     return value;
 }
 
-// 입자가 있고 모두 value를 읽었는가(새 입자는 생성 tick의 갱신도 거친다).
+// 갱신을 거친 입자가 있고 모두 value를 읽었는가. 시스템은 tick마다 GustSpawnCount개를 새로 만들고,
+// 보간 생성이 아니라 그 tick에 생긴 입자는 갱신을 거치지 않는다(Collected 0 — UE와 같다). 값은 모두
+// 0이 아니다.
 bool AllCollected(CookLoadRig& rig, ObjectHandle component, float value) noexcept {
     int32 particles = 0;
     rig.On(component, [&](EffectComponent& effect) noexcept {
@@ -238,7 +240,9 @@ bool AllCollected(CookLoadRig& rig, ObjectHandle component, float value) noexcep
             particles = instance->Emitter(0).NumParticles();
         }
     });
-    return particles > 0 && FloatRows(rig, component, "Particles.Collected", value) == particles;
+    const int32 updated = particles - GustSpawnCount;
+    return updated > 0 && FloatRows(rig, component, "Particles.Collected", value) == updated &&
+           FloatRows(rig, component, "Particles.Collected", 0.0f) == GustSpawnCount;
 }
 
 } // namespace
