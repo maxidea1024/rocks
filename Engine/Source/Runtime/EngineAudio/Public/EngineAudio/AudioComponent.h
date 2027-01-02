@@ -360,7 +360,8 @@ public:
     ROCKS_FUNCTION(Pure, ScriptCallable)
     bool IsVirtualized() const noexcept;
 
-    // 재생을 멈춘다(없으면 할 일 없음). 로드를 기다리는 재생은 취소한다.
+    // 재생을 멈춘다(없으면 할 일 없음). 로드를 기다리는 재생은 취소한다. 효과
+    // 체인이 꼬리를 남기면 메아리는 마저 난다.
     void Stop(uint32 fadeFrames = audio::DefaultStopFadeFrames) noexcept;
 
     // 재생 결과가 아직 끝나지 않았거나(Pending·Playing) 로드를 기다리는 재생이 있다. 일시정지여도

@@ -458,6 +458,23 @@ TEST(EngineAudio_VoiceEffectChainUpdate) {
     CHECK(Near(Peak(fixture), Limited(-40.0f)));
 }
 
+// 프리셋을 고치기 전에 만든 체인 스냅숏으로 체인을 갱신해도, 새 재생은 고친 프리셋 값을 쓴다.
+TEST(EngineAudio_VoiceEffectOldChainKeepsPresetUpdate) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundEffectValue limiter = Limiter(SoundPresetKey, SoundThresholdDb);
+    const SoundSourceRef sound = Sound(fixture.allocator, Chain(fixture.allocator, {limiter}));
+    const SoundEffectChainRef variant =
+        Chain(fixture.allocator, {limiter, Limiter(OtherPresetKey, 0.0f)});
+    REQUIRE(sound.IsValid() && variant);
+    REQUIRE(fixture.audio->UpdateSoundEffectPreset(Limiter(SoundPresetKey, OtherThresholdDb)));
+    REQUIRE(fixture.audio->UpdateSoundEffectChain(variant));
+    REQUIRE(fixture.audio->Play2D(sound));
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(fixture.audio->ControlStats().liveVoiceEffects == 2);
+    CHECK(Near(Peak(fixture), Limited(OtherThresholdDb)));
+}
+
 // 채널이 둘보다 많은 소리는 체인 없이 난다.
 TEST(EngineAudio_VoiceEffectChannelLimit) {
     AudioEngine fixture(DeterministicOptions(true));
@@ -625,6 +642,127 @@ TEST(EngineAudio_VoiceEffectFadeLowersTail) {
     CHECK(log.Count(PlaybackEventKind::Ended) == 1);
 }
 
+// 정지한 뒤에 남은 메아리도 FadeOut으로 줄이고 끝낸다. 사유는 정지다.
+TEST(EngineAudio_VoiceEffectFadeAfterStop) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef loop = Sound(fixture.allocator, Chain(fixture.allocator, {Delay()}, true));
+    EventLog log(fixture.allocator);
+    PlayOptions options;
+    options.onEvent = log.Callback(fixture.allocator);
+    auto played = fixture.audio->Play2D(loop, Move(options));
+    REQUIRE(played);
+    REQUIRE(fixture.Frames(MaxTestFrames));
+    REQUIRE(fixture.audio->Stop(played.Value()));
+    REQUIRE(RunUntil(fixture, HasTail));
+    REQUIRE(fixture.audio->AdjustPlaybackVolume(played.Value(), PlayFade{0.0f, 0.5f}));
+    REQUIRE(fixture.Frames(3));
+    CHECK(Near(Peak(fixture), DirectLevel * 0.5f));
+    REQUIRE(fixture.audio->FadeOutPlayback(played.Value(), PlayFade{0.0f, 0.0f}));
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Peak(fixture) == 0.0f);
+    REQUIRE(log.Count(PlaybackEventKind::Ended) == 1);
+    CHECK(log.Count(PlaybackEventKind::FadedIn) == 0);
+    CHECK(log.events[log.events.Size() - 1].reason == PlaybackEndReason::Stopped);
+}
+
+// 원본이 저절로 끝난 뒤의 정지는 한 번에 메아리를 자른다.
+TEST(EngineAudio_VoiceEffectStopCutsNaturalTail) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    EventLog log(fixture.allocator);
+    PlayOptions options;
+    options.onEvent = log.Callback(fixture.allocator);
+    auto played = fixture.audio->Play2D(Echoing(fixture.allocator), Move(options));
+    REQUIRE(played);
+    REQUIRE(RunUntil(fixture, HasTail));
+    REQUIRE(fixture.audio->Stop(played.Value()));
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(log.Count(PlaybackEventKind::Ended) == 1);
+    CHECK(fixture.audio->ControlStats().liveVoiceEffects == 0);
+    CHECK(PeakOver(fixture, GapFrames + 8) == 0.0f);
+}
+
+// 메아리를 내던 재생을 멈췄다 풀면 남은 메아리가 이어지고, 멈춘 채 정지하면 바로 끝난다.
+TEST(EngineAudio_VoiceEffectPausedTail) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    for (uint32 round = 0; round < 2; ++round) {
+        EventLog log(fixture.allocator);
+        PlayOptions options;
+        options.onEvent = log.Callback(fixture.allocator);
+        auto played = fixture.audio->Play2D(Echoing(fixture.allocator), Move(options));
+        REQUIRE(played);
+        REQUIRE(RunUntil(fixture, HasTail));
+        REQUIRE(fixture.audio->SetPlaybackPaused(played.Value(), true));
+        REQUIRE(fixture.Frames(3));
+        // 멈추지 않았다면 이 사이에 메아리가 다 난다.
+        CHECK(PeakOver(fixture, GapFrames + 12) == 0.0f);
+        CHECK(log.Count(PlaybackEventKind::Ended) == 0);
+        if (round == 0) {
+            REQUIRE(fixture.audio->SetPlaybackPaused(played.Value(), false));
+            CHECK(Near(PeakOver(fixture, GapFrames + 2), DirectLevel));
+        } else {
+            REQUIRE(fixture.audio->Stop(played.Value()));
+            REQUIRE(fixture.Frames(StartFrames + 1));
+            CHECK(log.Count(PlaybackEventKind::Ended) == 1);
+        }
+
+        REQUIRE(fixture.RunUntilIdle());
+        // 이벤트는 다음 프레임에 온다.
+        REQUIRE(fixture.Frames(StartFrames));
+        CHECK(log.Count(PlaybackEventKind::Ended) == 1);
+        CHECK(fixture.audio->ControlStats().liveVoiceEffects == 0);
+    }
+}
+
+// 메아리를 내는 중에 scene을 없애면 메아리를 자르고 효과를 놓는다.
+TEST(EngineAudio_VoiceEffectSceneRemovalCutsTail) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    REQUIRE(fixture.audio->Play2DInScene(scene, Echoing(fixture.allocator)));
+    REQUIRE(RunUntil(fixture, HasTail));
+    fixture.audio->UnregisterScene(scene);
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(PeakOver(fixture, GapFrames + 8) == 0.0f);
+    const AudioControlStats stats = fixture.audio->ControlStats();
+    CHECK(stats.liveVoiceEffects == 0 && stats.tailPlaybacks == 0);
+    CHECK(stats.activeVoices + stats.stoppingVoices + stats.releasingVoices == 0);
+}
+
+// 동시 발음으로 빼앗긴 소리는 메아리를 남기지 않는다.
+TEST(EngineAudio_VoiceEffectConcurrencyStealHasNoTail) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SoundPlayable playable;
+    playable.pcm = MakeConstantPcm(fixture.allocator, SourceValue, TestRate);
+    playable.looping = true;
+    playable.virtualizationMode = SoundVirtualizationMode::Disabled;
+    playable.concurrencyCount = 1;
+    playable.concurrency[0].key = GroupKey;
+    playable.concurrency[0].settings.maxCount = 1;
+    playable.concurrency[0].settings.resolutionRule = SoundConcurrencyRule::StopOldest;
+    playable.concurrency[0].settings.voiceStealReleaseTime = 0.02f;
+    auto sound = SoundSourceRef::TryCreate(fixture.allocator, playable);
+    REQUIRE(sound);
+    EventLog log(fixture.allocator);
+    PlayOptions echoing;
+    echoing.onEvent = log.Callback(fixture.allocator);
+    echoing.effectChain = Chain(fixture.allocator, {Delay()}, true);
+    REQUIRE(fixture.audio->Play2D(sound.Value(), Move(echoing)));
+    REQUIRE(fixture.Frames(MaxTestFrames));
+    CHECK(Near(Peak(fixture), DirectLevel));
+    PlayOptions limited;
+    limited.effectChain = Chain(fixture.allocator, {Limiter(OtherPresetKey, SoundThresholdDb)});
+    REQUIRE(fixture.audio->Play2D(sound.Value(), Move(limited)));
+    // 빼앗는 fade와 정지 fade가 끝나면 새 소리만 남는다.
+    REQUIRE(fixture.Frames(8));
+    CHECK(Near(Peak(fixture), Limited(SoundThresholdDb)));
+    CHECK(log.Count(PlaybackEventKind::Ended) == 1);
+    CHECK(fixture.audio->ControlStats().liveVoiceEffects == 1);
+}
+
 // 끈 소리는 메아리도 들리지 않는다.
 TEST(EngineAudio_VoiceEffectMuteSilencesTail) {
 #if !ROCKS_BUILD_RELEASE || ROCKS_WITH_EDITOR
@@ -676,7 +814,23 @@ TEST(EngineAudio_VoiceEffectResumesWithoutOldEcho) {
     CHECK(Near(Peak(fixture), DirectLevel));
 }
 
-// 꼬리가 voice 여유의 절반을 넘으면 먼저 낸 것부터 자른다. 새 소리는 자리가 없어 거절되지 않는다.
+// voice 상한이 하나여도 메아리는 난다.
+TEST(EngineAudio_VoiceEffectTailWithOneVoice) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "audio.voices.max", "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    AudioEngine fixture(DeterministicOptions(true), &context);
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.audio->Play2D(Echoing(fixture.allocator)));
+    REQUIRE(RunUntil(fixture, HasTail));
+    CHECK(Near(PeakOver(fixture, GapFrames + 2), DirectLevel));
+    CHECK(fixture.audio->ControlStats().tailCuts == 0);
+}
+
+// 꼬리가 voice 여유의 절반을 넘으면 작은 것부터 자른다. 새 소리는 자리가 없어 거절되지 않는다.
 TEST(EngineAudio_VoiceEffectTailsLeaveHeadroom) {
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
     config::ConfigContext& context = settings.Context();
@@ -687,8 +841,11 @@ TEST(EngineAudio_VoiceEffectTailsLeaveHeadroom) {
     AudioEngine fixture(DeterministicOptions(true), &context);
     REQUIRE(fixture.initialized);
     const SoundSourceRef sound = Echoing(fixture.allocator);
+    // 처음과 셋째가 작다. 그 둘이 잘린다.
     for (uint32 index = 0; index < 4; ++index) {
-        REQUIRE(fixture.audio->Play2D(sound));
+        PlayOptions options;
+        options.volume = index % 2 == 0 ? 0.25f : 1.0f;
+        REQUIRE(fixture.audio->Play2D(sound, Move(options)));
     }
 
     REQUIRE(RunUntil(fixture, HasTail));
@@ -696,6 +853,7 @@ TEST(EngineAudio_VoiceEffectTailsLeaveHeadroom) {
     const AudioControlStats stats = fixture.audio->ControlStats();
     CHECK(stats.tailCuts == 2);
     CHECK(stats.tailPlaybacks == 2);
+    CHECK(Near(PeakOver(fixture, GapFrames), DirectLevel * 2.0f));
     for (uint32 index = 0; index < 4; ++index) {
         REQUIRE(fixture.audio->Play2D(sound));
     }

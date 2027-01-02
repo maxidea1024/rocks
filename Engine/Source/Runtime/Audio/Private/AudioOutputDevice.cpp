@@ -222,10 +222,14 @@ Result<void> AudioOutputDevice::OpenWith(AudioOutputBackend& backend,
     // 그대로다.
     AudioMixerConfig config = mixerConfig;
     // 꼬리의 가장 긴 길이는 시간이라 정해진 rate로 옮긴다.
-    const uint64 tailFrames = static_cast<uint64>(mixerConfig.maxTailFrames) *
-                              negotiated.sampleRate / mixerConfig.sampleRate;
-    config.maxTailFrames = static_cast<uint32>(
-        math::Clamp(tailFrames, uint64{1}, uint64{NumericLimits<uint32>::Max()}));
+    // 0인 값은 그대로 두어 믹서가 검사한다.
+    if (mixerConfig.sampleRate != 0 && mixerConfig.maxTailFrames != 0) {
+        const uint64 tailFrames = static_cast<uint64>(mixerConfig.maxTailFrames) *
+                                  negotiated.sampleRate / mixerConfig.sampleRate;
+        config.maxTailFrames = static_cast<uint32>(
+            math::Clamp(tailFrames, uint64{1}, uint64{NumericLimits<uint32>::Max()}));
+    }
+
     config.sampleRate = negotiated.sampleRate;
     config.layout = negotiated.layout;
     auto mixer = AudioMixer::TryCreate(config, allocator_);

@@ -827,7 +827,10 @@ private:
     };
 
     struct SoundEffectChainUpdate {
+        // 갱신을 부른 때다. 이보다 먼저 만든 재생 스냅숏을 대신한다.
         uint64 serial = 0;
+        // 체인의 프리셋 값을 만든 때다. 이보다 나중의 프리셋 갱신이 이긴다.
+        uint64 valueSerial = 0;
         SoundEffectChainRef chain;
     };
 

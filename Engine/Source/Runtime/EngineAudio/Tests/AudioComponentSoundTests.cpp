@@ -794,6 +794,16 @@ TEST(EngineAudioComponentSound_EffectChainAsset) {
     }));
     CHECK(scene.Hears(LoudLevel));
 
+    // 재생 중에 넣은 체인은 다음 재생부터 걸린다.
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return value.SetEffectChainAsset(scene.Ref<SoundEffectChain>(LimiterChainAsset)).IsOk();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+    CHECK(
+        scene.With(component, [](AudioComponent& value) noexcept { return value.Play().IsOk(); }));
+    CHECK(scene.Hears(limited));
+
     // 로드가 끝나기 전에 코드 체인으로 바꾼다.
     const ObjectHandle late = scene.Spawn(QuietAsset, useChain);
     REQUIRE(!late.IsNull());

@@ -150,6 +150,8 @@ public:
     Result<PlaybackHandle> Play2D(const SoundSourceRef& sound, PlayOptions options = {}) noexcept;
 
     // 재생을 멈춘다(fadeFrames 동안 줄인 뒤 Ended(Stopped)). 낡은 handle은 아무 일도 하지 않는다.
+    // 효과 체인이 꼬리를 남기는 소리(playTails)는 메아리를 다 낸 뒤 끝난다. 다시 부르면 메아리도
+    // 자른다.
     // 오류: 무효 handle(generation 0)은 InvalidArgument.
     Result<void> Stop(PlaybackHandle handle,
                       uint32 fadeFrames = audio::DefaultStopFadeFrames) noexcept;
@@ -183,8 +185,8 @@ public:
     // 재생의 크기를 fade.seconds 동안 지금 값에서 fade.level로 바꾼다(UE
     // UAudioComponent::AdjustVolume — 3.63.7절). volume 배수와 따로 곱한다. level이 0이면 다 내린
     // 뒤 Ended(Stopped)로 끝난다. 이미 끝내기로 한 재생은 크기를 올려도 정해진 시각에 끝난다. 낡은
-    // handle·정지 중인 재생은 아무 일도 하지 않는다. 오류: 무효 handle·범위 밖 값은
-    // InvalidArgument, 할당 실패.
+    // handle·정지 중인 재생은 아무 일도 하지 않는다. 효과의 꼬리만 남은 재생은 정지한 뒤에도 그
+    // 크기를 바꾼다. 오류: 무효 handle·범위 밖 값은 InvalidArgument, 할당 실패.
     Result<void> AdjustPlaybackVolume(PlaybackHandle handle, const PlayFade& fade) noexcept;
     // fade.level까지 내린 뒤 Ended(Stopped)로 끝낸다(UE FadeOut). level이 지금 목표보다 작지 않으면
     // 아무 일도 하지 않는다. 앞선 페이드가 더 일찍 끝내기로 했으면 그 시각에 끝난다. 나머지는
@@ -429,9 +431,10 @@ public:
     // 없으면 아무 일도 하지 않는다(Success).
     // - UpdateSoundEffectPreset: 그 프리셋(value.presetKey)으로 만든 모든 효과에 새 값을 보낸다(UE
     //   USoundEffectPreset::UpdateSettings). 값은 SoundEffectPreset::MakeEffectValue로 만든다.
-    // - UpdateSoundEffectChain: 체인 에셋을 고쳤을 때 부른다. bypass는 재생 중인 소리에 바로
-    // 닿고(UE
-    //   SetBypassSourceEffectChainEntry), 칸을 더하거나 뺀 것과 playTails는 다음 재생부터 걸린다.
+    //   효과 종류(value.params.kind)는 그 프리셋의 것이어야 한다.
+    // - UpdateSoundEffectChain: 체인 에셋을 고쳤을 때 부른다. bypass는 재생 중인 소리에 바로 닿고
+    //   (UE SetBypassSourceEffectChainEntry), 칸을 더하거나 뺀 것과 playTails는 다음 재생부터
+    //   걸린다.
     // 이 호출보다 먼저 만든 스냅숏(이미 로드한 사운드)으로 나중에 내는 재생도 새 값을 쓴다.
     // 오류: 값·체인 검사 실패(ValidateSoundEffectValue·ValidateSoundEffectChainValue), 빈 ref,
     // chainKey 0은 InvalidArgument, 할당 실패.

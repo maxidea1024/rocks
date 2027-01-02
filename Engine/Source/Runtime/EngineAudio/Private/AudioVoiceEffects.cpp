@@ -35,7 +35,7 @@ audio::AudioVoiceEffects AudioDeviceContext::AcquireVoiceEffects(const Record& r
         for (const SoundEffectChainUpdate& update : soundEffectChains_) {
             if (update.chain.Get()->chainKey == chain->chainKey && update.serial > serial) {
                 chain = update.chain.Get();
-                serial = update.serial;
+                serial = update.valueSerial;
                 break;
             }
         }
@@ -178,6 +178,7 @@ void AudioDeviceContext::ApplyUpdateSoundEffectChain(const ControlCommand& comma
         replaced);
     if (update != nullptr) {
         update->serial = command.effectSerial;
+        update->valueSerial = chain.serial != 0 ? chain.serial : command.effectSerial;
         update->chain = command.soundEffects;
     }
 
@@ -229,7 +230,9 @@ void AudioDeviceContext::TrimTails() noexcept {
     const uint32 headroom = mixer_.Config().maxVoices > maxActiveVoices_
                                 ? mixer_.Config().maxVoices - maxActiveVoices_
                                 : 0;
-    const uint32 limit = headroom / 2;
+    // 여유가 하나뿐이어도 꼬리 하나는 둔다. 새 소리가 그 자리를 쓸 때는 CutStoppingVoice가 먼저
+    // 끊는다.
+    const uint32 limit = headroom > 1 ? headroom / 2 : headroom;
     uint32 tails = 0;
     for (const Record& record : records_) {
         tails += record.sourceEnded && !record.tailCut ? 1u : 0u;

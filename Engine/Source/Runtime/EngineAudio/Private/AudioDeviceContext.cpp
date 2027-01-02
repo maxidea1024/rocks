@@ -670,6 +670,13 @@ void AudioDeviceContext::Abandon() noexcept {
         record = Record{};
     }
 
+    // voice 효과도 믹서와 함께 사라진다.
+    for (VoiceEffectChain& held : voiceEffects_) {
+        held = VoiceEffectChain{};
+    }
+
+    stats_.liveVoiceEffects = 0;
+
     // 신호 버스·follower 칸은 믹서와 함께 사라진다(3.54.4절). 게임이 쥔 듣기에는 더 오지 않는다.
     signalListeners_.Clear();
     for (SignalBusEntry& entry : signalBuses_) {
@@ -2104,6 +2111,11 @@ void AudioDeviceContext::ReleaseClipUser(uint32 clip) noexcept {
 
 void AudioDeviceContext::RequestStop(Record& record, uint32 fadeFrames, PlaybackEndReason reason,
                                      audio::AudioStopTail tail) noexcept {
+    // 원본이 끝난 소리에는 꼬리뿐이라 정지가 곧 꼬리를 자르는 것이다(믹서와 같다).
+    if (record.sourceEnded) {
+        tail = audio::AudioStopTail::Cut;
+    }
+
     // 처음 낸 정지의 사유를 둔다(사용자 Stop 뒤 World 제거면 Stopped).
     if (!record.stopRequested) {
         record.stopRequested = true;
