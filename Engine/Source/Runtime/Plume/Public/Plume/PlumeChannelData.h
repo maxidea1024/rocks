@@ -88,6 +88,8 @@ public:
 
     // 소비하지 않은 요청이 있는가.
     bool HasPending() const noexcept;
+    // 소비하지 않은 원소 수다(자산 새 판으로 자료를 버릴 때 알린다 — 12.14.8절).
+    usize PendingElementCount() const noexcept;
 
     const PlumeChannelStore& Game(bool previousFrame) const noexcept;
     const PlumeChannelStore& Cpu(bool previousFrame) const noexcept;

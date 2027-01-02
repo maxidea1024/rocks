@@ -9,6 +9,7 @@
 #include <Plume/PlumeChannelData.h>
 #include <Plume/PlumeChannelLayout.h>
 #include <Plume/PlumeChannelStore.h>
+#include <Plume/PlumeChannelValue.h>
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeTestFixtures/PlumeHandSystem.h>
@@ -472,6 +473,32 @@ TEST(Plume_ChannelDataSourceTags) {
     CHECK(consumed.pendingElements == 0);
 }
 
+// 값 종류 판정: float·double은 Float, 사용자 enum은 Int, vec3와 position은 따로다.
+TEST(Plume_ChannelValueAccepts) {
+    CHECK(PlumeChannelAccepts(PlumeTypes::Float, PlumeChannelValueKind::Float));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Double, PlumeChannelValueKind::Float));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Vec3, PlumeChannelValueKind::Vec3));
+    CHECK(!PlumeChannelAccepts(PlumeTypes::Vec3, PlumeChannelValueKind::Position));
+    CHECK(!PlumeChannelAccepts(PlumeTypes::Position, PlumeChannelValueKind::Vec3));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Position, PlumeChannelValueKind::Position));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Color, PlumeChannelValueKind::Color));
+    CHECK(!PlumeChannelAccepts(PlumeTypes::Color, PlumeChannelValueKind::Vec4));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Int, PlumeChannelValueKind::Int));
+    CHECK(!PlumeChannelAccepts(PlumeTypes::Bool, PlumeChannelValueKind::Int));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Bool, PlumeChannelValueKind::Bool));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Id, PlumeChannelValueKind::Id));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Quat, PlumeChannelValueKind::Quat));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Vec2, PlumeChannelValueKind::Vec2));
+    CHECK(PlumeChannelAccepts(PlumeTypes::Vec4, PlumeChannelValueKind::Vec4));
+    CHECK(!PlumeChannelAccepts(PlumeTypes::RandInfo, PlumeChannelValueKind::Int));
+    const PlumeEnumValue values[] = {{"A", 0}, {"B", 1}};
+    auto size = PlumeTypeRegistry::RegisterEnum("ChannelTestAccepts", values);
+    REQUIRE(size);
+    CHECK(PlumeChannelAccepts(size.Value(), PlumeChannelValueKind::Int));
+    CHECK(!PlumeChannelAccepts(size.Value(), PlumeChannelValueKind::Float));
+    CHECK(StringView(PlumeChannelValueKindName(PlumeChannelValueKind::Position)) == "position");
+}
+
 // 여러 원소 쓰기: 잇단 쓰기의 자리는 같은 요청 안에서 이어지고, 먼저 얻은 자리도 계속 쓸 수 있다.
 TEST(Plume_ChannelDataJoinedWrites) {
     Scene scene;
@@ -577,6 +604,7 @@ TEST(Plume_ChannelDataOutOfMemory) {
     CHECK(stuck.outOfMemory);
     CHECK(stuck.requests == 0 && stuck.gameCount == 0);
     CHECK(stuck.pendingElements == 2);
+    CHECK(data.PendingElementCount() == 2);
     CHECK(stuck.sourceElements[0] == 0);
     CHECK(data.Game(false).Count() == 0 && data.Cpu(false).Count() == 0);
     CHECK(data.HasPending());

@@ -136,6 +136,15 @@ bool PlumeChannelData::HasPending() const noexcept {
     return !pending_.IsEmpty();
 }
 
+usize PlumeChannelData::PendingElementCount() const noexcept {
+    usize count = 0;
+    for (const Request& request : pending_) {
+        count += request.elements.Count();
+    }
+
+    return count;
+}
+
 const PlumeChannelStore& PlumeChannelData::Game(bool previousFrame) const noexcept {
     return previousFrame ? gamePrevious_ : game_;
 }

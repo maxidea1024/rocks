@@ -33,6 +33,14 @@ constinit CVar<bool> CollectionsPublishEveryPhaseVar =
         .Help("Publishes Plume parameter collection values before every tick phase instead of "
               "once at the start of the frame.");
 
+// 효과 채널 늦은 쓰기 Warning이다(Docs/Design/Plume/12-GameplayIntegration/
+// 12.14-Pu11b1ChannelCore.ko.md 12.14.6절 — UE fx.Niagara.DataChannels.WarnOnLateWrites, 기본
+// !UE_BUILD_SHIPPING).
+constinit CVar<bool> ChannelsWarnOnLateWritesVar =
+    cvar::Var("plume.channels.warn_on_late_writes", ROCKS_BUILD_RELEASE == 0)
+        .Help("Warns when a Plume channel that enforces its tick phase order is written after its "
+              "final write phase.");
+
 Result<void> Register(config::ConfigContext& context) noexcept {
     // 다른 Plume 모듈도 이 영역을 쓸 수 있다. 먼저 등록한 쪽의 것을 그대로 쓴다.
     if (auto region = context.RegisterConsoleRegion("plume");
@@ -56,7 +64,11 @@ Result<void> Register(config::ConfigContext& context) noexcept {
         return registered;
     }
 
-    return context.Register(CollectionsPublishEveryPhaseVar);
+    if (auto registered = context.Register(CollectionsPublishEveryPhaseVar); !registered) {
+        return registered;
+    }
+
+    return context.Register(ChannelsWarnOnLateWritesVar);
 }
 
 } // namespace rocks::engine_plume_variables
