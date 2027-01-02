@@ -968,6 +968,49 @@ TEST(TransactionStep_CutStrongReferences) {
     CHECK(GroupIs(fixture, targets[0], targets[1]));
 }
 
+// 짝을 준 끊기: 짝이 있는 대상은 새 객체로 바꾸고 없는 것은 null로 끊는다. undo와 redo가 오간다.
+TEST(TransactionStep_CutReplacesPairs) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    REQUIRE(SetCutStart(fixture) == ErrorCode::None);
+    const ObjectHandle doomed[] = {targets[1], targets[0]};
+    const ObjectReplacement twice[] = {{targets[0], targets[2]}, {targets[0], targets[1]}};
+    {
+        TransactionScope scope(history, "Refused");
+        CHECK(ErrorOf(history.CutStrongReferences(doomed, nullptr, nullptr, nullptr, nullptr,
+                                                  twice)) == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(fixture.Next() == targets[0] && GroupIs(fixture, targets[0], targets[1]));
+    const ObjectReplacement pairs[] = {{targets[0], targets[2]}};
+    {
+        TransactionScope scope(history, "Replace");
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr, nullptr, pairs);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 3);
+    }
+
+    for (uint32 round = 0; round < 2; ++round) {
+        CHECK(fixture.Next() == targets[2] && GroupIs(fixture, targets[2], ObjectHandle{}));
+        REQUIRE(history.Undo());
+        CHECK(fixture.Next() == targets[0] && GroupIs(fixture, targets[0], targets[1]));
+        REQUIRE(history.Redo());
+    }
+
+    // 영수증으로 되돌리면 짝으로 바꾼 것도 돌아온다.
+    const ObjectHandle moved[] = {targets[2]};
+    const ObjectReplacement back[] = {{targets[2], targets[1]}};
+    TransactionScope scope(history, "Revert");
+    CutReceipt receipt(allocator);
+    REQUIRE(history.CutStrongReferences(moved, nullptr, nullptr, nullptr, &receipt, back));
+    CHECK(fixture.Next() == targets[1] && GroupIs(fixture, targets[1], ObjectHandle{}));
+    REQUIRE(history.RevertCut(receipt));
+    CHECK(fixture.Next() == targets[2] && GroupIs(fixture, targets[2], ObjectHandle{}));
+}
+
 // struct 필드(mixed) 안의 참조 끊기: 나머지 멤버(정수·문자열)는 그대로이고 undo·redo가 오간다. 첫
 // undo 뒤에도 문자열 버퍼의 소유가 맞는다(Collect와 소멸이 본다).
 TEST(TransactionStep_CutStructMember) {
@@ -1122,6 +1165,21 @@ TEST(TransactionStep_CutRefusesRequiredField) {
     REQUIRE(readBoth(strong, needed));
     CHECK(strong == target && needed == target);
     CHECK(history.UndoCount() == 0);
+
+    // 짝으로 바꾸면 null이 되지 않으므로 받는다.
+    const ObjectHandle next = fixture.targets[1];
+    const ObjectReplacement pairs[] = {{target, next}};
+    {
+        TransactionScope scope(history, "Replace");
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr, nullptr, pairs);
+        CHECK(cut && cut.Value() == 2);
+    }
+
+    REQUIRE(readBoth(strong, needed));
+    CHECK(strong == next && needed == next);
+    REQUIRE(history.Undo());
+    REQUIRE(readBoth(strong, needed));
+    CHECK(strong == target && needed == target);
 }
 
 // 첫 기록 규칙: 같은 Transaction에서 먼저 바꾼 필드를 끊으면 옛 기록(Transaction 전 내용)을 두고

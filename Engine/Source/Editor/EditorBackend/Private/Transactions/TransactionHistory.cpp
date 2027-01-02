@@ -852,25 +852,56 @@ namespace {
 // owner 하나의 끊기 판정이다(UndoReferenceValue::ReplaceTargets의 replace 문맥).
 struct CutMatch {
     Span<const ObjectHandle> targets{};
+    // from 오름차순의 짝이다.
+    Span<const ObjectReplacement> pairs{};
     ObjectHandle owner{};
     TransactionHistory::EdgeFilter edge = nullptr;
     void* user = nullptr;
+    // null로 바꾼 수다.
+    usize nulled = 0;
 };
 
-// 정렬된 대상 집합에 handle이 있고 간선 거르기가 받으면 끊는다(null로 바꾼다).
+const ObjectReplacement* FindPair(Span<const ObjectReplacement> pairs,
+                                  ObjectHandle handle) noexcept {
+    usize low = 0;
+    usize high = pairs.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (ObjectHandleLess(pairs[middle].from, handle)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < pairs.Size() && pairs[low].from == handle ? &pairs[low] : nullptr;
+}
+
+// 정렬된 대상 집합에 handle이 있고 간선 거르기가 받으면 짝으로 바꾼다. 짝이 없으면 끊는다(null로
+// 바꾼다).
 ObjectHandle CutInTargets(void* user, ObjectHandle handle) noexcept {
-    const auto& match = *static_cast<const CutMatch*>(user);
+    auto& match = *static_cast<CutMatch*>(user);
     const bool cut =
         algo::BinarySearch(match.targets, handle, &ObjectHandleLess) != algo::NotFound &&
         (match.edge == nullptr || match.edge(match.user, match.owner, handle));
-    return cut ? ObjectHandle{} : handle;
+    if (!cut) {
+        return handle;
+    }
+
+    if (const ObjectReplacement* pair = FindPair(match.pairs, handle)) {
+        return pair->to;
+    }
+
+    ++match.nulled;
+    return ObjectHandle{};
 }
 
 } // namespace
 
-Result<usize> TransactionHistory::CutStrongReferences(Span<const ObjectHandle> targets,
-                                                      ReferrerFilter filter, EdgeFilter edge,
-                                                      void* user, CutReceipt* receipt) noexcept {
+Result<usize>
+TransactionHistory::CutStrongReferences(Span<const ObjectHandle> targets, ReferrerFilter filter,
+                                        EdgeFilter edge, void* user, CutReceipt* receipt,
+                                        Span<const ObjectReplacement> pairs) noexcept {
     if (auto entered = CheckStructuralEntry(); !entered) {
         return Result<usize>::Failure(entered.Error());
     }
@@ -910,9 +941,23 @@ Result<usize> TransactionHistory::CutStrongReferences(Span<const ObjectHandle> t
     }
 
     Array<ObjectHandle> sorted(allocator_);
+    Array<ObjectReplacement> sortedPairs(allocator_);
     Result<void> ready = sorted.TryAppend(targets);
     if (ready) {
         algo::Sort(sorted.View(), &ObjectHandleLess);
+        ready = sortedPairs.TryAppend(pairs);
+    }
+
+    if (ready) {
+        algo::Sort(sortedPairs.View(),
+                   [](const ObjectReplacement& left, const ObjectReplacement& right) noexcept {
+                       return ObjectHandleLess(left.from, right.from);
+                   });
+        for (usize index = 1; index < sortedPairs.Size(); ++index) {
+            if (sortedPairs[index - 1].from == sortedPairs[index].from) {
+                return Result<usize>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
     }
 
     // owner 구간(found 안 begin부터)과 그 기록 자리(records 안 [recordBegin, recordBegin +
@@ -1013,7 +1058,7 @@ Result<usize> TransactionHistory::CutStrongReferences(Span<const ObjectHandle> t
         CutOwner owner;
         owner.begin = begin;
         owner.recordBegin = records.Size();
-        const CutMatch match{sorted.View(), found[begin].owner, edge, user};
+        CutMatch match{sorted.View(), sortedPairs.View(), found[begin].owner, edge, user};
         for (usize index = begin; ready && index < end; ++index) {
             auto record =
                 UniquePtr<UndoReferenceValue>::TryMake(allocator_, registry_.ObjectAllocator());
@@ -1024,20 +1069,21 @@ Result<usize> TransactionHistory::CutStrongReferences(Span<const ObjectHandle> t
                 break;
             }
 
-            const usize count =
-                record.Value()->ReplaceTargets(&CutInTargets, const_cast<CutMatch*>(&match));
+            match.nulled = 0;
+            const usize count = record.Value()->ReplaceTargets(&CutInTargets, &match);
             if (count == 0) {
                 continue;
             }
 
             // Required 필드를 null로 끊으면 owner의 패키지를 저장할 수 없게 된다 — 지우기 전에
             // 사용자가 참조를 바꾸게 한다(17.11절 c1 리뷰, 간선 거르기가 남긴 handle만 본다).
-            if (found[index].required) {
+            // 짝으로 바꾼 것은 null이 아니라 저장할 수 있다.
+            if (found[index].required && match.nulled != 0) {
                 Log::Warning(LogEditorBackend,
                              "Object #{Slot} holds {Count} strong reference(s) to a deleted object "
                              "in a Required field; the delete is refused (change the reference "
                              "first)",
-                             found[index].owner.slot, count);
+                             found[index].owner.slot, match.nulled);
                 ready = Result<void>::Failure(ErrorCode::Unsupported);
                 break;
             }

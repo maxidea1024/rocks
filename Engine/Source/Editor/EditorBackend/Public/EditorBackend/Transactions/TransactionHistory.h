@@ -473,6 +473,11 @@ public:
     // receipt를 주면(빈 영수증이어야 한다 — 아니면 InvalidArgument) 쓴 기록을 남겨 RevertCut이
     // 되돌릴 수 있게 한다(자리는 쓰기 전에 확보한다).
     //
+    // pairs를 주면 targets 가운데 짝(from)이 있는 것은 null 대신 to로 바꾼다. 그 필드는
+    // Required여도 받는다. 지울 것을 새로 만든 것으로 갈아 끼우는 명령이 쓴다. to는 살아 있고 그
+    // 자리에 들어갈 수 있는 형이어야 한다(아니면 그 owner의 쓰기가 실패하고 아무것도 쓰지 않는다).
+    // from이 겹치면 InvalidArgument다.
+    //
     // 오류: CheckStructuralEntry의 오류, 찾기 오류(생성 트랜잭션 진행 중 Busy 등), 거른 항목 중
     // 끊을 수 없는 모양(None)이나 끊을 handle이 남은 Required 필드가 있으면 Unsupported, 할당 실패,
     // ApplyUndo의 Failure(모두 아무것도 쓰지 않는다). 대상별 쓰기 실패는 쓰인 owner를 기록으로
@@ -483,8 +488,8 @@ public:
     //   auto cut = history.CutStrongReferences(doomed, &SkipLedger, &AcrossRoots, &context);
     //   if (!cut) { return cut.Error(); }   // 아무것도 지우지 않는다
     Result<usize> CutStrongReferences(Span<const ObjectHandle> targets, ReferrerFilter filter,
-                                      EdgeFilter edge, void* user,
-                                      CutReceipt* receipt = nullptr) noexcept;
+                                      EdgeFilter edge, void* user, CutReceipt* receipt = nullptr,
+                                      Span<const ObjectReplacement> pairs = {}) noexcept;
 
     // object의 저장되는 최상위 필드(Transient와 이벤트를 뺀 모두)의 지금 내용을 열린 Transaction에
     // 확정 기록으로 넣는다(UE Modify — Docs/Design/MeshEditor 10.9절). 편집 진입점을 거치지 않고
