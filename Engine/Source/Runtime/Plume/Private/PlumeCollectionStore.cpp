@@ -73,7 +73,7 @@ PlumeCollectionStore::Create(Allocator& allocator,
 PlumeCollectionStore::PlumeCollectionStore(Allocator& allocator,
                                            SharedPtr<const PlumeCollectionLayout> layout) noexcept
     : allocator_(&allocator), layout_(Move(layout)), written_(allocator), published_(allocator),
-      objects_(allocator), ports_(allocator), warned_(allocator) {
+      objects_(allocator), ports_(allocator), warned_(allocator), warnedDriven_(allocator) {
 }
 
 PlumeCollectionStore::~PlumeCollectionStore() noexcept = default;
@@ -476,15 +476,15 @@ Result<void> PlumeCollectionStore::Read(StringView name, PlumeTypeId type, void*
     return Result<void>::Success();
 }
 
-bool PlumeCollectionStore::FirstWarning(StringView name) const noexcept {
-    for (const String& earlier : warned_) {
+bool PlumeCollectionStore::FirstWarning(Array<String>& warned, StringView name) const noexcept {
+    for (const String& earlier : warned) {
         if (EqualsIgnoringAsciiCase(earlier.View(), name)) {
             return false;
         }
     }
 
     // 기억하지 못하면(메모리 부족) 다음에 또 낸다 — 경고가 빠지는 것보다 낫다.
-    if (auto added = warned_.TryEmplaceBack(*allocator_); added) {
+    if (auto added = warned.TryEmplaceBack(*allocator_); added) {
         (void)added.Value()->TryAppend(name);
     }
 
@@ -492,7 +492,7 @@ bool PlumeCollectionStore::FirstWarning(StringView name) const noexcept {
 }
 
 void PlumeCollectionStore::WarnDrivenOnce(StringView name) const noexcept {
-    if (!FirstWarning(name)) {
+    if (!FirstWarning(warnedDriven_, name)) {
         return;
     }
 
@@ -529,7 +529,7 @@ Result<bool> PlumeCollectionStore::WriteDriven(usize entry, Span<const uint8> by
 
 void PlumeCollectionStore::WarnOnce(StringView name, StringView message, PlumeTypeId actual,
                                     PlumeTypeId requested) const noexcept {
-    if (!FirstWarning(name)) {
+    if (!FirstWarning(warned_, name)) {
         return;
     }
 

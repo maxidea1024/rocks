@@ -110,13 +110,18 @@ public:
 private:
     // 머티리얼 컬렉션 하나를 따라가는 상태다(12.13.6절 — 관찰자는 컬렉션마다 하나).
     struct MaterialFollow {
+        explicit MaterialFollow(Allocator& allocator) noexcept : warnedMissing(allocator) {
+        }
+
         AssetId material{};
         ParameterCollectionObserverHandle observer;
         bool observed = false;
         // Reloaded 뒤 다음 반영에서 연결 표를 다시 만든다.
         bool relink = false;
-        // 머티리얼 월드 값 없음·Use 오류·Failed를 한 번씩만 알린다.
-        bool warnedMissing = false;
+        // 머티리얼 월드 값이 없다고 알린 Plume 컬렉션이다(레이아웃마다 한 번 — 12.13.6절).
+        Array<AssetId> warnedMissing;
+        // 관찰자 걸기 오류·Use 오류·Failed를 한 번씩만 알린다.
+        bool warnedObserve = false;
         bool warnedUse = false;
         bool warnedFailed = false;
     };
@@ -173,8 +178,9 @@ private:
     void OnMaterialChanged(const ParameterCollectionChange& change) noexcept;
     // Reloaded된 머티리얼의 연결 표를 다시 만들어 저장소 레이아웃을 바꾼다(반영 때).
     void RelinkMaterials() noexcept;
-    // handle이 World 값인가.
+    // handle이 World 값인가, 만든 값인가.
     bool IsWorldValue(ObjectHandle handle) const noexcept;
+    bool IsCreatedValue(ObjectHandle handle) const noexcept;
     AssetManager* Manager() const noexcept;
     // asset의 상주 lease를 쥐고(처음 부를 때 얻는다) 대표 객체 handle을 준다. 오류: 상주하지 않음
     // (AcquireResidentLease — Error 로그), 할당 실패.

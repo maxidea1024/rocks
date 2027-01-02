@@ -317,6 +317,7 @@ TEST(PlumeCollectionMaterialLink_Refresh) {
     REQUIRE(scene.ready);
     LinkedObjects objects = MakeLinked(scene);
     AddScalar(scene, objects.weather, WeatherLow, "Rain", 0.75f);
+    AddVector(scene, objects.weather, WeatherLow, "Rain", WeatherTint);
     AddScalar(scene, objects.weather, WeatherLow, "Free", 9.0f);
     PlumeParameterCollection& gust = scene.At<PlumeParameterCollection>(objects.gust);
     gust.parameters[3].type = scene.env.Intern("int");
@@ -325,9 +326,21 @@ TEST(PlumeCollectionMaterialLink_Refresh) {
     REQUIRE(FlattenParameterCollection(scene.Objects(), scene.Access(), objects.weather, flat));
     Array<PlumeMaterialLinkIssue> issues(scene.env.allocator);
     REQUIRE(PlumeRefreshFromMaterialCollection(gust, flat, scene.env.names, issues));
-    REQUIRE(issues.Size() == 1);
-    CHECK(issues[0].kind == PlumeMaterialLinkIssueKind::TypeMismatch);
-    CHECK(issues[0].material == scene.env.Intern("Free"));
+    REQUIRE(issues.Size() == 2);
+    usize mismatches = 0;
+    usize both = 0;
+    for (const PlumeMaterialLinkIssue& issue : issues) {
+        if (issue.kind == PlumeMaterialLinkIssueKind::TypeMismatch) {
+            ++mismatches;
+            CHECK(issue.material == scene.env.Intern("Free"));
+        } else if (issue.kind == PlumeMaterialLinkIssueKind::BothKinds) {
+            ++both;
+            CHECK(issue.material == scene.env.Intern("Rain"));
+        }
+    }
+
+    CHECK(mismatches == 1);
+    CHECK(both == 1);
     REQUIRE(gust.parameters.Size() == 5);
     CHECK(gust.parameters[0].value == FloatBytes({WeatherSpeed}));
     CHECK(gust.parameters[1].value ==
@@ -610,6 +623,9 @@ TEST(PlumeCollectionMaterialLink_PlumeReloadKeepsMaterial) {
     REQUIRE(Materials(rig).SetScalar(SystemCookId(WeatherLow), NameOf(rig, "Speed"), 9.0f));
     REQUIRE(rig.Tick());
     const SharedPtr<PlumeCollectionStore> before = StoreOf(rig, values);
+    auto created = Collections(rig).CreateValues(SystemCookId(GustLow));
+    REQUIRE(created);
+    CHECK(Published(rig, created.Value().Handle(), "Speed") == 9.0f);
 
     constexpr float NewFree = 8.0f;
     REQUIRE(rig.Resave(GustLow, CookGustVersion(rig.allocator, NewFree)));
@@ -621,6 +637,49 @@ TEST(PlumeCollectionMaterialLink_PlumeReloadKeepsMaterial) {
     CHECK(Published(rig, values, "Free") == NewFree);
     CHECK(Published(rig, values, "Speed") == 9.0f);
     CHECK(Published(rig, values, "Gusty") == WeatherGusty);
+    CHECK(Published(rig, created.Value().Handle(), "Speed") == 9.0f);
+    CHECK(Published(rig, created.Value().Handle(), "Free") == NewFree);
+}
+
+namespace {
+
+// scalar Free(12)를 더한 Weather 패키지 새 판이다(머티리얼 이름이 바뀐다 — Reloaded).
+Array<uint8> CookWeatherVersion(Allocator& allocator) noexcept {
+    SystemCookScene scene;
+    Need(scene.ready, "cook scene did not start");
+    LinkedObjects objects = MakeLinked(scene);
+    AddScalar(scene, objects.weather, WeatherLow, "Free", 12.0f);
+    return CopyBytes(allocator, asset_test::Write(scene.env.allocator, scene.Objects(),
+                                                  objects.weatherPackage.Handle(), CookedOptions())
+                                    .View());
+}
+
+} // namespace
+
+// 머티리얼 컬렉션 새 판이 이름을 더하면 다시 연결된다(12.13.6절 반영 2): 전에 연결 안 된 Free가
+// 머티리얼 값(12)을 따르고 Plume Set이 막힌다. 연결되어 있던 Speed는 그대로 따른다.
+TEST(PlumeCollectionMaterialLink_MaterialReloadRelinks) {
+    CookLoadRig rig;
+    rig.refreshable = true;
+    REQUIRE(StartLinked(rig));
+    auto world = Collections(rig).WorldValues(SystemCookId(GustLow));
+    REQUIRE(world);
+    const ObjectHandle values = world.Value().Handle();
+    REQUIRE(StoreOf(rig, values)->SetFloat("Free", 6.0f));
+    REQUIRE(rig.Tick());
+    CHECK(Published(rig, values, "Free") == 6.0f);
+
+    REQUIRE(rig.Resave(WeatherLow, CookWeatherVersion(rig.allocator)));
+    for (int32 frame = 0; frame < 6; ++frame) {
+        REQUIRE(rig.Settle());
+        REQUIRE(rig.Tick());
+    }
+
+    CHECK(Published(rig, values, "Free") == 12.0f);
+    CHECK(Published(rig, values, "Speed") == WeatherSpeed);
+    auto blocked = StoreOf(rig, values)->SetFloat("Free", 1.0f);
+    REQUIRE(!blocked);
+    CHECK(blocked.Error() == ErrorCode::Unsupported);
 }
 
 // 머티리얼 컬렉션 값이 없는 World: Warning 한 번, 컬렉션 값(기본 인스턴스 3)이고 효과는 돈다.

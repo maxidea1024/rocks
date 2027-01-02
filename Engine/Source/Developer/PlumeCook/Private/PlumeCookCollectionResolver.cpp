@@ -10,8 +10,7 @@
 #include <Material/ParameterCollection.h>
 #include <Material/ParameterCollectionFlatten.h>
 #include <Meta/GeneratedType.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
+#include <AssetRuntime/OutermostPackage.h>
 #include <Plume/PlumeCollectionLayout.h>
 #include <Plume/PlumeLinkMaterialCollection.h>
 #include <Plume/PlumeParameterCollection.generated.h>
@@ -58,19 +57,6 @@ Result<const PlumeTypeLayout*> CookCollectionLayout(NamePool& names, Name type) 
 }
 
 // 객체 표에 자리를 갖는 타입(객체·포트)인가(PlumeParameterArchive 규칙).
-// 객체가 든 패키지의 AssetId다(찾지 못하면 null).
-AssetId CookPackageOf(ObjectRegistry& registry, const ObjectAccessContext& access,
-                      ObjectHandle object) noexcept {
-    auto outermost = registry.GetOutermost(access, object);
-    if (!outermost) {
-        return AssetId{};
-    }
-
-    auto package = registry.Resolve<Package>(access, outermost.Value());
-    auto pointer = package ? package.Value().Get() : Result<Package*>::Failure(package.Error());
-    return pointer ? pointer.Value()->Id() : AssetId{};
-}
-
 bool CookCollectionHoldsObject(const PlumeTypeLayout* layout) noexcept {
     return layout != nullptr && (layout->typeClass == PlumeTypeClass::Object ||
                                  layout->typeClass == PlumeTypeClass::DataPort);
@@ -320,15 +306,19 @@ Result<void> PlumeCookCollectionResolver::ReadCollection(Opened& entry) noexcept
 
 Result<void> PlumeCookCollectionResolver::CheckMaterialLink(Opened& entry) noexcept {
     NamePool& names = *registry_->Names();
-    auto borrowed = registry_->Resolve<PlumeParameterCollection>(access_, entry.collection);
-    auto value = borrowed ? borrowed.Value().Get()
-                          : Result<PlumeParameterCollection*>::Failure(borrowed.Error());
-    if (!value) {
-        return Result<void>::Failure(value.Error());
+    // 연결만 읽고 빌림을 닫는다(Open은 다른 객체를 빌리지 않은 자리에서 — Open 계약).
+    ObjectHandle material;
+    {
+        auto borrowed = registry_->Resolve<PlumeParameterCollection>(access_, entry.collection);
+        auto value = borrowed ? borrowed.Value().Get()
+                              : Result<PlumeParameterCollection*>::Failure(borrowed.Error());
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        material = value.Value()->sourceMaterialCollection.Handle();
     }
 
-    const PlumeParameterCollection& collection = *value.Value();
-    const ObjectHandle material = collection.sourceMaterialCollection.Handle();
     if (material.IsNull()) {
         return Result<void>::Success();
     }
@@ -337,8 +327,9 @@ Result<void> PlumeCookCollectionResolver::CheckMaterialLink(Opened& entry) noexc
     AssetId materialAsset;
     ObjectHandle current = material;
     for (usize depth = 0; depth < MaxParameterCollectionChain && !current.IsNull(); ++depth) {
-        const AssetId id = CookPackageOf(*registry_, access_, current);
-        if (id == AssetId{}) {
+        auto found = OutermostPackageId(*registry_, access_, current);
+        const AssetId id = found ? found.Value() : AssetId{};
+        if (id.IsNull()) {
             Log::Error(LogPlumeCook,
                        "Plume system {System}: the material collection of parameter collection "
                        "{Collection} is not in a package",
@@ -362,6 +353,16 @@ Result<void> PlumeCookCollectionResolver::CheckMaterialLink(Opened& entry) noexc
             link ? link.Value().Get() : Result<ParameterCollection*>::Failure(link.Error());
         current = linkValue ? linkValue.Value()->base.Handle() : ObjectHandle{};
     }
+
+    // 사슬을 연 뒤 컬렉션을 다시 빌린다(연 패키지가 늘며 옮겨졌을 수 있다).
+    auto borrowed = registry_->Resolve<PlumeParameterCollection>(access_, entry.collection);
+    auto value = borrowed ? borrowed.Value().Get()
+                          : Result<PlumeParameterCollection*>::Failure(borrowed.Error());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    const PlumeParameterCollection& collection = *value.Value();
 
     // 2) 펼치고 레이아웃과 잇는다(런타임과 같은 함수 — 12.13.4절).
     FlattenedParameterCollection flat(*allocator_);
@@ -427,7 +428,7 @@ Result<void> PlumeCookCollectionResolver::CheckMaterialLink(Opened& entry) noexc
             Log::Warning(
                 LogPlumeCook,
                 "Plume collection {Collection}: material parameter {Name} of {Material} is "
-                "both a scalar and a vector; only the {Kind} one drives it",
+                "both a scalar and a vector; only the {Kind} one drives the collection",
                 entry.asset, text.Value().View(), materialAsset, kind);
             break;
         }

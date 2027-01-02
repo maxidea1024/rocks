@@ -764,11 +764,13 @@ void PlumeCollectionSubsystem::ApplyAssetChanges() noexcept {
             (void)retired.stores.TryPushBack(Move(old));
         }
 
-        // 다시 채우기가 연결 값을 컬렉션 기본값으로 덮었다. World 값은 머티리얼 값을 다시 쓴다
-        // (12.13.6절 반영 1). 새 레이아웃이면 관찰자도 건다.
-        if (IsWorldValue(handle)) {
+        // 다시 채우기가 연결 값을 컬렉션 기본값으로 덮었다. World 값과 만든 값은 지금 머티리얼
+        // 값을 다시 받는다(12.13.6절 반영 1 — 만든 값도 연결 이름은 Set할 수 없으므로 기본값으로
+        // 두지 않는다). 사본은 자산 값 그대로다(PUD561).
+        const bool world = IsWorldValue(handle);
+        if (world || IsCreatedValue(handle)) {
             if (SharedPtr<PlumeCollectionStore> store = StoreOf(handle)) {
-                StartMaterial(*store, true);
+                StartMaterial(*store, world);
             }
         }
     }
@@ -891,6 +893,16 @@ bool PlumeCollectionSubsystem::IsWorldValue(ObjectHandle handle) const noexcept 
     return false;
 }
 
+bool PlumeCollectionSubsystem::IsCreatedValue(ObjectHandle handle) const noexcept {
+    for (const WeakObjectRef<PlumeCollectionValues>& values : created_) {
+        if (values.Handle() == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void PlumeCollectionSubsystem::StartMaterial(PlumeCollectionStore& store, bool follow) noexcept {
     const PlumeCollectionLayout& layout = store.Layout();
     const AssetId material = layout.MaterialCollection();
@@ -901,7 +913,7 @@ void PlumeCollectionSubsystem::StartMaterial(PlumeCollectionStore& store, bool f
     // 상태를 먼저 만든다(걸기 뒤 Use 안에서 Ready가 곧바로 온다 — 12.13.6절).
     MaterialFollow* state = FindFollow(material);
     if (state == nullptr) {
-        auto made = UniquePtr<MaterialFollow>::TryMake(allocator_);
+        auto made = UniquePtr<MaterialFollow>::TryMake(allocator_, allocator_);
         if (!made || !materials_.TryPushBack(Move(made.Value()))) {
             Log::Warning(LogEnginePlume,
                          "Plume collection {Collection}: out of memory while following material "
@@ -916,8 +928,13 @@ void PlumeCollectionSubsystem::StartMaterial(PlumeCollectionStore& store, bool f
 
     ParameterCollectionSubsystem* materials = Materials();
     if (materials == nullptr) {
-        if (!state->warnedMissing) {
-            state->warnedMissing = true;
+        bool warned = false;
+        for (const AssetId collection : state->warnedMissing) {
+            warned = warned || collection == layout.Asset();
+        }
+
+        if (!warned) {
+            (void)state->warnedMissing.TryPushBack(layout.Asset());
             Log::Warning(LogEnginePlume,
                          "Plume collection {Collection} follows material collection {Material} but "
                          "world {World} has no material parameter collections; its values stay at "
@@ -936,8 +953,8 @@ void PlumeCollectionSubsystem::StartMaterial(PlumeCollectionStore& store, bool f
         if (observer) {
             state->observer = observer.Value();
             state->observed = true;
-        } else if (!state->warnedUse) {
-            state->warnedUse = true;
+        } else if (!state->warnedObserve) {
+            state->warnedObserve = true;
             Log::Warning(LogEnginePlume,
                          "Plume collection {Collection} cannot follow material collection "
                          "{Material} ({Error}); its values stay at the collection defaults",
@@ -1099,8 +1116,7 @@ void PlumeCollectionSubsystem::RelinkMaterials() noexcept {
                 continue;
             }
 
-            follow->relink = false;
-            (void)relinked.TryPushBack(follow->material);
+            bool done = true;
             for (CachedLayout& cached : layouts_) {
                 if (cached.layout->MaterialCollection() != follow->material) {
                     continue;
@@ -1111,21 +1127,29 @@ void PlumeCollectionSubsystem::RelinkMaterials() noexcept {
                                  ? borrowed.Value().Get()
                                  : Result<PlumeParameterCollection*>::Failure(borrowed.Error());
                 if (!value) {
+                    done = done && value.Error() != ErrorCode::OutOfMemory;
                     continue;
                 }
 
                 // 연결 표만 바뀐 같은 모양 레이아웃이다(LinkMaterial이 Error 로그 — 옛 표를 둔다).
                 auto made = LinkMaterial(cached.layout, *value.Value(), registry, access, *names);
                 if (!made) {
+                    done = done && made.Error() != ErrorCode::OutOfMemory;
                     continue;
                 }
 
                 if (!swaps.TryPushBack(Swap{cached.layout, made.Value()})) {
+                    done = false;
                     continue;
                 }
 
                 cached.layout = Move(made.Value());
             }
+
+            // 할당 실패로 못 바꾼 것이 있으면 표시를 두어 다음 반영에서 다시 해 본다(펼치기 실패
+            // 같은 자산 오류는 다음 Reloaded까지 옛 표를 둔다 — Error 로그는 한 번).
+            follow->relink = !done;
+            (void)relinked.TryPushBack(follow->material);
         }
     }
 

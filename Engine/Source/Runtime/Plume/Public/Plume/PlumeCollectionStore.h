@@ -151,8 +151,8 @@ private:
     Result<void> Read(StringView name, PlumeTypeId type, void* bytes, usize size) const noexcept;
     void WarnOnce(StringView name, StringView message, PlumeTypeId actual,
                   PlumeTypeId requested) const noexcept;
-    // name의 첫 경고면 기억하고 참이다(이름마다 한 번 — PUD537).
-    bool FirstWarning(StringView name) const noexcept;
+    // warned에 name이 처음이면 기억하고 참이다(이름마다 한 번 — PUD537).
+    bool FirstWarning(Array<String>& warned, StringView name) const noexcept;
     void WarnDrivenOnce(StringView name) const noexcept;
 
     Allocator* allocator_;
@@ -163,6 +163,8 @@ private:
     Array<UniquePtr<PlumePortRuntime>> ports_;
     // 경고를 낸 이름이다(이름마다 한 번 — PUD537).
     mutable Array<String> warned_;
+    // 연결된 이름 Set 경고를 낸 이름이다(타입 경고와 따로 — PUD564).
+    mutable Array<String> warnedDriven_;
     uint64 revision_ = 1;
     bool dirty_ = false;
 };
