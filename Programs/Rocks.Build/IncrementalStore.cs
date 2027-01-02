@@ -464,19 +464,11 @@ internal static class Fingerprints
         HashSet<string> started = starts.ToHashSet(NativeToolchains.PathComparer);
         HashSet<string> skipped = new[] { exclude, headersOnly && buildRoot is not null ? Path.Combine(buildRoot, "out") : null }.OfType<string>().Select(DirectoryPath.Full)
             .ToHashSet(NativeToolchains.PathComparer);
-        ParallelReads.Walk(starts, directory =>
+        tree.ReadAhead(starts, (directory, listing, child) =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                return tree.Directory(directory) is not SourceDirectory listing || (headersOnly && !started.Contains(directory) && IsOtherOutput(listing)) ? []
-                    : [.. listing.Directories.Where(child => !child.Link && child.Name != ".git" && !(headersOnly && child.Name.StartsWith('.')))
-                        .Select(child => Path.Join(directory, child.Name)).Where(child => !skipped.Contains(child))];
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                return [];
-            }
+            return child != ".git" && !(headersOnly && (child.StartsWith('.') || (!started.Contains(directory) && IsOtherOutput(listing)))) &&
+                !skipped.Contains(Path.Join(directory, child));
         });
         return tree;
     }
