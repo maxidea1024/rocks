@@ -67,6 +67,13 @@ struct FoliageDisplayBlock {
     bool needsNewParts = false;
     // 만든 때의 FoliageCellComponent::BlockRevision이다.
     uint64 revision = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    // 마지막에 놓은 판이다. 놓은 적이 없으면 0이다.
+    uint64 placedRevision = 0;
+    // 컴포넌트의 BakedInstanceOrigin을 다시 써야 한다. 칠하는 동안은 해시를 비워 두고, 판이 한
+    // Tick 동안 그대로면 쓴다(Docs/Design/Ignis 14.8.12절).
+    bool needsOrigins = false;
+#endif
     Array<FoliageDisplayPart> parts{FoliageAllocator()};
 
     // 충돌이나 길찾기로 게임의 결과를 바꾸는지다.

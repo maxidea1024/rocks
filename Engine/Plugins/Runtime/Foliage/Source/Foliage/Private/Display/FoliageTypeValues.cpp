@@ -315,6 +315,7 @@ bool FoliageTypeValues::IsSame(const FoliageTypeValues& other) const noexcept {
            endCullDistance == other.endCullDistance && castShadow == other.castShadow &&
            castDynamicShadow == other.castDynamicShadow &&
            castContactShadow == other.castContactShadow &&
+           castStaticShadow == other.castStaticShadow &&
            castShadowAsTwoSided == other.castShadowAsTwoSided &&
            affectDynamicIndirectLighting == other.affectDynamicIndirectLighting &&
            affectDistanceFieldLighting == other.affectDistanceFieldLighting &&
@@ -348,7 +349,7 @@ bool FoliageTypeValues::HasSamePieces(const FoliageTypeValues& other) const noex
         const FoliageMeshPiece& left = pieces[index];
         const FoliageMeshPiece& right = other.pieces[index];
         if (!(left.mesh == right.mesh) || !(left.overrideMaterials == right.overrideMaterials) ||
-            left.hasOffsets != right.hasOffsets ||
+            left.part != right.part || left.hasOffsets != right.hasOffsets ||
             left.transforms.Size() != right.transforms.Size()) {
             return false;
         }
@@ -404,7 +405,7 @@ Result<void> FoliageTypeValues::Apply(FoliageInstancedStaticMeshComponent& compo
 
     component.SetCullDistances(ScaledStartCullDistance(cullDistanceScale),
                                ScaledEndCullDistance(cullDistanceScale));
-    return ApplyRendering(component);
+    return ApplyRendering(component, hasCollision);
 }
 
 Result<void> FoliageTypeValues::ApplyCollision(FoliageInstancedStaticMeshComponent& component,
@@ -426,14 +427,13 @@ Result<void> FoliageTypeValues::ApplyCollision(FoliageInstancedStaticMeshCompone
     return component.SetBodySettings(bodySettings);
 }
 
-Result<void>
-FoliageTypeValues::ApplyRendering(FoliageInstancedStaticMeshComponent& component) const noexcept {
+Result<void> FoliageTypeValues::ApplyRendering(FoliageInstancedStaticMeshComponent& component,
+                                               bool hasCollision) const noexcept {
     component.SetCastShadow(castShadow);
     component.SetCastDynamicShadow(castDynamicShadow);
     component.SetCastContactShadow(castContactShadow);
-    // 구운 그림자를 받았다는 표시가 생기기 전에 켜면, 구운 것으로 보고 실시간 그림자를 빼는
-    // 설정에서 그림자를 잃는다(Docs/Design/Foliage 8.9절).
-    component.SetCastStaticShadow(false);
+    // 켜도 구운 자료에 항목이 없으면 렌더 장면이 이동 물체의 그림자로 그린다(BakedInstanceOrigin).
+    component.SetCastStaticShadow(OccludesBakedLight(hasCollision));
     component.SetCastShadowAsTwoSided(castShadowAsTwoSided);
     component.SetAffectDynamicIndirectLighting(affectDynamicIndirectLighting);
     component.SetAffectDistanceFieldLighting(affectDistanceFieldLighting);

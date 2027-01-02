@@ -42,7 +42,7 @@
 | `mobility` | Static | 컴포넌트 |
 | `startCullDistance`, `endCullDistance`(cm) | 0, 0 | `SetCullDistances`. 앞은 흐려지기 시작하는 거리(머티리얼이 PerInstanceFadeAmount를 쓸 때만), 뒤는 자르는 거리다. 뒤가 0이면 자르지 않는다 |
 | `castShadow`, `castDynamicShadow`, `castContactShadow`, `affectDynamicIndirectLighting` | 켬 | 컴포넌트 |
-| `castStaticShadow` | 켬 | 조명 굽기(8.9절). 컴포넌트에는 아직 쓰지 않는다 |
+| `castStaticShadow` | 켬 | 조명 굽기(8.9절). 컴포넌트에는 굽는 타입일 때만 켠다 |
 | `affectDistanceFieldLighting`, `castShadowAsTwoSided`, `receivesDecals` | 끔 | 컴포넌트 |
 | `visibleInRayTracing`, `visibleInReflectionCaptures`, `evaluateWorldPositionOffset` | 켬 | 컴포넌트 |
 | `worldPositionOffsetDisableDistance` | 0 | 컴포넌트 |
@@ -221,7 +221,7 @@ UE와 다른 점:
 Ignis는 저장하지 않는 액터를 굽지 않는다(`ExtractWorld.cpp`). 카메라에 따라 있고 없는 grass 때문이다. 식생은 저장한 자료에서 늘 똑같이 만들어지므로 그 까닭이 맞지 않는다. 그대로 두면 나무가 구운 그림자와 간접광에서 빠진다. UE는 Static 식생에 인스턴스마다 표면 라이트맵을 굽는다.
 
 - 차례는 나무가 가리고 볼륨 라이트맵을 받는 것(FL15의 앞부분)이 먼저, 인스턴스마다의 표면 라이트맵(Ignis IG10)이 나중이다. 저장되는 인스턴스 메시도 앞의 상태다. 앞부분의 설계는 Ignis 14.8.11절이다.
-- 표시 컴포넌트의 `castStaticShadow`는 grass처럼 꺼 둔다. 켜면 굽지 않은 것을 게임이 "구워짐"으로 보아 그림자를 잃는 설정이 있다(`render.shadow.unbuilt_preview_in_game`). 구운 것을 표시하는 일은 Ignis의 IG3e4다. 그때까지 `FoliageTypeValues::IsSame`도 타입의 `castStaticShadow`를 보지 않는다. 보면 화면이 같은데 컴포넌트를 다시 만든다.
+- 표시 컴포넌트의 `castStaticShadow`는 빛을 가리도록 굽는 타입에서만 켠다(`FoliageTypeValues::OccludesBakedLight`). `FoliageWorldSubsystem`은 인스턴스를 놓을 때마다 칸, 타입, 조각의 번호를 `BakedInstanceOrigin`으로 적는다. 렌더 장면이 그것으로 구운 자료의 항목을 찾고, 없으면 이동 물체의 그림자로 그린다. 칠한 뒤에는 묶음이 한 Tick 동안 그대로일 때 자리의 해시를 적는다. 규칙은 Ignis 14.8.12절이다.
 
 `FoliageTools`의 `FoliageInstanceSource`가 저장한 식생을 굽기에 낸다. 모듈이 `LevelAssetsEditor`의 등록부(`SavedInstanceSourceRegistry`)에 `FoliageCellComponent`의 소스로 올린다. Ignis는 식생을 모르고, 게임에 들어가는 `Foliage`는 Ignis를 모른다.
 

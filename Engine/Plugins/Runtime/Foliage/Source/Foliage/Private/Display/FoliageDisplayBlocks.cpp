@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Foliage/Cells/FoliageCellActor.generated.h>
@@ -18,6 +19,7 @@
 #include <World/EntityRef.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/BakedInstanceOrigin.h>
 #include <WorldIntegration/Components/InstancedStaticMeshInstances.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -80,7 +82,18 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
             }
 
             isWaiting = isWaiting || block.state == FoliageDisplayState::Loading;
-            if (block.state != FoliageDisplayState::Ready || !block.isStale) {
+            if (block.state != FoliageDisplayState::Ready) {
+                continue;
+            }
+
+            const Placement at{cell, block, static_cast<uint32>(index)};
+            if (!block.isStale) {
+#if ROCKS_WITH_EDITOR_DATA
+                if (block.needsOrigins) {
+                    block.needsOrigins = false;
+                    WriteOrigins(at);
+                }
+#endif
                 continue;
             }
 
@@ -91,8 +104,11 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
                 continue;
             }
 
-            const usize count = PlaceBlock({cell, block, static_cast<uint32>(index)});
+            const usize count = PlaceBlock(at);
             placed += isImmediate ? 0 : count;
+#if ROCKS_WITH_EDITOR_DATA
+            isWaiting = isWaiting || block.needsOrigins;
+#endif
         }
     }
 
@@ -198,7 +214,45 @@ Result<usize> FoliageWorldSubsystem::State::TryPlaceBlock(const Placement& at) n
     }
 
     DestroyParts(at.block, count);
+#if ROCKS_WITH_EDITOR_DATA
+    FoliageDisplayBlock& block = at.block;
+    const bool isEdited = world.Kind() == WorldKind::Editor && block.placedRevision != 0 &&
+                          block.placedRevision != block.revision;
+    block.placedRevision = block.revision;
+    block.needsOrigins =
+        isEdited && !block.parts.IsEmpty() && block.values->OccludesBakedLight(block.hasCollision);
+#endif
+    WriteOrigins(at);
     return Result<usize>::Success(placedCount);
+}
+
+void FoliageWorldSubsystem::State::WriteOrigins(const Placement& at) noexcept {
+    uint32 duplicate = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    const bool needsHash =
+        !at.block.needsOrigins && at.block.values->OccludesBakedLight(at.block.hasCollision);
+    ContentHash placements;
+#endif
+    (void)world.With<FoliageCellComponent>(
+        at.cell.component, [&](const FoliageCellComponent& cell) noexcept {
+            duplicate = cell.DuplicateNumber(at.blockIndex);
+#if ROCKS_WITH_EDITOR_DATA
+            placements = needsHash ? cell.PlacementHash(at.blockIndex) : placements;
+#endif
+        });
+    for (const FoliageDisplayPart& part : at.block.parts) {
+        const FoliageMeshPiece& piece = at.block.values->pieces[part.piece];
+        BakedInstanceOrigin origin;
+        origin.component = at.cell.component;
+        origin.group = LightBakeInstanceGroup{at.block.type.value, piece.part, 0, duplicate};
+#if ROCKS_WITH_EDITOR_DATA
+        origin.placedHash = needsHash ? piece.HashPlaced(placements) : ContentHash{};
+#endif
+        (void)world.With<FoliageInstancedStaticMeshComponent>(
+            part.component, [&](FoliageInstancedStaticMeshComponent& component) noexcept {
+                component.SetBakedOrigin(origin);
+            });
+    }
 }
 
 Result<void> FoliageWorldSubsystem::State::SelectInstances(const Placement& at) noexcept {
