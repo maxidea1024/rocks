@@ -1,5 +1,6 @@
 #include "ScreenCanvasTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Font/Font.h>
 #include <WorldText/Tests/TextRenderBench.h>

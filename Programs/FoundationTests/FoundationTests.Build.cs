@@ -955,6 +955,8 @@ public abstract class TestsModule : ModuleRules
         ["DynamicMeshFramework"] = ["ProceduralMesh"],
         // The cooked fonts of the Font tests and the asset manager rig of the AssetRuntime tests.
         ["WorldText"] = ["AssetRuntime"],
+        // The same cooked fonts through the world text test support.
+        ["ScreenCanvas"] = ["AssetRuntime"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
         ["Terrain"] = ["AssetRuntime"],
         ["VirtualTextureEditor"] = ["AssetRuntime"],
