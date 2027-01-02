@@ -2,8 +2,10 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <LevelAssetsEditor/ChildActorTags.h>
 #include <LevelAssetsEditor/LevelNodeTags.h>
 #include <Object/TypeLease.h>
+#include <World/ChildActorComponent.generated.h>
 
 #include "LevelTagKeys.h"
 
@@ -32,7 +34,13 @@ Result<void> CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable
                                   Span<const ObjectHandle> nodes, LevelNodeTagSink& sink) noexcept {
     using level_node_tags::LogLevelNodeTags;
     // 노드는 백만 개를 넘을 수 있으므로 타입마다 한 번만 찾는다.
-    HashMap<TypeId, const LevelNodeTagsHook*> found(allocator);
+    struct Known {
+        const LevelNodeTagsHook* hook = nullptr;
+        bool mountsChild = false;
+    };
+
+    HashMap<TypeId, Known> found(allocator);
+    Array<ObjectHandle> mounts(allocator);
     for (const ObjectHandle node : nodes) {
         auto type = registry.AcquireType(access, node);
         if (!type) {
@@ -43,9 +51,9 @@ Result<void> CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable
         }
 
         const TypeId id = type.Value().Id();
-        const LevelNodeTagsHook* hook = nullptr;
-        if (const LevelNodeTagsHook* const* known = found.Find(id)) {
-            hook = *known;
+        Known known;
+        if (const Known* seen = found.Find(id)) {
+            known = *seen;
         } else {
             auto nearest = table.FindNearestExtension(id, LevelNodeTagsExtension);
             if (!nearest) {
@@ -55,22 +63,39 @@ Result<void> CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable
                 return Result<void>::Failure(nearest.Error());
             }
 
-            hook = static_cast<const LevelNodeTagsHook*>(nearest.Value());
-            if (auto added = found.Insert(id, hook); !added) {
+            auto mountsChild = registry.Types().IsA(id, GeneratedType<ChildActorComponent>::Id());
+            if (!mountsChild) {
+                return Result<void>::Failure(mountsChild.Error());
+            }
+
+            known = {static_cast<const LevelNodeTagsHook*>(nearest.Value()), mountsChild.Value()};
+            if (auto added = found.Insert(id, known); !added) {
                 return Result<void>::Failure(added.Error());
             }
         }
 
-        if (hook == nullptr) {
+        if (known.mountsChild) {
+            if (auto added = mounts.TryPushBack(node); !added) {
+                return added;
+            }
+        }
+
+        if (known.hook == nullptr) {
             continue;
         }
 
-        if (auto collected = hook->collect(registry, access, node, sink); !collected) {
+        if (auto collected = known.hook->collect(registry, access, node, sink); !collected) {
             Log::Error(LogLevelNodeTags,
                        "The tag hook of level object #{Slot} of type {Type} failed: {Error}",
                        node.slot, id, ErrorCodeName(collected.Error()));
             return collected;
         }
+    }
+
+    if (auto checked = WarnUntaggedChildActors(allocator, table, registry, access, mounts.View(),
+                                               LevelNodeTagsExtension);
+        !checked) {
+        return checked;
     }
 
     for (const LevelNodeTag& tag : sink.Tags()) {

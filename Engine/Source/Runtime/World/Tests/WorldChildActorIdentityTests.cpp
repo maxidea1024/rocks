@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/ChildActorComponent.generated.h>
@@ -33,7 +34,7 @@ struct Scene {
         desc.seed = 7;
         ready = RegisterWorldTypes(modules).IsOk() &&
                 generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
-        auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto made = UniquePtr<World>::TryMake(allocator, failing, types, desc);
         if (made) {
             world = Move(made.Value());
             ready = ready && world->Initialize().IsOk() && world->BeginPlay().IsOk();
@@ -79,6 +80,8 @@ struct Scene {
     }
 
     SystemAllocator allocator;
+    // World가 쓴다. 시험이 정하지 않으면 실패하지 않는다.
+    test::NFailAllocator failing{allocator};
     TypeRegistry types;
     ModuleRegistration modules;
     UniquePtr<World> world;
@@ -290,6 +293,49 @@ TEST(WorldChildActor_RegeneratingTheParentKeepsItsReceivedChild) {
         REQUIRE(world.DestroyActor(freshTank.Value()));
         REQUIRE(world.Tick(1.0 / 60.0));
         CHECK(world.HasActor(child) && world.GetEntityId(child) != entity);
+    }
+}
+
+// 다시 만들기가 어디에서 실패해도 이어진 자식은 제 ID로 찾는다. 파괴를 걸지 못했으면 그것은 옛
+// 자식이다.
+TEST(WorldChildActor_FailedRemakeKeepsTheIdentity) {
+    for (const bool script : {true, false}) {
+        bool finished = false;
+        bool refused = false;
+        for (uint64 attempt = 1; !finished && attempt < 4000; ++attempt) {
+            Scene scene(9);
+            REQUIRE(scene.ready);
+            World& world = *scene.world;
+            const ObjectHandle tank = scene.Spawn(TankId);
+            const ObjectHandle gun = scene.Child(tank);
+            REQUIRE(!gun.IsNull() && world.Tick(1.0 / 60.0));
+            const Guid entity = world.GetEntityId(gun);
+            if (script) {
+                world.BeginScriptEntry();
+            }
+
+            scene.failing.FailOnAttempt(attempt);
+            auto made = world.With<ChildActorComponent>(
+                scene.Mount(tank),
+                [](ChildActorComponent& value) noexcept { return value.CreateChildActor(); });
+            finished = scene.failing.Attempts() < attempt;
+            scene.failing.DisableFailure();
+            const ObjectHandle child = scene.Child(tank);
+            const bool found =
+                child.IsNull() || world.FindActorByEntityId(world.GetEntityId(child)) == child;
+            refused = refused || child == gun;
+            if (script) {
+                world.EndScriptEntry();
+            }
+
+            CHECK(found);
+            CHECK(!made || (child != gun && world.GetEntityId(child) == entity));
+            CHECK(!finished || made);
+            REQUIRE(world.Tick(1.0 / 60.0));
+            CHECK(child.IsNull() || (world.HasActor(child) && scene.Child(tank) == child));
+        }
+
+        CHECK(finished && refused);
     }
 }
 
