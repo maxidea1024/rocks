@@ -24,7 +24,8 @@ namespace rocks::editor {
 class AssetDragOperation;
 
 // Asset Browser에서 끌어 온 클립을 슬롯 줄에 놓는다(Docs/Design/AnimationComposition 13.14.7절).
-// 끄는 동안 들어갈 자리에 세로선을 보이고, 할 일이나 놓을 수 없는 까닭을 끌기 장식에 적는다.
+// 끄는 동안 들어갈 자리에 세로선을 보이고, 할 일이나 놓을 수 없는 까닭을 끌기 장식에 적는다. 파생
+// 컴포지션이면 세그먼트 위에서만 받고 그 클립을 바꾼다(14.5절).
 //
 // 사용 예:
 //   auto drops = SharedPtr<AnimationCompositionDropTarget>::TryMake(allocator, allocator);
@@ -58,6 +59,8 @@ private:
     struct Spot {
         uint32 track = 0;
         double time = 0.0;
+        // 클립을 바꿀 세그먼트다. 비어 있으면 새로 넣는다.
+        Optional<uint32> segment{};
     };
 
     // 놓으면 생기는 일이다. hint는 받으면 할 일, 받지 않으면 그 까닭이다.
@@ -76,6 +79,9 @@ private:
     Optional<Spot> FindSpot(Vec2 position) const noexcept;
     // 초안의 사본에 넣어 보고 세로선을 옮긴다.
     Plan MakePlan(Vec2 position) noexcept;
+    // 자식에서 position의 세그먼트의 클립을 바꾸는 계획이다.
+    Plan MakeReplacePlan(Vec2 position) noexcept;
+    Result<void> Insert(const Spot& spot) noexcept;
     Text PlacedText(uint32 track) const noexcept;
 
     Allocator& allocator_;

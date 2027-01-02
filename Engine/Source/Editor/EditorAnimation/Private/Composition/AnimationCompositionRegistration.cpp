@@ -58,6 +58,14 @@ constexpr TextLiteral ClipMenuText =
 constexpr TextLiteral ClipMenuToolTip =
     Loc("AnimationCompositionEditor.ClipMenu.CreateToolTip",
         "Creates an animation composition that plays each selected animation.");
+constexpr TextLiteral ChildMenuText =
+    Loc("AnimationCompositionEditor.ChildMenu.Create", "Create Child Composition");
+constexpr TextLiteral ChildMenuToolTip =
+    Loc("AnimationCompositionEditor.ChildMenu.CreateToolTip",
+        "Creates a composition that uses the layout of each selected composition. Its animations "
+        "can be replaced.");
+constexpr StringView ChildMenuName = "AssetBrowser.AssetContextMenu.AnimationComposition";
+constexpr StringView ChildMenuSection = "ChildAnimationComposition";
 constexpr StringView MenuOwnerName = "EditorAnimation.AnimationCompositionEditor";
 constexpr StringView ClipMenuName = "AssetBrowser.AssetContextMenu.AnimationClip";
 constexpr StringView ClipMenuSection = "AnimationComposition";
@@ -74,15 +82,28 @@ constexpr AnimationPreviewMeshBarDesc MeshBar{
     .applyCommand = AnimationCompositionApplyPreviewMeshCommand};
 
 // 메뉴는 고른 에셋을 다음 메뉴까지만 빌려 준다. 명령이 떠서 쥔다.
-struct ClipRequest {
-    ClipRequest(const SkeletonAssetCreateServices& shell, ShellAssetBrowsing* shown) noexcept
-        : services(shell), browsing(shown), clips(shell.allocator) {
+struct CreateRequest {
+    CreateRequest(const SkeletonAssetCreateServices& shell, ShellAssetBrowsing* shown) noexcept
+        : services(shell), browsing(shown), sources(shell.allocator) {
     }
 
     SkeletonAssetCreateServices services;
     ShellAssetBrowsing* browsing = nullptr;
-    Array<AssetId> clips;
+    // 클립이나 부모다.
+    Array<AssetId> sources;
 };
+
+Result<SharedPtr<CreateRequest>> MakeRequest(const SkeletonAssetCreateServices& services,
+                                             const AssetContextMenuContext& selected) noexcept {
+    auto request =
+        SharedPtr<CreateRequest>::TryMake(services.allocator, services, selected.browsing);
+    if (!request) {
+        return request;
+    }
+
+    auto copied = request.Value()->sources.TryAppend(selected.assets);
+    return copied ? Move(request) : Result<SharedPtr<CreateRequest>>::Failure(copied.Error());
+}
 
 Result<void> FillClipMenu(const SkeletonAssetCreateServices& services, ui::MenuBuilder& menu,
                           const MenuFillContext& context) noexcept {
@@ -91,23 +112,47 @@ Result<void> FillClipMenu(const SkeletonAssetCreateServices& services, ui::MenuB
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    auto request =
-        SharedPtr<ClipRequest>::TryMake(services.allocator, services, selected->browsing);
+    auto request = MakeRequest(services, *selected);
     if (!request) {
         return Result<void>::Failure(request.Error());
     }
 
-    if (auto copied = request.Value()->clips.TryAppend(selected->assets); !copied) {
-        return copied;
-    }
-
     menu.AddEntry(Text(ClipMenuText),
                   {.execute = Delegate<void()>::CreateLambda([asked = request.Value()]() noexcept {
-                       CreateAnimationCompositionsFromClips(asked->services, asked->clips.View(),
+                       CreateAnimationCompositionsFromClips(asked->services, asked->sources.View(),
                                                             asked->browsing);
                    }),
                    .icon = KindIcon,
                    .toolTip = Text(ClipMenuToolTip)});
+    return Result<void>::Success();
+}
+
+Result<void> FillChildMenu(const SkeletonAssetCreateServices& services, ui::MenuBuilder& menu,
+                           const MenuFillContext& context) noexcept {
+    const auto* const selected = context.Find<AssetContextMenuContext>();
+    if (selected == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 자식은 부모가 될 수 없다.
+    for (const AssetId asset : selected->assets) {
+        if (IsIndexedChildComposition(services, asset)) {
+            return Result<void>::Success();
+        }
+    }
+
+    auto request = MakeRequest(services, *selected);
+    if (!request) {
+        return Result<void>::Failure(request.Error());
+    }
+
+    menu.AddEntry(Text(ChildMenuText),
+                  {.execute = Delegate<void()>::CreateLambda([asked = request.Value()]() noexcept {
+                       CreateChildAnimationCompositions(asked->services, asked->sources.View(),
+                                                        asked->browsing);
+                   }),
+                   .icon = KindIcon,
+                   .toolTip = Text(ChildMenuToolTip)});
     return Result<void>::Success();
 }
 
@@ -294,6 +339,19 @@ Result<void> AnimationCompositionRegistration::RegisterMenus(const Shell& shell,
                                                .extensions = shell.extensions,
                                                .notifications = shell.notifications,
                                                .pending = pending_};
+    added = shell.menus.AddDynamicSection(
+        menuOwner_, ChildMenuName,
+        {.name = ChildMenuSection,
+         .heading = Text(ClipMenuHeading),
+         .insert = {.position = MenuInsertPosition::Last}},
+        {.menu = MenuDynamicFill::CreateLambda(
+             [services](ui::MenuBuilder& menu, const MenuFillContext& context) noexcept {
+                 return FillChildMenu(services, menu, context);
+             })});
+    if (!added) {
+        return added;
+    }
+
     return shell.menus.AddDynamicSection(
         menuOwner_, ClipMenuName,
         {.name = ClipMenuSection,

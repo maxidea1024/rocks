@@ -41,4 +41,20 @@ void CreateAnimationCompositionsFromClips(const SkeletonAssetCreateServices& ser
                                           Span<const AssetId> clips,
                                           ShellAssetBrowsing* browsing) noexcept;
 
+// parent의 구성을 쓰는 파생 컴포지션을 만들어 저장한다(Docs/Design/AnimationComposition 14.5절).
+// 스켈레톤은 부모의 것이다. 실패는 셸 알림으로도 띄운다. 오류: 열린 에셋 세션이 없음 NotReady,
+// 부모에 스켈레톤이 없거나 부모도 파생 컴포지션임 InvalidArgument, CreateSkeletonAsset의 오류.
+Result<AssetId> CreateChildAnimationComposition(const SkeletonAssetCreateServices& services,
+                                                const AssetCreateArgs& args,
+                                                AssetId parent) noexcept;
+
+// 고른 컴포지션마다 자식을 하나씩 만든다. 이름은 부모의 이름에 "_Child"를 붙인 것이다. 나머지는
+// CreateAnimationCompositionsFromClips와 같다.
+void CreateChildAnimationCompositions(const SkeletonAssetCreateServices& services,
+                                      Span<const AssetId> parents,
+                                      ShellAssetBrowsing* browsing) noexcept;
+
+// 컴포지션 asset이 파생 컴포지션인지 색인으로 본다. 패키지를 열지 않는다. 색인에 없으면 거짓이다.
+bool IsIndexedChildComposition(const SkeletonAssetCreateServices& services, AssetId asset) noexcept;
+
 } // namespace rocks::editor
