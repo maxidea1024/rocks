@@ -16,8 +16,8 @@ class ShellUnsavedWork;
 // 나가기·프로젝트 바꾸기의 저장 물음 사슬이다(Docs/Design/RocksStrata 33.10절 10 ST8d2c — UE
 // FMainFrameHandler::CanCloseEditor·FEditorFileUtils::SaveDirtyPackages). 에셋 창의 적용하지 않은
 // 값(ShellAssetEditors::ConfirmClose — 33.15절), 확장의 저장하지 않은 일(ShellUnsavedWork::Confirm
-// — Docs/Design/Localization 7.10절), 레벨 물음(ShellLevels::ConfirmDiscard), Save
-// Content(ShellSaveContent::Confirm) 순서로 묻고 다음 할 일을 부른다. 에셋 창이 먼저라 그때 적용한
+// — Docs/Design/Localization 7.10절), 레벨과 에셋의 Save Content(ShellSaveContent::Confirm)
+// 순서로 묻고 다음 할 일을 부른다. 에셋 창이 먼저라 그때 적용한
 // 값이 Save Content에 나온다. 어느 물음이든 Cancel이면 멈춘다.
 //
 // 사용 예(셸 RunWindows):
@@ -74,7 +74,7 @@ public:
     // 않는다.
     void ConfirmDiscard(Continuation&& next) noexcept;
 
-    // 저장 물음(레벨 → Save Content)만 거쳐 next를 부른다. 창을 닫지 않는 일이라 에셋 창의
+    // 저장 물음(레벨과 에셋의 Save Content)만 거쳐 next를 부른다. 창을 닫지 않는 일이라 에셋 창의
     // 적용하지 않은 값은 묻지 않는다(폴더 저장 — ShellFolderSaving).
     void ConfirmSave(Continuation&& next) noexcept;
 

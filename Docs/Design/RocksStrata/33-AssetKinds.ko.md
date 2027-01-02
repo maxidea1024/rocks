@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 개정 34(2027-01-03 — 33.10절 5 Save Content 창을 머리 줄이 있는 목록으로 — 구현, 빌드 전). 개정 33(2027-01-03 — 33.16절 모든 에셋 편집기의 공통 메뉴·툴바·창 크기 — 구현, 빌드 전). 개정 32(2027-01-03 — 33.12절 15 만들기 메뉴의 차례와 종류 — 구현, 빌드 전). 개정 31(2027-01-01 — STD149에 범주 `Foliage` — 구현). 개정 30(2026-12-30 — 33.12절 10 요청의 토큰 — 구현). 개정 29(2026-12-30 — 같은 절 설계). 개정 28(2026-12-28 — 33.12절 11 이름을 짓기 전에 묻기). 개정 27(2026-12-27 — 33.12절 14 묶음만 하는 종류 — 구현). 개정 26(2026-12-28 — 33.12절 13 셸 종류의 기본값 만들기 — 구현). 개정 25(2026-12-26 — 33.12절 11 만드는 방법 더하기 — 구현). 개정 24(2026-12-26 — 33.12절 10 이름 짓기 시작 — 구현). 개정 23(2026-12-25 — 33.12절 12 레벨에 놓기 — 구현). 개정 22(2026-12-25 — 33.15절 5 저장 물음 — 구현). 개정 21(2026-12-23 — 33.13절 10·11 Inspector 에셋 칸 끌어 놓기·struct 에셋 칸, MaterialEditor ME2c — 구현). 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
+상태: 개정 35(2027-01-03 — 레벨 저장도 Save Content 창에서 묻는다 — 구현, 빌드 전). 개정 34(2027-01-03 — 33.10절 5 Save Content 창을 머리 줄이 있는 목록으로 — 구현, 빌드 전). 개정 33(2027-01-03 — 33.16절 모든 에셋 편집기의 공통 메뉴·툴바·창 크기 — 구현, 빌드 전). 개정 32(2027-01-03 — 33.12절 15 만들기 메뉴의 차례와 종류 — 구현, 빌드 전). 개정 31(2027-01-01 — STD149에 범주 `Foliage` — 구현). 개정 30(2026-12-30 — 33.12절 10 요청의 토큰 — 구현). 개정 29(2026-12-30 — 같은 절 설계). 개정 28(2026-12-28 — 33.12절 11 이름을 짓기 전에 묻기). 개정 27(2026-12-27 — 33.12절 14 묶음만 하는 종류 — 구현). 개정 26(2026-12-28 — 33.12절 13 셸 종류의 기본값 만들기 — 구현). 개정 25(2026-12-26 — 33.12절 11 만드는 방법 더하기 — 구현). 개정 24(2026-12-26 — 33.12절 10 이름 짓기 시작 — 구현). 개정 23(2026-12-25 — 33.12절 12 레벨에 놓기 — 구현). 개정 22(2026-12-25 — 33.15절 5 저장 물음 — 구현). 개정 21(2026-12-23 — 33.13절 10·11 Inspector 에셋 칸 끌어 놓기·struct 에셋 칸, MaterialEditor ME2c — 구현). 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
 
 ### 33.1 확인한 사실
 
@@ -127,6 +127,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 32 | 2027-01-03 | 33.12절 15: 만들기 메뉴의 범주·항목 차례, 범주 `AI`·`Data`·`World`·`FX`, 기본값으로 만드는 종류 14개 추가 |
 | 33 | 2027-01-03 | 33.16절(구현): 모든 에셋 편집기의 공통 메뉴·툴바·창 크기 |
 | 34 | 2027-01-03 | 33.10절 5(구현): Save Content 창을 UE `SPackagesDialog`와 같은 목록으로. 전체 고르기 칸, Asset·File·Type 정렬, 여러 행 함께 켜고 끄기, 경로 복사 메뉴, 끈 행 기억. 새 `SaveContentList`·`SaveContentListRow`·`SaveContentListSource`·`SaveContentRow`, `CustomDialog::Args::buttonGap` |
+| 35 | 2027-01-03 | 33.10절 10(구현): 레벨도 Save Content 창의 맨 앞 행으로 묻는다(끝내기, 프로젝트 바꾸기, 레벨 열기, 새 레벨) |
 | 30 | 2026-12-30 | 33.12절 10: `AssetBrowsingToken` 구현과 시험. `ShellLevels`는 고르는 중 표시를 토큰으로 대신하고 `MeshBatchCommands`는 자신을 약하게 잡는다 |
 | 29 | 2026-12-30 | 33.12절 10: 이름 짓기와 에셋 고르기 요청의 토큰 `AssetBrowsingToken`(설계) |
 | 28 | 2026-12-28 | 33.12절 11: 이름을 짓기 전에 묻는 만드는 방법 `AssetCreationDesc::begin`(애니메이션 블렌드 AB8e3) |
@@ -201,7 +202,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
       - `SaveSelected(ids, failure)`: 차례로 `ShellAssetEditing::Save`를 부르고 첫 실패에서 멈춘다(실패 id·진단을 돌려준다). 앞에서 저장한 것은 저장된 채다(UE도 성공한 패키지는 남는다).
       - `Confirm(next)`: dirty 패키지가 없으면 바로 `next`를 부른다. 물음이 열려 있으면 Info를 남기고 무시한다. 창이 없으면 Error를 남기고 취소한다(버리지 않는다). 그 밖에는 `CustomDialog`(제목·글·행 목록 — 고르기 칸, 이름, 흐린 경로)를 연다. Save Selected는 고른 행을 저장한다. 실패하면 오류 대화상자를 띄우고 `next`를 부르지 않는다. 모두 성공하면 `next`를 부른다(고른 것이 없어도). Don't Save는 `next`를 부른다(패키지는 dirty 그대로 — 나가면 버려진다). Cancel·닫기는 Info만 남긴다.
       - 문구: `Shell.SaveContent.Title` "Save Content", `Shell.SaveContent.Message` "Select Content to Save", `Shell.SaveContent.SaveSelected` "Save Selected"와 툴팁, `Shell.SaveContent.DontSave` "Don't Save"와 툴팁, Cancel은 `ui::CommonText::Cancel`(툴팁 `Shell.SaveContent.CancelToolTip`), 실패 `Shell.SaveContent.FailedTitle` "Packages Failed To Save"·`Shell.SaveContent.Failed` "{Name} could not be saved ({Error}, {Diagnostic}).".
-    - **`ShellExitPrompts`**(셸 private `Shell/`): 나가기·프로젝트 바꾸기의 물음 사슬이다. 레벨 물음(`ShellLevels::ConfirmDiscard`)을 먼저 하고, 그다음 Save Content(`ShellSaveContent::Confirm`)를 거쳐 `next`를 부른다.
+    - **`ShellExitPrompts`**(셸 private `Shell/`): 나가기·프로젝트 바꾸기의 물음 사슬이다. 레벨과 에셋을 Save Content 한 창(`ShellSaveContent::Confirm`, `SaveContentScope::LevelAndAssets`)에서 묻고 `next`를 부른다. 레벨 행은 맨 앞이고 에셋보다 먼저 저장한다. 읽기 전용 레벨만 앞서 따로 묻는다(24장).
       - `RequestExit()`는 주 창 close guard다. 확인 표지가 켜졌거나 묻을 것이 없으면 참이다. 아니면 사슬을 열고 거짓을 돌려준다. 사슬이 끝나면 표지를 켜고 주 창 닫기를 다시 요청한다.
       - `ConfirmDiscard(next)`는 프로젝트 바꾸기·다시 띄우기에 쓴다. `ConfirmExit()`는 표지를 켠다(레벨 표지도 켠다).
       - `ShellLevels::RequestExit`를 없앤다. `ShellProjectSwitch`는 `ShellLevels` 대신 `ShellExitPrompts`를 쓴다.
@@ -497,7 +498,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - `ShellAssetEditors::ConfirmClose(next)`: 물을 창을 연 순서로 하나씩 앞으로 가져와(`ShowAndActivate`) 묻는다. 한 사슬에서 같은 창은 한 번만 묻는다. 모두 참이면 `next`를 부른다. 하나라도 거짓이거나 묻지 못하면 멈춘다.
    - 기다리던 창이 다른 까닭으로 없어지면(패키지 닫힘·등록 해제) 사슬을 멈춘다. 끝내려면 다시 닫기를 누른다.
    - 사슬이 끝나 확인 표지가 켜진 뒤 주 창이 닫힐 때는 `closeRequested`가 거짓이라 다시 묻지 않는다.
-4. **저장만 묻는 길.** `ShellExitPrompts::ConfirmSave(next)`는 레벨 → Save Content만 거친다. `ConfirmDiscard(next)`는 에셋 창 물음 뒤 `ConfirmSave`를 부른다.
+4. **저장만 묻는 길.** `ShellExitPrompts::ConfirmSave(next)`는 레벨과 에셋의 Save Content만 거친다. `ConfirmDiscard(next)`는 에셋 창 물음 뒤 `ConfirmSave`를 부른다.
    - 창을 닫지 않는 `ShellFolderSaving::ConfirmSaveDirty`(36장 36.3절 23)는 `ConfirmSave`를 쓴다. 나가기·프로젝트 바꾸기·다시 띄우기는 `ConfirmDiscard`다.
    - 사슬이 이미 열려 있나는 세 물음 모두로 본다(에셋 창·레벨·Save Content).
 5. **저장 물음.** `AssetEditorContent::confirmSave`는 이 창의 Save 전에 묻는다. 다른 둘과 따로 줄 수 있다. 답과 실패의 규칙은 `confirmClose`와 같다.

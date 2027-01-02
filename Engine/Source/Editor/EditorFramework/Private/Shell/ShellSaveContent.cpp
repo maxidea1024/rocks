@@ -13,6 +13,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
@@ -104,41 +105,56 @@ bool ShellSaveContent::HasDirty() const noexcept {
     return !dirty.IsEmpty();
 }
 
-Result<void> ShellSaveContent::CollectRows(Array<SaveContentRow>& out) const noexcept {
+bool ShellSaveContent::OffersLevel() const noexcept {
+    const EditorLevelSession& level = editing_.Levels();
+    return saveLevel_.IsBound() && level.IsOpen() && level.IsDirty() && !level.IsReadOnly();
+}
+
+Result<void> ShellSaveContent::CollectRows(Array<SaveContentRow>& out,
+                                           SaveContentScope scope) const noexcept {
+    if (scope != SaveContentScope::Assets && OffersLevel()) {
+        if (auto added = AppendRow(editing_.Levels().LevelId(), out); !added) {
+            return added;
+        }
+    }
+
+    if (scope == SaveContentScope::Level) {
+        return Result<void>::Success();
+    }
+
     Array<AssetId> dirty(allocator_);
     if (auto collected = editing_.DirtyPackages(dirty); !collected) {
         return collected;
     }
 
-    EditorAssetSession& assets = editing_.Assets();
     for (const AssetId id : dirty) {
-        const StringView text = editing_.PathOf(id);
-        auto path = ParseLogicalPath(allocator_, text);
-        if (!path) {
-            return Result<void>::Failure(path.Error());
-        }
-
-        SaveContentRow row(allocator_);
-        row.id = id;
-        auto built = row.name.TryAssign(path.Value().Name());
-        if (built) {
-            built = row.path.TryAssign(text);
-        }
-
-        if (built) {
-            built = assets.Packages().PendingSaves(id, row.first);
-        }
-
-        if (built) {
-            built = out.TryPushBack(Move(row));
-        }
-
-        if (!built) {
-            return built;
+        if (auto added = AppendRow(id, out); !added) {
+            return added;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ShellSaveContent::AppendRow(AssetId id, Array<SaveContentRow>& out) const noexcept {
+    const StringView text = editing_.PathOf(id);
+    auto path = ParseLogicalPath(allocator_, text);
+    if (!path) {
+        return Result<void>::Failure(path.Error());
+    }
+
+    SaveContentRow row(allocator_);
+    row.id = id;
+    auto built = row.name.TryAssign(path.Value().Name());
+    if (built) {
+        built = row.path.TryAssign(text);
+    }
+
+    if (built) {
+        built = editing_.Assets().Packages().PendingSaves(id, row.first);
+    }
+
+    return built ? out.TryPushBack(Move(row)) : Move(built);
 }
 
 Result<void> ShellSaveContent::SaveSelected(Span<const AssetId> ids, SaveContentFailure* failure,
@@ -183,7 +199,7 @@ Result<void> ShellSaveContent::SaveSelected(Span<const AssetId> ids, SaveContent
     return Result<void>::Success();
 }
 
-void ShellSaveContent::Confirm(Continuation&& next) noexcept {
+void ShellSaveContent::Confirm(Continuation&& next, SaveContentScope scope) noexcept {
     if (IsPrompting()) {
         Log::Info(LogEditorFramework,
                   "A Save Content prompt is already open; the request is ignored");
@@ -191,7 +207,7 @@ void ShellSaveContent::Confirm(Continuation&& next) noexcept {
     }
 
     Array<SaveContentRow> rows(allocator_);
-    if (auto collected = CollectRows(rows); !collected) {
+    if (auto collected = CollectRows(rows, scope); !collected) {
         // 묻지 못한 변경은 버리지 않는다.
         Log::Error(
             LogEditorFramework,
@@ -354,13 +370,26 @@ void ShellSaveContent::SaveChosen(Continuation&& next) noexcept {
     Array<AssetId> chosen(allocator_);
     Result<void> saved = Result<void>::Success();
     unchecked_.Clear();
+    // 레벨은 에셋과 다른 길로 저장한다. 에셋 행에는 열린 레벨이 나오지 않으므로 id로 가른다.
+    const AssetId level = editing_.Levels().LevelId();
+    bool savesLevel = false;
     for (usize index = 0; saved && index < list_->RowCount(); ++index) {
-        Array<AssetId>& ids = list_->IsChosen(index) ? chosen : unchecked_;
-        saved = ids.TryPushBack(list_->Row(index).id);
+        const AssetId id = list_->Row(index).id;
+        if (!list_->IsChosen(index)) {
+            saved = unchecked_.TryPushBack(id);
+        } else if (id == level) {
+            savesLevel = true;
+        } else {
+            saved = chosen.TryPushBack(id);
+        }
     }
 
     if (!saved) {
         Log::Error(LogEditorFramework, "Out of memory while saving the chosen content");
+        return;
+    }
+
+    if (savesLevel && (!saveLevel_.IsBound() || !saveLevel_.Execute())) {
         return;
     }
 

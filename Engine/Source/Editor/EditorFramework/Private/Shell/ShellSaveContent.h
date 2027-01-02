@@ -38,6 +38,13 @@ enum class SaveContentButton : uint8 {
     Cancel
 };
 
+// 물음에 넣을 것이다(UE SaveDirtyPackages의 bSaveMapPackages·bSaveContentPackages).
+enum class SaveContentScope : uint8 {
+    Assets,
+    Level,
+    LevelAndAssets
+};
+
 // 저장이 처음 실패한 패키지와 그 원인이다(SaveSelected).
 struct SaveContentFailure {
     AssetId id{};
@@ -51,9 +58,9 @@ Text SaveContentFailureText(StringView name, StringView first,
                             const SaveContentFailure& failure) noexcept;
 
 // Save Content 물음이다(Docs/Design/RocksStrata 33.10절 10 ST8d2c — UE FEditorFileUtils::
-// SaveDirtyPackages·SPackagesDialog). 에셋 편집 세션의 dirty 패키지(레벨 밖)를 머리 줄이 있는
+// SaveDirtyPackages·SPackagesDialog). 에셋 편집 세션의 dirty 패키지와 dirty 레벨을 머리 줄이 있는
 // 목록(SaveContentList)으로 보이고 Save Selected·Don't Save·Cancel을 묻는다. 나가기·프로젝트 바꾸기
-// 사슬(ShellExitPrompts)이 레벨 물음 다음에 부른다.
+// 사슬(ShellExitPrompts)과 레벨 바꾸기(ShellLevels)가 부른다.
 //
 // 사용 예:
 //   ShellSaveContent content(allocator, assetEditing, shaper);
@@ -95,12 +102,25 @@ public:
         kinds_ = kinds;
     }
 
+    // 레벨 행을 저장하는 함수다(ShellLevels::SaveLevel — 실패를 스스로 알리고 거짓을 돌려준다).
+    // 비우면 레벨 행을 내지 않는다. 함수가 가리키는 것은 비울 때까지 산다.
+    using SaveLevelCallback = Delegate<bool()>;
+    void SetLevelSaving(SaveLevelCallback&& save) noexcept {
+        saveLevel_ = Move(save);
+    }
+
+    // 지금 물으면 레벨 행이 나오는지다: 열린 레벨이 dirty고 저장할 수 있다. 읽기 전용 레벨은 저장할
+    // 수 없어 ShellLevels가 따로 묻는다.
+    bool OffersLevel() const noexcept;
+
     // dirty 패키지가 있는지다(나가기 guard가 묻기 전에 본다). 목록을 얻지 못하면 참이다(묻는
     // 쪽으로 — 조용히 버리지 않는다).
     bool HasDirty() const noexcept;
 
-    // dirty 패키지 행을 out 끝에 붙인다(DirtyPackages 순서). 오류: 할당 실패, 경로 해석 오류.
-    Result<void> CollectRows(Array<SaveContentRow>& out) const noexcept;
+    // dirty 패키지 행을 out 끝에 붙인다(레벨이 맨 앞, 그다음 DirtyPackages 순서). 오류: 할당 실패,
+    // 경로 해석 오류.
+    Result<void> CollectRows(Array<SaveContentRow>& out,
+                             SaveContentScope scope = SaveContentScope::Assets) const noexcept;
 
     // ids 패키지를 차례로 저장하고 첫 실패에서 멈춘다(그 패키지와 원인을 failure에 쓴다 — 앞에서
     // 저장한 것은 저장된 채다). 앞의 것이 함께 저장한 패키지는 다시 저장하지 않는다. ids에 없는데
@@ -122,8 +142,9 @@ public:
     // dirty 패키지를 묻는다. 없으면 바로 next를 부른다. Save Selected는 고른 행을 저장하고(실패는
     // 오류 대화상자 뒤 next를 부르지 않는다) 모두 성공하면 next, Don't Save는 next, Cancel·닫기는
     // 부르지 않는다. Save Selected로 저장할 때 끈 행은 다음 물음에서도 꺼져 있다(UE). 물음이 이미
-    // 열려 있으면 Info 뒤 무시, 창이 없으면 Error 뒤 취소한다.
-    void Confirm(Continuation&& next) noexcept;
+    // 열려 있으면 Info 뒤 무시, 창이 없으면 Error 뒤 취소한다. 레벨을 고르면 에셋보다 먼저
+    // 저장하고, 실패하면 거기서 멈춘다.
+    void Confirm(Continuation&& next, SaveContentScope scope = SaveContentScope::Assets) noexcept;
 
     // Save Content나 끊긴 참조 물음이 열려 있는지다.
     bool IsPrompting() const noexcept;
@@ -142,6 +163,7 @@ private:
     Result<SharedPtr<ui::Element>> BuildContent(Array<SaveContentRow>&& rows) noexcept;
     // 종류 이름, 아이콘, 파일 경로를 채운다. 찾지 못한 것은 비워 둔다(물음은 그대로 연다).
     void DescribeRow(SaveContentRow& row) const noexcept;
+    Result<void> AppendRow(AssetId id, Array<SaveContentRow>& out) const noexcept;
     void HandleClosed(int32 result) noexcept;
     void SaveChosen(Continuation&& next) noexcept;
     // ids를 저장하고, 끊긴 참조 때문에 거부된 것이 있으면 묻는다. 모두 저장했으면 next를 부른다.
@@ -162,6 +184,7 @@ private:
     // 지난 Save Selected에서 끈 패키지다.
     Array<AssetId> unchecked_;
     Continuation pending_;
+    SaveLevelCallback saveLevel_;
     ShellMissingReferences* missing_ = nullptr;
     // 끊긴 참조 물음의 답을 기다리는 다음 할 일이다.
     Continuation pendingMissing_;

@@ -33,6 +33,7 @@ namespace rocks::editor {
 class EditorNotifications;
 class ShellAssetBrowsing;
 class ShellMissingPlugins;
+class ShellSaveContent;
 class ShellTryout;
 
 // 창 제목의 제품 이름이다(번역하지 않는다 — 레벨이 열리면 " - <이름>"이 붙는다).
@@ -117,8 +118,15 @@ public:
 
     // dirty 레벨이면 물음을 열고 Save 성공·Don't Save 뒤 next를 부른다(Cancel·닫기는 부르지
     // 않는다). 깨끗하면 바로 부른다. 물음이 이미 열려 있으면 Info를 남기고 무시한다. next는 물음이
-    // 닫힌 뒤 불린다(모달이 없다 — 주 창 닫기 요청이 지워지지 않는다).
-    void ConfirmDiscard(Continuation&& next) noexcept;
+    // 닫힌 뒤 불린다(모달이 없다 — 주 창 닫기 요청이 지워지지 않는다). Save Content가 걸려 있으면
+    // 그 창에 레벨을 내고 withAssets면 dirty 에셋도 함께 낸다(UE: 레벨 열기는 둘 다, 새 레벨은
+    // 레벨만). 읽기 전용 레벨과 걸지 않은 셸은 작은 물음이다.
+    void ConfirmDiscard(Continuation&& next, bool withAssets = false) noexcept;
+
+    // 레벨 저장을 물을 Save Content 창이다(null이면 뗀다). 이 객체보다 오래 살거나 null로 뗀다.
+    void SetSaveContent(ShellSaveContent* content) noexcept {
+        saveContent_ = content;
+    }
 
     // 나가기 확인 마커를 켠다: 다음 주 창 닫기에서 다시 묻지 않고 바뀐 레벨을 버린다. 다른
     // 프로젝트로 다시 띄운 뒤 셸을 닫을 때 쓴다(30.4절 8 ST7c2 — 묻기는 ConfirmDiscard로 이미
@@ -334,6 +342,7 @@ private:
     SavedHandler saved_{};
     EditorNotifications* notifications_ = nullptr;
     ShellMissingPlugins* missingPlugins_ = nullptr;
+    ShellSaveContent* saveContent_ = nullptr;
     Delegate<void()> levelRevealer_;
     TitleHandler titleHandler_;
     SharedPtr<ui::CustomDialog> prompt_;

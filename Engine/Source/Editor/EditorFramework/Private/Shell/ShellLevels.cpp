@@ -2,6 +2,7 @@
 
 #include "ShellLevelConfig.h"
 #include "ShellMissingPlugins.h"
+#include "ShellSaveContent.h"
 #include "ShellTryout.h"
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
@@ -357,15 +358,18 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
     if (session_.IsOpen() && session_.IsDirty()) {
         ShellLevels* self = this;
         ConfirmDiscard(Continuation::CreateLambda([self, id]() noexcept {
-            // 물음에서 버리기를 골랐거나 저장했다 — 버리고 연다(실패는 OpenLevel이 알린다).
-            if (auto closed = self->session_.Close(true); !closed) {
-                Log::Warning(LogEditorFramework, "The open level could not be closed ({Error})",
-                             ErrorCodeName(closed.Error()));
-                return;
-            }
+                           // 물음에서 버리기를 골랐거나 저장했다 — 버리고 연다(실패는 OpenLevel이
+                           // 알린다).
+                           if (auto closed = self->session_.Close(true); !closed) {
+                               Log::Warning(LogEditorFramework,
+                                            "The open level could not be closed ({Error})",
+                                            ErrorCodeName(closed.Error()));
+                               return;
+                           }
 
-            (void)self->OpenLevel(id);
-        }));
+                           (void)self->OpenLevel(id);
+                       }),
+                       true);
         return Result<void>::Success();
     }
 
@@ -627,9 +631,15 @@ bool ShellLevels::IsPrompting() const noexcept {
     return prompt_ && prompt_->IsOpen();
 }
 
-void ShellLevels::ConfirmDiscard(Continuation&& next) noexcept {
+void ShellLevels::ConfirmDiscard(Continuation&& next, bool withAssets) noexcept {
     if (!session_.IsOpen() || !session_.IsDirty()) {
         next.ExecuteIfBound();
+        return;
+    }
+
+    if (saveContent_ != nullptr && saveContent_->OffersLevel()) {
+        saveContent_->Confirm(Move(next), withAssets ? SaveContentScope::LevelAndAssets
+                                                     : SaveContentScope::Level);
         return;
     }
 

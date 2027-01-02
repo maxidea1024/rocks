@@ -619,6 +619,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
     saveContent.SetMissingReferences(&missingReferences);
     saveContent.SetKinds(&kinds);
+    saveContent.SetLevelSaving(ShellSaveContent::SaveLevelCallback::CreateLambda(
+        [&levels]() noexcept { return levels.SaveLevel(); }));
+    levels.SetSaveContent(assetEditing.IsStarted() ? &saveContent : nullptr);
+    ROCKS_ON_SCOPE_EXIT {
+        levels.SetSaveContent(nullptr);
+    };
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
     exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));

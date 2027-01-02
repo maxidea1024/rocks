@@ -140,6 +140,11 @@ public:
     // 에셋 문서를 쓰는 편집 명령이다(레벨 세션의 것 — 문서 표가 같다).
     EditCommands& Commands() noexcept;
 
+    // 열린 레벨의 세션이다.
+    const EditorLevelSession& Levels() const noexcept {
+        return levels_;
+    }
+
     EditorAssetSession& Assets() noexcept {
         return assets_;
     }

@@ -100,8 +100,14 @@ void ShellExitPrompts::ConfirmSave(Continuation&& next) noexcept {
         return;
     }
 
-    // 레벨 물음 다음 Save Content다. 다음 할 일은 레벨 답까지 이 객체가 쥔다(레벨 물음을 취소하면
-    // 다음 요청이 덮어쓴다).
+    // 레벨과 에셋을 한 창에서 묻는다(UE SaveDirtyPackages).
+    if (content_->OffersLevel()) {
+        content_->Confirm(Move(next), SaveContentScope::LevelAndAssets);
+        return;
+    }
+
+    // 저장할 수 없는(읽기 전용) 레벨은 따로 묻는다. 그 물음 다음 Save Content다. 다음 할 일은 레벨
+    // 답까지 이 객체가 쥔다(레벨 물음을 취소하면 다음 요청이 덮어쓴다).
     pending_ = Move(next);
     ShellExitPrompts* self = this;
     levels_.ConfirmDiscard(Continuation::CreateLambda(

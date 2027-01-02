@@ -3707,6 +3707,57 @@ TEST(ShellExitPrompts_LinkedSaveRows) {
     CHECK(!set.Find(plain)->dirty && set.Find(graph)->dirty && scene.exits->IsExitConfirmed());
 }
 
+// dirty 레벨은 에셋과 한 창에 맨 앞 행으로 나온다(UE SaveDirtyPackages). 고르면 레벨을 저장하고,
+// 저장하지 못하면 끝내지 않는다. 끄면 저장하지 않고 이어 간다.
+TEST(ShellExitPrompts_ListsTheDirtyLevel) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    EditorAssetSession& assets = scene.bench.scene.session;
+    AssetOperationReport report(scene.bench.env.allocator);
+    REQUIRE(assets.CreateLevel("/Game/Maps/ExitLevel", report));
+    REQUIRE(scene.bench.levels->Open(report.id));
+    REQUIRE(assets.Packages().MarkDirty(report.id) && scene.bench.levels->IsDirty());
+    CHECK(!scene.content->OffersLevel());
+
+    bool saves = false;
+    uint32 asked = 0;
+    scene.content->SetLevelSaving(
+        ShellSaveContent::SaveLevelCallback::CreateLambda([&saves, &asked]() noexcept {
+            ++asked;
+            return saves;
+        }));
+    CHECK(scene.content->OffersLevel());
+    REQUIRE(scene.MarkDirty());
+    uint32 continued = 0;
+    const auto ask = [&scene, &continued]() noexcept {
+        scene.exits->ConfirmSave(
+            ShellExitPrompts::Continuation::CreateLambda([&continued]() noexcept { ++continued; }));
+        return scene.content->List();
+    };
+    editor::SaveContentList* list = ask();
+    REQUIRE(list != nullptr && list->RowCount() == 2);
+    CHECK(list->Row(0).id == report.id && list->Row(0).name.View() == "ExitLevel");
+    REQUIRE(scene.Press(SaveContentButton::Save));
+    CHECK(asked == 1 && continued == 0);
+
+    saves = true;
+    list = ask();
+    REQUIRE(list != nullptr);
+    list->SetChosen(0, false);
+    list->SetChosen(1, false);
+    REQUIRE(scene.Press(SaveContentButton::Save));
+    CHECK(asked == 1 && continued == 1);
+
+    // 레벨만 묻는 길(새 레벨)에는 에셋 행이 없다.
+    scene.content->Confirm(
+        ShellSaveContent::Continuation::CreateLambda([&continued]() noexcept { ++continued; }),
+        editor::SaveContentScope::Level);
+    REQUIRE(scene.content->RowCount() == 1);
+    scene.content->List()->SetChosen(0, true);
+    REQUIRE(scene.Press(SaveContentButton::Save));
+    CHECK(asked == 2 && continued == 2);
+}
+
 // 치던 칸의 확정이 문서를 dirty로 만들면 그 끝내기에서 저장을 묻는다(dirty는 확정 뒤에 본다).
 TEST(ShellExitPrompts_CommitsTypedValueBeforeDirtyCheck) {
     bool marked = false;
