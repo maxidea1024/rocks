@@ -92,6 +92,16 @@ enum class SystemCookParticleRead : uint8 {
     SystemUpdate, // 시스템 갱신의 ReadSys(Other B)
 };
 
+// 이미터 갱신이 User.CR에 거는 생성 호출이다(PU11c1b — 12-GameplayIntegration/
+// 12.15-Pu11c1ChannelPorts.ko.md 12.15.7절, SystemCookShape::channelSpawn).
+enum class SystemCookChannelSpawn : uint8 {
+    None,
+    Conditional,     // SpawnConditional(조건 핀은 channelSpawnCondition)
+    Direct,          // SpawnDirect(VarName Count, VarType int)
+    ScaleThenDirect, // ScaleSpawnCount(Value, float — Override) 뒤 SpawnDirect(Count)
+    DirectBadVar,    // SpawnDirect(VarName Value, VarType float — SpawnDirect가 받지 않는 타입)
+};
+
 struct SystemCookShape {
     // 시스템 생성이 System.ExecutionState를 쓰는가(거짓이면 컴파일 Warning SystemStateNotWritten).
     bool writeSystemState = true;
@@ -232,6 +242,21 @@ struct SystemCookShape {
     // 0)의 Success·Value·Where를 Particles.ReadOk·ReadValue·ReadWhere에, Consume의 Index·Count를
     // Particles.ConsumeIndex·ConsumeCount에 쓰는가다.
     bool userChannelRead = false;
+    // 이미터 갱신의 생성 호출과 그 입력이다(userChannelRead가 필요 — Emitter ID는
+    // Engine.Emitter.ID). None이 아니면 입자 생성이 GetNDCSpawnData(Engine.Emitter.ID,
+    // Engine.ExecIndex)를 Particles.NdcIndex·NdcSpawnIndex·NdcSpawnCount에 쓴다. Mode·Operator는
+    // PlumeChannelSpawnMode·PlumeConditionalOperator 값이고, Conditional의 조건은
+    // channelSpawnCondition이면 가변 입력 Value(float) = channelConditionValue다.
+    SystemCookChannelSpawn channelSpawn = SystemCookChannelSpawn::None;
+    int32 channelSpawnMode = 0;
+    // ScaleThenDirect의 ScaleSpawnCount Mode(PlumeChannelSpawnScaleMode 값)다.
+    int32 channelScaleMode = 0;
+    int32 channelSpawnOperator = 0;
+    int32 channelSpawnMin = 1;
+    int32 channelSpawnMax = 1;
+    bool channelSpawnEnable = true;
+    bool channelSpawnCondition = false;
+    float channelConditionValue = 0.0f;
     bool collisionSpawnCall = false;
     // ParticleRead 읽기 자리다(위 SystemCookParticleRead — None이 아니면 secondEmitter도 고른다).
     // 다듬기 끄기는 하지 않는다(다듬기 막기를 보는 모양이다).
@@ -338,6 +363,9 @@ inline constexpr StringView SystemCookReadValueName = "Particles.ReadValue";
 inline constexpr StringView SystemCookReadWhereName = "Particles.ReadWhere";
 inline constexpr StringView SystemCookConsumeIndexName = "Particles.ConsumeIndex";
 inline constexpr StringView SystemCookConsumeCountName = "Particles.ConsumeCount";
+inline constexpr StringView SystemCookNdcIndexName = "Particles.NdcIndex";
+inline constexpr StringView SystemCookNdcSpawnIndexName = "Particles.NdcSpawnIndex";
+inline constexpr StringView SystemCookNdcSpawnCountName = "Particles.NdcSpawnCount";
 inline constexpr StringView SystemCookParticleReadTypeName = "ParticleReadPort";
 inline constexpr StringView SystemCookParticleReadMemberPin = "Particle Reader";
 inline constexpr StringView SystemCookReadEmitterName = "ReadB";
@@ -630,6 +658,10 @@ struct SystemCookScene {
                 DebugDrawCall(emitterDoc.doc, emitterDoc.map, front, frontPin);
             }
 
+            if (shape.channelSpawn != SystemCookChannelSpawn::None) {
+                ChannelSpawnCalls(emitterDoc.doc, emitterDoc.map, front, frontPin, shape);
+            }
+
             if (shape.userPort && shape.userArrayPort && shape.userArrayEmitterAdd) {
                 const Guid get =
                     emitterDoc.doc.MapGet({{SystemCookUserPortName, shape.userArrayType}});
@@ -647,6 +679,12 @@ struct SystemCookScene {
                                     SystemCookSpawnInfoBytes(shape.spawnCount));
             emitterDoc.doc.Connect(front, frontPin, info, "Source");
             emitterDoc.doc.Connect(info, "Dest", emitterDoc.emitterUpdate, "Source");
+        } else if (shape.channelSpawn != SystemCookChannelSpawn::None) {
+            Guid front;
+            StringView frontPin;
+            emitterDoc.Front(emitterDoc.emitterUpdate, front, frontPin);
+            ChannelSpawnCalls(emitterDoc.doc, emitterDoc.map, front, frontPin, shape);
+            emitterDoc.doc.Connect(front, frontPin, emitterDoc.emitterUpdate, "Source");
         } else {
             emitterDoc.Pass(emitterDoc.emitterUpdate);
         }
@@ -661,6 +699,11 @@ struct SystemCookScene {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
             CollisionSpawnCall(emitterDoc.doc, emitterDoc.map, front, frontPin);
+            emitterDoc.doc.Connect(front, frontPin, emitterDoc.particleSpawn, "Source");
+        } else if (shape.channelSpawn != SystemCookChannelSpawn::None) {
+            Guid front = emitterDoc.map;
+            StringView frontPin = "Output";
+            ChannelSpawnDataCall(emitterDoc.doc, emitterDoc.map, front, frontPin);
             emitterDoc.doc.Connect(front, frontPin, emitterDoc.particleSpawn, "Source");
         } else {
             emitterDoc.Pass(emitterDoc.particleSpawn);
@@ -1120,6 +1163,90 @@ struct SystemCookScene {
         const Guid set = doc.MapSet({{SystemCookWriteOkName, "bool"}});
         doc.Connect(call, "Success", set, SystemCookWriteOkName);
         doc.Connect(call, "Dest", set, "Source");
+        front = set;
+        frontPin = "Dest";
+    }
+
+    // User.CR의 생성 호출을 front 사슬 끝에 잇는다(SystemCookShape::channelSpawn — 이미터 갱신).
+    void ChannelSpawnCalls(ScriptDoc& doc, Guid map, Guid& front, StringView& frontPin,
+                           const SystemCookShape& shape) noexcept {
+        Need(shape.userChannelRead, "channel spawn calls need the channel read user");
+        const PlumeTypeId type = SystemCookPortType(SystemCookChannelReadTypeName);
+        const Guid get = doc.MapGet({{SystemCookChannelReadUserName, SystemCookChannelReadTypeName},
+                                     {"Engine.Emitter.ID", PlumeEmitterIdTypeName}});
+        doc.Connect(map, "Output", get, "Source");
+        auto chain = [&](Guid call) noexcept {
+            doc.Connect(get, SystemCookChannelReadUserName, call, SystemCookChannelReadMemberPin);
+            doc.Connect(get, "Engine.Emitter.ID", call, "Emitter ID");
+            doc.SetValue(call, "Enable", IntBytes({shape.channelSpawnEnable ? 1 : 0}));
+            doc.Connect(front, frontPin, call, "Source");
+            front = call;
+            frontPin = "Dest";
+        };
+        // ClampMin 0·ClampMax −1(상한 없음)·난수 배율 1이다.
+        auto direct = [&](StringView name, StringView varType) noexcept {
+            const Guid call =
+                PortCall(doc, type, "SpawnDirect", {{"VarName", name}, {"VarType", varType}});
+            doc.SetValue(call, "Mode", IntBytes({shape.channelSpawnMode}));
+            doc.SetValue(call, "ClampMax", IntBytes({-1}));
+            chain(call);
+        };
+        switch (shape.channelSpawn) {
+        case SystemCookChannelSpawn::None:
+            return;
+        case SystemCookChannelSpawn::Conditional: {
+            const Guid call = shape.channelSpawnCondition
+                                  ? PortCallVariadic(doc, type, "SpawnConditional",
+                                                     {{"Value", "float"}}, {})
+                                  : PortCall(doc, type, "SpawnConditional");
+            doc.SetValue(call, "Mode", IntBytes({shape.channelSpawnMode}));
+            doc.SetValue(call, "Operator", IntBytes({shape.channelSpawnOperator}));
+            doc.SetValue(call, "Min Spawn Count", IntBytes({shape.channelSpawnMin}));
+            doc.SetValue(call, "Max Spawn Count", IntBytes({shape.channelSpawnMax}));
+            if (shape.channelSpawnCondition) {
+                doc.SetValue(call, "Value", FloatBytes({shape.channelConditionValue}));
+            }
+
+            chain(call);
+            return;
+        }
+        case SystemCookChannelSpawn::Direct:
+            direct("Count", "int");
+            return;
+        case SystemCookChannelSpawn::ScaleThenDirect: {
+            const Guid scale =
+                PortCall(doc, type, "ScaleSpawnCount", {{"VarName", "Value"}, {"VarType", "float"}});
+            doc.SetValue(scale, "Mode", IntBytes({shape.channelScaleMode}));
+            doc.SetValue(scale, "ClampMax", FloatBytes({-1.0f}));
+            chain(scale);
+            direct("Count", "int");
+            return;
+        }
+        case SystemCookChannelSpawn::DirectBadVar:
+            direct("Value", "float");
+            return;
+        }
+    }
+
+    // 입자 생성의 GetNDCSpawnData를 front 사슬 끝에 잇는다(SystemCookShape::channelSpawn).
+    void ChannelSpawnDataCall(ScriptDoc& doc, Guid map, Guid& front,
+                              StringView& frontPin) noexcept {
+        const PlumeTypeId type = SystemCookPortType(SystemCookChannelReadTypeName);
+        const Guid get = doc.MapGet({{SystemCookChannelReadUserName, SystemCookChannelReadTypeName},
+                                     {"Engine.Emitter.ID", PlumeEmitterIdTypeName},
+                                     {"Engine.ExecIndex", "int"}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid call = PortCall(doc, type, "GetNDCSpawnData");
+        doc.Connect(get, SystemCookChannelReadUserName, call, SystemCookChannelReadMemberPin);
+        doc.Connect(get, "Engine.Emitter.ID", call, "Emitter ID");
+        doc.Connect(get, "Engine.ExecIndex", call, "Spawned Particle Exec Index");
+        const Guid set = doc.MapSet({{SystemCookNdcIndexName, "int"},
+                                     {SystemCookNdcSpawnIndexName, "int"},
+                                     {SystemCookNdcSpawnCountName, "int"}});
+        doc.Connect(call, "NDC Index", set, SystemCookNdcIndexName);
+        doc.Connect(call, "NDC Spawn Index", set, SystemCookNdcSpawnIndexName);
+        doc.Connect(call, "NDC Spawn Count", set, SystemCookNdcSpawnCountName);
+        doc.Connect(front, frontPin, set, "Source");
         front = set;
         frontPin = "Dest";
     }

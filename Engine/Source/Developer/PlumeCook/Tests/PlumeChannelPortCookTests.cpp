@@ -4,6 +4,7 @@
 
 #include "PlumeChannelTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
@@ -19,10 +20,11 @@
 #include <Plume/PlumeParameterCollection.h>
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
-// PU11c1a 효과 채널 포트 끝에서 끝 시험이다(Docs/Design/Plume/12-GameplayIntegration/
+// PU11c1a·c1b 효과 채널 포트 끝에서 끝 시험이다(Docs/Design/Plume/12-GameplayIntegration/
 // 12.15-Pu11c1ChannelPorts.ko.md 12.15.11절). 쿠킹한 시스템(입자 갱신이 User.CW Append·User.CR
-// Num·Read·Consume — SystemCookChannel*)을 채널 여섯을 실은 World의 효과 컴포넌트로 돌려, 채널에
-// 나간 원소와 입자가 읽은 값을 본다.
+// Num·Read·Consume — SystemCookChannel*, 이미터 갱신이 User.CR 생성 함수·입자 생성이
+// GetNDCSpawnData — SystemCookChannelSpawn)을 채널 여섯을 실은 World의 효과 컴포넌트로 돌려, 채널에
+// 나간 원소, 입자가 읽은 값, 채널 원소로 생긴 입자를 본다.
 namespace rocks::plume_channel_port_cook_test {
 
 using namespace rocks::plume_channel_test;
@@ -51,6 +53,18 @@ struct PortSystem {
     // 쿠킹 의존 열기에 둘 채널 대표 객체의 모양과 class다(class가 채널이 아니면 모양은 무시).
     ChannelShape channel;
     TypeId channelType = TypeIdOf<PlumeChannel>();
+    // 생성 함수(SystemCookShape::channelSpawn과 그 입력)와 스크립트 생성 수다.
+    SystemCookChannelSpawn spawn = SystemCookChannelSpawn::None;
+    int32 spawnMode = 0;
+    int32 scaleMode = 0;
+    int32 spawnOperator = 0;
+    int32 spawnMin = 1;
+    int32 spawnMax = 1;
+    bool spawnEnable = true;
+    bool spawnCondition = false;
+    float conditionValue = 0.0f;
+    int32 scriptSpawns = LoadArraySpawnCount;
+    bool overrideSpawnGroup = false;
 };
 
 // 채널 포트 시스템 패키지 byte다. 포트 기본 객체는 시스템 하위 객체이고 채널은 channelLow다(쿠킹이
@@ -66,7 +80,16 @@ Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system,
     shape.userChannelWrite = system.write;
     shape.channelMissingPin = system.missingPin;
     shape.userChannelRead = system.read;
-    shape.spawnCount = LoadArraySpawnCount;
+    shape.spawnCount = system.scriptSpawns;
+    shape.channelSpawn = system.spawn;
+    shape.channelSpawnMode = system.spawnMode;
+    shape.channelScaleMode = system.scaleMode;
+    shape.channelSpawnOperator = system.spawnOperator;
+    shape.channelSpawnMin = system.spawnMin;
+    shape.channelSpawnMax = system.spawnMax;
+    shape.channelSpawnEnable = system.spawnEnable;
+    shape.channelSpawnCondition = system.spawnCondition;
+    shape.channelConditionValue = system.conditionValue;
     scene.Build(shape);
     scene.At<PlumeEmitterVersion>(scene.emitterVersion).localSpace = system.localSpace;
     const AssetId channel = system.channelLow != 0 ? SystemCookId(system.channelLow) : AssetId{};
@@ -90,6 +113,7 @@ Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system,
         const ObjectHandle port = scene.NewInner<ChannelReadPort>(scene.system, ReadObjectName);
         ChannelReadPort& value = scene.At<ChannelReadPort>(port);
         value.readCurrentFrame = system.readCurrentFrame;
+        value.overrideSpawnGroupToChannelIndex = system.overrideSpawnGroup;
         if (system.channelLow != 0) {
             Need(value.channel.TryAssign(channel, StringView()).IsOk(), "read channel was not set");
         }
@@ -567,6 +591,244 @@ TEST(PlumeChannelPortCook_LocalSpacePosition) {
     const Array<CookDiagnostic> warnings = CookWarnings(system);
     CHECK(CountCheck(warnings, channel_port_check::LocalSpacePosition) == 2);
     CHECK(CountChecks(warnings) == 2);
+}
+
+namespace {
+
+// 채널 원소 하나의 게임 쓰기 값이다.
+struct SpawnElement {
+    double value = 0.0;
+    int32 count = 0;
+};
+
+// 게임 코드가 elements를 Cpu 가시성으로 MainLow에 쓴다.
+bool WriteElements(PlumeChannelSubsystem& channels,
+                   std::initializer_list<SpawnElement> elements) noexcept {
+    auto writer = channels.BeginWrite(Id(MainLow), PlumeChannelAccessContext{},
+                                      static_cast<int32>(elements.size()),
+                                      PlumeChannelVisibility::Cpu);
+    if (!writer) {
+        return false;
+    }
+
+    int32 index = 0;
+    for (const SpawnElement& element : elements) {
+        if (!writer.Value().SetFloat("Value", index, element.value).IsOk() ||
+            !writer.Value().SetInt("Count", index, element.count).IsOk()) {
+            return false;
+        }
+
+        ++index;
+    }
+
+    return true;
+}
+
+// 입자 한 행의 GetNDCSpawnData 값이다.
+struct SpawnRow {
+    int32 element = 0;
+    int32 spawnIndex = 0;
+    int32 spawnCount = 0;
+
+    bool operator==(const SpawnRow& other) const noexcept {
+        return element == other.element && spawnIndex == other.spawnIndex &&
+               spawnCount == other.spawnCount;
+    }
+};
+
+// 첫 이미터 입자의 NDC 속성이다(입자 차례 — 생성 차례).
+Array<SpawnRow> SpawnRows(PortWorld& world) noexcept {
+    Array<SpawnRow> rows(world.rig.allocator);
+    world.rig.On(world.effect, [&](EffectComponent& value) noexcept {
+        const PlumeSystemInstance* instance = value.Instance();
+        const PlumeSystemRuntimeData* data = value.SystemData().Get();
+        Need(instance != nullptr && data != nullptr, "channel spawn effect has no instance");
+        const int32 particles = instance->Emitter(0).NumParticles();
+        if (particles == 0) {
+            return;
+        }
+
+        const PlumeDataSetLayout& layout = data->compiled.emitters[0].particleLayout;
+        const ParticleBuffer* buffer = instance->Emitter(0).Particles().CurrentData();
+        Need(buffer != nullptr, "channel spawn effect has no particles");
+        auto ints = [&](StringView name) noexcept -> const int32* {
+            auto found = layout.FindVariable(name);
+            Need(static_cast<bool>(found), "channel spawn attribute is missing");
+            return buffer->Int32Component(layout.Variable(found.Value()).int32Start);
+        };
+        const int32* index = ints(SystemCookNdcIndexName);
+        const int32* spawnIndex = ints(SystemCookNdcSpawnIndexName);
+        const int32* spawnCount = ints(SystemCookNdcSpawnCountName);
+        for (int32 row = 0; row < particles; ++row) {
+            Need(rows.TryPushBack(SpawnRow{index[row], spawnIndex[row], spawnCount[row]}).IsOk(),
+                 "spawn row was not kept");
+        }
+    });
+    return rows;
+}
+
+// 채널 생성 시스템이다(스크립트 생성 없음, 읽기 포트, 생성 함수 spawn).
+PortSystem Spawner(SystemCookChannelSpawn spawn) noexcept {
+    PortSystem system;
+    system.read = true;
+    system.spawn = spawn;
+    system.scriptSpawns = 0;
+    return system;
+}
+
+// system을 돌려 두 프레임 뒤 elements를 쓰고, 그 원소를 읽는 프레임(이전 프레임 읽기 — 다음다음
+// 프레임)까지 돌린 뒤 입자 NDC 속성을 돌려준다.
+Array<SpawnRow> SpawnFrom(const PortSystem& system,
+                          std::initializer_list<SpawnElement> elements) noexcept {
+    PortWorld world(system);
+    world.Frames(2);
+    Need(SpawnRows(world).IsEmpty(), "channel spawner spawned without data");
+    Need(WriteElements(world.Channels(), elements), "channel elements were not written");
+    world.Frames(2);
+    Array<SpawnRow> rows = SpawnRows(world);
+    // 원소는 한 프레임만 있으므로 그 뒤에는 더 생기지 않는다.
+    world.Frames(2);
+    Need(SpawnRows(world).Size() == rows.Size(), "channel spawner spawned again");
+    return rows;
+}
+
+bool SameRows(const Array<SpawnRow>& rows, std::initializer_list<SpawnRow> expected) noexcept {
+    if (rows.Size() != expected.size()) {
+        return false;
+    }
+
+    usize index = 0;
+    for (const SpawnRow& row : expected) {
+        if (!(rows[index++] == row)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 조건 생성 수다(채널 Value 2.5·1.0·2.5, 원소마다 3개).
+usize ConditionalCount(int32 op, float conditionValue, int32 mode = 0) noexcept {
+    PortSystem system = Spawner(SystemCookChannelSpawn::Conditional);
+    system.spawnCondition = true;
+    system.conditionValue = conditionValue;
+    system.spawnOperator = op;
+    system.spawnMode = mode;
+    system.spawnMin = 3;
+    system.spawnMax = 3;
+    return SpawnFrom(system, {{2.5, 0}, {1.0, 0}, {2.5, 0}}).Size();
+}
+
+} // namespace
+
+// SpawnDirect: 원소 Count(2·0·5)만큼 만들고, 합친 실행의 GetNDCSpawnData는 UE 2의 거듭제곱 칸 표
+// 차례다(4칸: 원소 2의 0–3, 2칸: 원소 0의 0–1, 1칸: 원소 2의 4 — 12.15.7절).
+TEST(PlumeChannelSpawn_DirectCombinedTable) {
+    const Array<SpawnRow> rows =
+        SpawnFrom(Spawner(SystemCookChannelSpawn::Direct), {{1.0, 2}, {1.0, 0}, {1.0, 5}});
+    CHECK(SameRows(rows,
+                   {{2, 0, 5}, {2, 1, 5}, {2, 2, 5}, {2, 3, 5}, {0, 0, 2}, {0, 1, 2}, {2, 4, 5}}));
+}
+
+// overrideSpawnGroupToChannelIndex: 원소마다 실행 하나(원소 차례)이고 GetNDCSpawnData는 그 실행의
+// 원소로 답한다(PUD596).
+TEST(PlumeChannelSpawn_DirectPerElement) {
+    PortSystem system = Spawner(SystemCookChannelSpawn::Direct);
+    system.overrideSpawnGroup = true;
+    const Array<SpawnRow> rows = SpawnFrom(system, {{1.0, 2}, {1.0, 0}, {1.0, 5}});
+    CHECK(SameRows(rows,
+                   {{0, 0, 2}, {0, 1, 2}, {2, 0, 5}, {2, 1, 5}, {2, 2, 5}, {2, 3, 5}, {2, 4, 5}}));
+}
+
+// SpawnConditional: 조건 Value와 채널 Value를 연산자로 맞춘 원소마다 Min–Max개다. 합친 표 차례는
+// (2칸: 원소 0·2, 1칸: 원소 0·2)다.
+TEST(PlumeChannelSpawn_ConditionalEquals) {
+    PortSystem system = Spawner(SystemCookChannelSpawn::Conditional);
+    system.spawnCondition = true;
+    system.conditionValue = 2.5f;
+    system.spawnMin = 3;
+    system.spawnMax = 3;
+    const Array<SpawnRow> rows = SpawnFrom(system, {{2.5, 0}, {1.0, 0}, {2.5, 0}});
+    CHECK(SameRows(rows, {{0, 0, 3}, {0, 1, 3}, {2, 0, 3}, {2, 1, 3}, {0, 2, 3}, {2, 2, 3}}));
+}
+
+// 연산자 여섯([2.5] op [채널 2.5·1.0·2.5]): 같음 둘, 다름 하나, 작음 없음, 작거나 같음 둘, 큼 하나,
+// 크거나 같음 셋이다(원소마다 3개).
+TEST(PlumeChannelSpawn_ConditionalOperators) {
+    CHECK(ConditionalCount(0, 2.5f) == 6);
+    CHECK(ConditionalCount(1, 2.5f) == 3);
+    CHECK(ConditionalCount(2, 2.5f) == 0);
+    CHECK(ConditionalCount(3, 2.5f) == 6);
+    CHECK(ConditionalCount(4, 2.5f) == 3);
+    CHECK(ConditionalCount(5, 2.5f) == 9);
+    // 모르는 연산자는 맞지 않음이다.
+    CHECK(ConditionalCount(6, 2.5f) == 0);
+}
+
+// 모드: Accumulate는 한 번 부르면 Override와 같고, None·모르는 값은 아무것도 하지 않는다.
+TEST(PlumeChannelSpawn_ConditionalModes) {
+    CHECK(ConditionalCount(0, 2.5f, 1) == 6);
+    CHECK(ConditionalCount(0, 2.5f, 2) == 0);
+    CHECK(ConditionalCount(0, 2.5f, 3) == 0);
+}
+
+// 조건 핀이 없으면 모든 원소다. Enable 거짓이면 아무것도 하지 않는다.
+TEST(PlumeChannelSpawn_ConditionalNoConditionAndDisabled) {
+    PortSystem system = Spawner(SystemCookChannelSpawn::Conditional);
+    system.spawnMin = 2;
+    system.spawnMax = 2;
+    CHECK(SpawnFrom(system, {{2.5, 0}, {1.0, 0}, {2.5, 0}}).Size() == 6);
+    system.spawnEnable = false;
+    CHECK(SpawnFrom(system, {{2.5, 0}, {1.0, 0}, {2.5, 0}}).IsEmpty());
+}
+
+// Min·Max 난수: 원소마다 [1, 4]이고 같은 입력이면 같은 결과다.
+TEST(PlumeChannelSpawn_ConditionalRandomRange) {
+    PortSystem system = Spawner(SystemCookChannelSpawn::Conditional);
+    system.spawnMin = 1;
+    system.spawnMax = 4;
+    const Array<SpawnRow> first = SpawnFrom(system, {{0.0, 0}, {0.0, 0}, {0.0, 0}, {0.0, 0}});
+    const Array<SpawnRow> second = SpawnFrom(system, {{0.0, 0}, {0.0, 0}, {0.0, 0}, {0.0, 0}});
+    REQUIRE(first.Size() == second.Size());
+    CHECK(first.Size() >= 4);
+    CHECK(first.Size() <= 16);
+    for (usize index = 0; index < first.Size(); ++index) {
+        CHECK(first[index] == second[index]);
+        CHECK(first[index].spawnCount >= 1);
+        CHECK(first[index].spawnCount <= 4);
+    }
+}
+
+// ScaleSpawnCount(Scale — 곱하기)를 SpawnDirect보다 먼저 불러도 처음 배율 1에 곱한다(PUD590 — UE는
+// 0에 곱해 생성이 없다). Count 2·4 × Value 1.5·0.5 = 3·2다.
+TEST(PlumeChannelSpawn_ScaleBeforeDirect) {
+    PortSystem system = Spawner(SystemCookChannelSpawn::ScaleThenDirect);
+    system.scaleMode = 1;
+    const Array<SpawnRow> rows = SpawnFrom(system, {{1.5, 2}, {0.5, 4}});
+    CHECK(SameRows(rows, {{0, 0, 3}, {0, 1, 3}, {1, 0, 2}, {1, 1, 2}, {0, 2, 3}}));
+}
+
+// SpawnDirect가 받지 않는 specifier 타입(float)은 아무것도 하지 않고 Warning 한 번이다(PUD591).
+TEST(PlumeChannelSpawn_DirectBadVariable) {
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    const Array<SpawnRow> rows =
+        SpawnFrom(Spawner(SystemCookChannelSpawn::DirectBadVar), {{1.0, 2}, {1.0, 5}});
+    CHECK(rows.IsEmpty());
+    CHECK(logs.CountContaining(LogLevel::Warning, "is not a supported variable") == 1);
+}
+
+// 스크립트 생성 실행의 GetNDCSpawnData는 −1 셋이다.
+TEST(PlumeChannelSpawn_ScriptSpawnHasNoChannelData) {
+    PortSystem system = Spawner(SystemCookChannelSpawn::Direct);
+    system.scriptSpawns = LoadArraySpawnCount;
+    PortWorld world(system);
+    world.Frames(3);
+    const Array<SpawnRow> rows = SpawnRows(world);
+    REQUIRE(!rows.IsEmpty());
+    for (const SpawnRow& row : rows) {
+        CHECK(row == (SpawnRow{-1, -1, -1}));
+    }
 }
 
 } // namespace rocks::plume_channel_port_cook_test
