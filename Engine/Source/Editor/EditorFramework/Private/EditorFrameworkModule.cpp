@@ -1605,6 +1605,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                         .elementTree = elementTree,
                         .majorTabs = majorTabs,
                         .level = content.Value().level};
+    windows.SetLargeAppIcon(true);
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
         [&menuParts](ui::Application& app,
                      platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {

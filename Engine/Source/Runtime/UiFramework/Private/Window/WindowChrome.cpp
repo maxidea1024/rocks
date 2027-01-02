@@ -19,7 +19,10 @@ Result<void> WindowChrome::Construct(Args&& args) noexcept {
         return added;
     }
 
-    return TryAddChild(content_);
+    added = TryAddChild(content_);
+    // 큰 앱 아이콘은 내용의 첫 줄(탭 줄) 위에 그린다(UE 창 overlay의 제목 막대 층).
+    largeIcon_ = titleBar_->LargeAppIcon();
+    return added && largeIcon_ ? TryAddChild(largeIcon_) : Move(added);
 }
 
 void WindowChrome::SetMaximized(bool maximized) noexcept {
@@ -102,10 +105,18 @@ Result<void> WindowChrome::Arrange(const Geometry& geometry) noexcept {
         }
     }
 
+    if (largeIcon_) {
+        auto placed = largeIcon_->ArrangeIfNeeded(GetGeometry().MakeChild(
+            largeIcon_->GetDesiredSize(), {1, 0, 0, 1, inset.x, inset.y}, {}, {}));
+        if (!placed) {
+            return placed;
+        }
+    }
+
     // 나머지 자식은 팝업 층이다 — 창 전체를 덮는다(층이 메뉴를 anchor 옆에 놓는다).
     for (usize i = 0; i < ChildCount(); ++i) {
         Element* child = ChildAt(i);
-        if (child == titleBar_.Get() || child == content_.Get() ||
+        if (child == titleBar_.Get() || child == content_.Get() || child == largeIcon_.Get() ||
             child->GetVisibility() == Visibility::Collapsed) {
             continue;
         }

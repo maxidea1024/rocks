@@ -35,14 +35,16 @@ WindowTitleBar::WindowTitleBar(Allocator& allocator, const WindowStyle& style) n
 Result<void> WindowTitleBar::Construct(Args&& args) noexcept {
     Allocator& allocator = allocator_;
     if (args.showAppIcon) {
-        auto icon = SharedPtr<WindowAppIcon>::TryMake(allocator, allocator, style_);
+        auto icon =
+            SharedPtr<WindowAppIcon>::TryMake(allocator, allocator, style_, args.largeAppIcon);
         if (!icon) {
             return Result<void>::Failure(icon.Error());
         }
 
         icon_ = Move(icon.Value());
-        auto added = TryAddChild(icon_);
-        if (!added) {
+        largeIcon_ = args.largeAppIcon;
+        // 큰 아이콘은 WindowChrome이 단다.
+        if (auto added = largeIcon_ ? Result<void>::Success() : TryAddChild(icon_); !added) {
             return added;
         }
     }
@@ -286,8 +288,9 @@ Vec2 WindowTitleBar::ComputeDesiredSize(float) const noexcept {
     const Vec2 titleSize =
         title_ ? title_->GetDesiredSize() + Vec2{pad.x + pad.z, pad.y + pad.w} : Vec2{};
     const float buttons = style_.buttonSize.x * static_cast<float>(ButtonCount);
+    const float iconHeight = largeIcon_ ? style_.largeIconBarHeight : iconSize.y;
     const float height =
-        math::Max(math::Max(style_.buttonSize.y, iconSize.y), math::Max(leftSize.y, titleSize.y));
+        math::Max(math::Max(style_.buttonSize.y, iconHeight), math::Max(leftSize.y, titleSize.y));
     return {iconSize.x + leftSize.x + titleSize.x + buttons, height};
 }
 
@@ -317,9 +320,11 @@ Result<void> WindowTitleBar::Arrange(const Geometry& geometry) noexcept {
     float leftEnd = 0;
     if (icon_) {
         const Vec2 iconSize = icon_->GetDesiredSize();
-        auto placed = place(*icon_, {0, 0}, {iconSize.x, math::Min(size.y, iconSize.y)});
-        if (!placed) {
-            return placed;
+        if (!largeIcon_) {
+            auto placed = place(*icon_, {0, 0}, {iconSize.x, math::Min(size.y, iconSize.y)});
+            if (!placed) {
+                return placed;
+            }
         }
 
         leftEnd = iconSize.x;

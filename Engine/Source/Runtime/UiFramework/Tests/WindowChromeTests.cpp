@@ -29,7 +29,7 @@ struct ChromeBench {
     // DPI 배율이다(창 루트 변환 — 창 좌표 = 물리 픽셀, 19.2절).
     float scale = 1.0f;
 
-    bool Build() noexcept {
+    bool Build(bool largeAppIcon = false) noexcept {
         auto madeChrome = SharedPtr<WindowChrome>::TryMake(allocator, allocator);
         auto madeBar = SharedPtr<WindowTitleBar>::TryMake(allocator, allocator);
         auto madeContent = SharedPtr<Frame>::TryMake(allocator, allocator);
@@ -55,6 +55,7 @@ struct ChromeBench {
 
         auto built = bar->Construct(
             {.title = title,
+             .largeAppIcon = largeAppIcon,
              .onMinimize = Delegate<void()>::CreateLambda([this]() noexcept { ++minimized; }),
              .onToggleMaximize = Delegate<void()>::CreateLambda([this]() noexcept { ++toggled; }),
              .onClose = Delegate<void()>::CreateLambda([this]() noexcept { ++closed; })});
@@ -114,6 +115,30 @@ TEST(UiFramework_WindowChromeLaysOutTitleBarAndBorder) {
     const auto maximized = bench.Bounds(*bench.content);
     CHECK(maximized.min.x == 0 && maximized.max == bench.window);
     CHECK(bench.bar->ControlButton(WindowButtonRole::Maximize)->IsMaximized());
+}
+
+// 큰 앱 아이콘은 25 높이의 제목 막대와 그 아래 내용의 첫 줄에 걸친다(UE "AppIcon" 45x45, 여백 5).
+// 내용 자리는 줄지 않고, 걸친 아래쪽을 눌러도 시스템 메뉴다.
+TEST(UiFramework_WindowChromeLargeAppIconSpansTabRow) {
+    ChromeBench bench;
+    REQUIRE(bench.Build(true));
+    const auto icon = bench.bar->LargeAppIcon();
+    REQUIRE(icon);
+    const auto bar = bench.Bounds(*bench.bar);
+    CHECK(bar.max.y - bar.min.y == WindowLargeIconBarHeight);
+    const auto bounds = bench.Bounds(*icon);
+    CHECK(bounds.min == bar.min);
+    CHECK(bounds.max.x - bounds.min.x == 55.0f && bounds.max.y - bounds.min.y == 55.0f);
+    CHECK(bench.Bounds(*bench.content).min == Vec2(bar.min.x, bar.max.y));
+    CHECK(bench.app.QueryWindowRegion({bar.min.x + 20, bar.max.y + 10}) ==
+          input::WindowRegion::SystemMenu);
+    // 팝업이 아니므로 아이콘 오른쪽 내용은 그대로 눌린다.
+    CHECK(bench.app.QueryWindowRegion({bar.min.x + WindowLargeIconTabInset, bar.max.y + 10}) ==
+          input::WindowRegion::Client);
+
+    ChromeBench small;
+    REQUIRE(small.Build());
+    CHECK(!small.bar->LargeAppIcon());
 }
 
 TEST(UiFramework_WindowChromeAnswersWindowRegions) {

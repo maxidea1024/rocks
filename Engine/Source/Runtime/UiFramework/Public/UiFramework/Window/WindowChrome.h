@@ -42,6 +42,7 @@ private:
     WindowStyle style_;
     SharedPtr<WindowTitleBar> titleBar_;
     SharedPtr<Element> content_;
+    SharedPtr<WindowAppIcon> largeIcon_;
     bool maximized_ = false;
     bool fullscreen_ = false;
 };

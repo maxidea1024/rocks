@@ -349,6 +349,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     }
 
     majorTabs.Value()->SetTextShaper(area.Value()->GetTextShaper());
+    majorTabs.Value()->SetTabWellInset(ui::WindowLargeIconTabInset);
     added = overlay.Value()->TryAddSlot(majorTabs.Value(), ShellContentLayer);
     if (added) {
         added = overlay.Value()->TryAddSlot(notificationArea.Value(), ShellNotificationLayer);

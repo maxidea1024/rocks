@@ -724,6 +724,20 @@ TEST(ToolElements_DockTabsShareOneWidth) {
     CHECK(math::IsNearlyEqual(wide->GetGeometry().size.x, Standard * 0.5f,
                               math::KindaSmallNumber<float>));
     CHECK(wide->GetGeometry().size.x == narrow->GetGeometry().size.x);
+
+    // 창의 앱 아이콘 몫을 비우면 첫 탭이 그만큼 뒤에서 시작하고, 모자란 줄은 남은 폭을 나눈다.
+    constexpr float Inset = 57;
+    area.Value()->SetTabWellInset(Inset);
+    REQUIRE(arrange(Standard * 4));
+    CHECK(wide->GetGeometry().size.x == Standard);
+    const auto moved = wide->GetGeometry().WindowBounds();
+    REQUIRE(moved);
+    CHECK(moved.Value().min.x == Inset);
+    REQUIRE(arrange(Inset + Standard + gap));
+    CHECK(math::IsNearlyEqual(wide->GetGeometry().size.x, Standard * 0.5f,
+                              math::KindaSmallNumber<float>));
+    area.Value()->SetTabWellInset(-1);
+    CHECK(area.Value()->TabWellInset() == 0);
 }
 
 // 지금 쓰는 탭은 모든 영역을 통틀어 하나다. 앞으로 가져오거나 묶음 안을 누르면 바뀌고, 메이저

@@ -1039,6 +1039,9 @@ WindowStyle MakeWindowStyle(const StyleMetrics& metrics) noexcept {
     window.appIcon = icons::RocksLogo;
     window.appIconSize = WindowAppIconSize;
     window.appIconPadding = {space.medium, space.small, space.medium, space.small};
+    window.largeAppIconSize = WindowLargeAppIconSize;
+    window.largeAppIconPadding = WindowLargeAppIconPadding;
+    window.largeIconBarHeight = WindowLargeIconBarHeight;
     window.background = StyleBrush::Color(ThemeSlot::Recessed);
     window.border = StyleBrush::RoundedBox(ThemeSlot::Recessed, metrics.radius.small,
                                            ThemeSlot::WindowBorder, WindowBorderThickness);

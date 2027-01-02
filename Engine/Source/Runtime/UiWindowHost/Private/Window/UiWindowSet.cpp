@@ -569,6 +569,7 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal,
     auto built = bar.Value()->Construct(
         {.title = Move(titleLabel),
          .leftContent = Move(menu),
+         .largeAppIcon = host.primary_ && largeAppIcon_,
          // 모달 창과 최소화·최대화를 허용하지 않는 창은 단추를 끈다(41.3절 — UE
          // SupportsMinimize·SupportsMaximize(false), SWindowTitleBar IsEnabled(HasMinimizeBox)).
          .canMinimize = !modal && window->IsMinimizable(),

@@ -85,6 +85,12 @@ public:
 
     // 주 창(첫 창)의 주 메뉴다. 주 창을 더하기 전에 부른다(비우면 메뉴 없이).
     void SetMainMenu(MainMenuFactory&& makeMenu) noexcept;
+    // 직접 그린 주 창의 앱 아이콘을 크게 그려 제목 막대와 내용의 첫 줄에 걸친다(UE "AppIcon" — 메뉴
+    // 막대와 메이저 탭 줄이 있는 창). 주 창을 더하기 전에 부른다. 내용의 첫 줄은 왼쪽
+    // WindowLargeIconTabInset을 비워야 한다(DockManager::SetTabWellInset).
+    void SetLargeAppIcon(bool large) noexcept {
+        largeAppIcon_ = large;
+    }
 
     // 백그라운드 갱신이다(33.13절): Step 맨 앞과 modal 루프 안 바로 그리기(크기 조절·OS 파일
     // 끌기) 앞에서 부르고, 참(비동기 작업이 남음)이면 Run의 유휴 대기 상한을
@@ -719,6 +725,7 @@ private:
     uint64 fontCultureFailedRevision_ = 0;
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
+    bool largeAppIcon_ = false;
     Delegate<bool()> backgroundUpdate_;
     // 글꼴 래스터 정책 공급자다(SetFontRasterPolicySource — 비면 FontText 정책을 바꾸지 않는다).
     Delegate<text::FontRasterPolicy()> fontRasterPolicy_;

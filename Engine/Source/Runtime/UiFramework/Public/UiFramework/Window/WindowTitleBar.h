@@ -35,6 +35,10 @@ public:
         // 앱 아이콘 오른쪽에 둘 내용이다(주 메뉴 막대 — UW7c).
         SharedPtr<Element> leftContent{};
         bool showAppIcon = true;
+        // 큰 앱 아이콘을 쓴다(UE SWindowTitleBar::SetAllowMenuBar). 아이콘은 막대 아래 줄까지
+        // 내려가므로 막대가 아니라 WindowChrome이 내용 위에 놓는다. 내용의 첫 줄은 왼쪽
+        // WindowLargeIconTabInset을 비워야 한다.
+        bool largeAppIcon = false;
         // 창이 최소화·최대화를 허용하는지다(UE HasMinimizeBox·HasMaximizeBox). 아니면 버튼을 끈다.
         bool canMinimize = true;
         bool canMaximize = true;
@@ -85,6 +89,11 @@ public:
     static float DesiredHeight(const WindowStyle& style, float titleHeight) noexcept;
     const SharedPtr<WindowControlButton>& ControlButton(WindowButtonRole role) const noexcept;
 
+    // 막대 밖(내용 위)에 놓아야 하는 큰 앱 아이콘이다(작은 아이콘이거나 없으면 null).
+    SharedPtr<WindowAppIcon> LargeAppIcon() const noexcept {
+        return largeIcon_ ? icon_ : SharedPtr<WindowAppIcon>{};
+    }
+
     input::WindowRegion GetWindowRegion() const noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     Vec2 ComputeDesiredSize(float) const noexcept override;
@@ -101,6 +110,7 @@ private:
     Allocator& allocator_;
     WindowStyle style_;
     SharedPtr<WindowAppIcon> icon_;
+    bool largeIcon_ = false;
     SharedPtr<Element> left_;
     SharedPtr<TextLabel> title_;
     SharedPtr<WindowControlButton> buttons_[3];

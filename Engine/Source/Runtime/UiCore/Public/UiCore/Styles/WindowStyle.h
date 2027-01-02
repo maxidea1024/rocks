@@ -26,6 +26,11 @@ struct WindowStyle {
     VectorImageKey appIcon{};
     Vec2 appIconSize{};
     Vec4 appIconPadding{};
+    // 메뉴 막대와 메이저 탭이 있는 창의 큰 앱 아이콘이다(UE "AppIcon" — 제목 막대와 그 아래 탭 줄에
+    // 걸친다). 그런 창의 제목 막대 높이는 largeIconBarHeight 이상이다.
+    Vec2 largeAppIconSize{};
+    Vec4 largeAppIconPadding{};
+    float largeIconBarHeight = 0.0f;
     StyleBrush background{};
     StyleBrush border{};
     StyleBrush outline{};

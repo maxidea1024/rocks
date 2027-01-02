@@ -3,8 +3,9 @@
 
 namespace rocks::ui {
 
-WindowAppIcon::WindowAppIcon(Allocator& allocator, const WindowStyle& style) noexcept
-    : Element(allocator), style_(style) {
+WindowAppIcon::WindowAppIcon(Allocator& allocator, const WindowStyle& style, bool large) noexcept
+    : Element(allocator), style_(style), size_(large ? style.largeAppIconSize : style.appIconSize),
+      padding_(large ? style.largeAppIconPadding : style.appIconPadding) {
 }
 
 input::WindowRegion WindowAppIcon::GetWindowRegion() const noexcept {
@@ -12,19 +13,15 @@ input::WindowRegion WindowAppIcon::GetWindowRegion() const noexcept {
 }
 
 Vec2 WindowAppIcon::ComputeDesiredSize(float) const noexcept {
-    const Vec4 padding = style_.appIconPadding;
-    return {style_.appIconSize.x + padding.x + padding.z,
-            style_.appIconSize.y + padding.y + padding.w};
+    return {size_.x + padding_.x + padding_.z, size_.y + padding_.y + padding_.w};
 }
 
 Result<void> WindowAppIcon::OnPaint(PaintList& list, int32 layer) const noexcept {
-    const Vec4 padding = style_.appIconPadding;
-    const auto icon =
-        GetGeometry().MakeChild(style_.appIconSize, {1, 0, 0, 1, padding.x, padding.y}, {}, {});
+    const auto icon = GetGeometry().MakeChild(size_, {1, 0, 0, 1, padding_.x, padding_.y}, {}, {});
     const LinearColor base = list.ForegroundColor();
     const LinearColor ink{base.r * iconTint_.r, base.g * iconTint_.g, base.b * iconTint_.b,
                           base.a * iconTint_.a};
-    return list.TryAddBrush(icon, Brush::Vector(style_.appIcon, style_.appIconSize), ink, layer);
+    return list.TryAddBrush(icon, Brush::Vector(style_.appIcon, size_), ink, layer);
 }
 
 void WindowAppIcon::SetIconTint(LinearColor tint) noexcept {

@@ -207,6 +207,14 @@ Vec2 DockManager::MeasureNode(SlotHandle handle) const noexcept {
                                          : Vec2(math::Max(a.x, b.x), a.y + Divider + b.y);
 }
 
+void DockManager::SetTabWellInset(float inset) noexcept {
+    const float next = math::IsFinite(inset) ? math::Max(inset, 0.0f) : 0.0f;
+    if (next != tabWellInset_) {
+        tabWellInset_ = next;
+        InvalidateLayout();
+    }
+}
+
 float DockManager::TabHeight() const noexcept {
     float height = 0;
     for (const auto& tab : tabs_) {
@@ -304,9 +312,11 @@ Result<void> DockManager::ArrangeNode(SlotHandle handle, Vec2 origin, Vec2 size)
         // SDockingTabWell::ComputeChildSize). 이름을 숨긴 탭은 늘 제 폭이다.
         const float gap = TabGap();
         const auto count = static_cast<float>(node.tabs.Size());
+        const bool isFirst = origin == contentBounds_.min;
+        const float inset = isFirst ? math::Min(tabWellInset_, size.x) : 0.0f;
         const float shared =
-            math::Clamp((size.x + gap) / count - gap, 0.0f, tabStyle_.maxTabSize.x);
-        float x = origin.x;
+            math::Clamp((size.x - inset + gap) / count - gap, 0.0f, tabStyle_.maxTabSize.x);
+        float x = origin.x + inset;
         for (usize i : node.tabs) {
             auto& tab = tabs_[i];
             const bool nameHidden = StaticElementCast<DockTabHeader>(*tab.header).IsNameHidden();

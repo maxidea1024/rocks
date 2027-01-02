@@ -237,6 +237,9 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultWindowStyle().borderPadding == WindowBorderPadding);
     CHECK(DefaultWindowStyle().appIconPadding == WindowAppIconPadding);
     CHECK(DefaultWindowStyle().titlePadding == WindowTitlePadding);
+    CHECK(DefaultWindowStyle().largeAppIconSize == Vec2(45, 45));
+    CHECK(DefaultWindowStyle().largeAppIconPadding == Vec4(5, 5, 5, 5));
+    CHECK(WindowLargeIconTabInset == 57.0f);
     CHECK(DefaultEditableTextBoxStyle().padding == EditableTextBoxPadding);
     CHECK(DefaultToolTipStyle().shortcutPadding == ToolTipShortcutPadding);
     CHECK(DefaultDockTabStyle().tabPadding == Vec4(4, 3, 10, 4));

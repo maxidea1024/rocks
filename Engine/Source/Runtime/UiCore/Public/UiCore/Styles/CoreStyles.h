@@ -387,6 +387,12 @@ inline constexpr Vec4 WindowBorderPadding{3.0f, 3.0f, 3.0f, 3.0f};
 inline constexpr Vec4 WindowTitlePadding{5.0f, 2.0f, 5.0f, 2.0f};
 inline constexpr Vec2 WindowAppIconSize{20.0f, 20.0f};
 inline constexpr Vec4 WindowAppIconPadding{8.0f, 4.0f, 8.0f, 4.0f};
+// 큰 앱 아이콘이다(UE "AppIcon" 45x45, 여백 5 — StarshipCoreStyle.cpp 283–284행). 제목 막대는
+// 25이고 그 아래 메이저 탭 줄이 아이콘 폭 + 12에서 시작한다(SDockingTabStack.cpp 980–987행).
+inline constexpr Vec2 WindowLargeAppIconSize{45.0f, 45.0f};
+inline constexpr Vec4 WindowLargeAppIconPadding{5.0f, 5.0f, 5.0f, 5.0f};
+inline constexpr float WindowLargeIconBarHeight = 25.0f;
+inline constexpr float WindowLargeIconTabInset = WindowLargeAppIconSize.x + 12.0f;
 // 비활성 창의 제목·앱 아이콘 불투명도다(UE FWidgetStyle::SubdueAmount 0.6 — WidgetStyle.cpp 11행).
 // UE Starship은 활성·비활성 제목 brush가 둘 다 없어 차이가 없다 — 어느 창이 활성인지 보이게 하는
 // Rocks 개선이다.

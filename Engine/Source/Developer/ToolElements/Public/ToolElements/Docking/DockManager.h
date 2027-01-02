@@ -147,6 +147,17 @@ public:
     Result<void> RegisterSpawner(StringView id, const Text& displayName, StringView group,
                                  DockRole role, bool listed, bool closable,
                                  DockTabSpawner&& spawn) noexcept;
+    // 첫 탭 앞을 비우는 폭이다(기본 0 — UE ReserveSpaceForWindowChrome). 창의 큰 앱 아이콘이 탭
+    // 줄에 걸치는 메이저 탭 영역이 쓴다. 왼쪽 위 묶음에만 든다. 음수나 유한하지 않은 값은 0으로
+    // 본다.
+    //
+    // 사용 예:
+    //   majors.SetTabWellInset(WindowLargeIconTabInset);
+    void SetTabWellInset(float inset) noexcept;
+    float TabWellInset() const noexcept {
+        return tabWellInset_;
+    }
+
     // 탭 이름 앞과 사이드바 단추에 그리는 16×16 아이콘을 정한다(UE FTabSpawnerEntry::SetIcon). 빈
     // 키면 없앤다. 등록한 뒤 언제든 부르고, 다시 열거나 옮겨도 남는다.
     //
@@ -602,6 +613,7 @@ private:
     float TabHeight() const noexcept;
     // 탭 사이 간격이다.
     float TabGap() const noexcept;
+    float tabWellInset_ = 0;
     usize SubtreeDepth(SlotHandle node) const noexcept;
     bool LocalPoint(Vec2 window, Vec2& local) const noexcept;
     SlotHandle FindSplitter(Vec2 local) const noexcept;
