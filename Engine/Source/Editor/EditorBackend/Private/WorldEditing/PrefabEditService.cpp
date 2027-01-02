@@ -54,9 +54,9 @@ EditWrite WritePrefabRevert(void* user, ObjectHandle object, uint32 index) noexc
 
 } // namespace
 
-Result<UniquePtr<PrefabEditService>> PrefabEditService::Create(Allocator& allocator,
-                                                               PrefabSubsystem& subsystem,
-                                                               WorldDocument& document) noexcept {
+Result<UniquePtr<PrefabEditService>>
+PrefabEditService::Create(Allocator& allocator, PrefabSubsystem& subsystem, WorldDocument& document,
+                          const EditorPackageSet& packages) noexcept {
     using Out = UniquePtr<PrefabEditService>;
     if (subsystem.Prefabs() == nullptr || subsystem.Placements() == nullptr) {
         return Result<Out>::Failure(ErrorCode::NotReady);
@@ -76,6 +76,13 @@ Result<UniquePtr<PrefabEditService>> PrefabEditService::Create(Allocator& alloca
     }
 
     made.Value()->sync_ = Move(sync.Value());
+    auto rebase = UniquePtr<detail::PlacedPrefabRebase>::TryMake(
+        allocator, allocator, *subsystem.Placements(), *made.Value()->sync_, document, packages);
+    if (!rebase) {
+        return Result<Out>::Failure(rebase.Error());
+    }
+
+    made.Value()->rebase_ = Move(rebase.Value());
     // 마지막에 건다. 문서가 먼저 사라지므로 떼지 않는다.
     if (auto started = made.Value()->recorder_.Start(document.Editing().Observers()); !started) {
         return Result<Out>::Failure(started.Error());

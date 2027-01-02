@@ -12,8 +12,8 @@
 
 // PU11a1 컬렉션 컴파일 시험이다(Docs/Design/Plume/12-GameplayIntegration/
 // 12.11-Pu11a1CollectionCompile.ko.md 12.11.12절): 결합 규칙 3a(찾음·매개변수 없음·타입 다름·못
-// 찾음 넷·찾기 null·대소문자), 시스템 단계 uniform, 코드 노드의 NPC. 낱말, 컴파일 키의 "읽는
-// 컬렉션" 항목.
+// 찾음 넷·찾기 null·대소문자), 시스템 단계 인스턴스 매개변수(PU11a2 — 12.12.10절), 코드 노드의
+// NPC. 낱말, 컴파일 키의 "읽는 컬렉션" 항목.
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -32,6 +32,23 @@ bool CollectionSourceIs(const PlumeCompiledScript& script, StringView name,
         if (script.uniforms[uniform].name.View() == name) {
             const PlumeUniformSource& source = script.uniformSources[uniform];
             return source.kind == kind && source.index == index && source.emitter == emitter;
+        }
+    }
+
+    return false;
+}
+
+// script의 인스턴스 매개변수 name 근원이 {kind, index}인가.
+bool CollectionParameterSourceIs(const PlumeCompiledScript& script, StringView name,
+                                 PlumeUniformSourceKind kind, int32 index) noexcept {
+    if (script.parameterSources.Size() != script.parameters.Size()) {
+        return false;
+    }
+
+    for (usize parameter = 0; parameter < script.parameters.Size(); ++parameter) {
+        if (script.parameters[parameter].name.View() == name) {
+            const PlumeUniformSource& source = script.parameterSources[parameter];
+            return source.kind == kind && source.index == index;
         }
     }
 
@@ -92,7 +109,7 @@ PlumeCompiledSystem CollectionCompile(ScriptEnv& env, std::initializer_list<Syst
 TEST(PlumeCompiler_SystemCollectionUniformSources) {
     // NPC.Wind.Speed(입자 갱신·시스템 생성)와 NPC.wind.DIR(대소문자만 다름)은 컬렉션 근원이다.
     // 컬렉션 표에는 읽은 컬렉션 하나, 매개변수 표에는 읽은 둘만(컬렉션 철자) 있고 읽지 않은
-    // NPC.Wind.Gust는 없다. 시스템 단계 읽기는 인스턴스 매개변수가 아니라 uniform이다.
+    // NPC.Wind.Gust는 없다. 시스템 단계 읽기는 uniform이 아니라 인스턴스 매개변수다(PUD539).
     ScriptEnv env;
     const PlumeUserParameterDecl wind[] = {{env.Intern("NPC.Wind.Speed"), PlumeTypes::Float},
                                            {env.Intern("NPC.Wind.Dir"), PlumeTypes::Vec3},
@@ -120,18 +137,20 @@ TEST(PlumeCompiler_SystemCollectionUniformSources) {
     CHECK(CollectionParameterIndex(compiled, "NPC.Wind.Gust") < 0);
 
     using Kind = PlumeUniformSourceKind;
-    CHECK(CollectionSourceIs(compiled.systemSpawn, "NPC.Wind.Speed", Kind::Collection, speed, -1));
-    CHECK(compiled.systemSpawn.parameters.IsEmpty() ||
-          compiled.systemSpawn.parameters[0].name.View() != "NPC.Wind.Speed");
+    CHECK(CollectionParameterSourceIs(compiled.systemSpawn, "NPC.Wind.Speed", Kind::Collection,
+                                      speed));
+    for (const PlumeCompiledUniform& uniform : compiled.systemSpawn.uniforms) {
+        CHECK(uniform.name.View() != "NPC.Wind.Speed");
+    }
     const PlumeCompiledEmitter& a = compiled.emitters[0];
     CHECK(CollectionSourceIs(a.particleUpdate, "NPC.Wind.Speed", Kind::Collection, speed, 0));
     CHECK(CollectionSourceIs(a.particleUpdate, "NPC.wind.DIR", Kind::Collection, dir, 0));
 }
 
 TEST(PlumeCompiler_SystemCollectionFormatRoundTrip) {
-    // 형식 15 왕복(12.11.7절): 컬렉션 표(asset·컬렉션 철자 namespace)와 매개변수 표(형식 순회
-    // 차례 — 시스템 생성이 먼저 읽은 NPC.Wind.Speed가 0)가 읽히고, uniform 근원은 Collection과 그
-    // 번호다. 읽지 않은 컬렉션 매개변수는 표에 없다.
+    // 형식 16 왕복(12.11.7·12.12.10절): 컬렉션 표(asset·컬렉션 철자 namespace)와 매개변수 표(형식
+    // 순회 차례 — 시스템 생성 인스턴스 매개변수가 먼저 읽은 NPC.Wind.Speed가 0)가 읽히고, 입자
+    // uniform·시스템 매개변수 근원은 Collection과 그 번호다. 읽지 않은 컬렉션 매개변수는 표에 없다.
     ScriptEnv env;
     const PlumeUserParameterDecl wind[] = {{env.Intern("NPC.Wind.Dir"), PlumeTypes::Vec3},
                                            {env.Intern("NPC.Wind.Speed"), PlumeTypes::Float},
@@ -165,7 +184,14 @@ TEST(PlumeCompiler_SystemCollectionFormatRoundTrip) {
 
         return nullptr;
     };
-    const PlumeUniformSource* probe = sourceOf(data.systemSpawn, "NPC.Wind.Speed");
+    CHECK(sourceOf(data.systemSpawn, "NPC.Wind.Speed") == nullptr);
+    const PlumeUniformSource* probe = nullptr;
+    for (const PlumeCompiledParameterData& parameter : data.systemSpawn.parameters) {
+        if (parameter.name.View() == "NPC.Wind.Speed") {
+            probe = &parameter.source;
+        }
+    }
+
     REQUIRE(probe != nullptr);
     CHECK(probe->kind == PlumeUniformSourceKind::Collection);
     CHECK(probe->index == 0);

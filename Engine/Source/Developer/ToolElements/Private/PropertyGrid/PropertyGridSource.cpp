@@ -79,6 +79,9 @@ void PropertyGridSource::OnCopyCategory(uint64) noexcept {
 void PropertyGridSource::OnPasteCategory(uint64) noexcept {
 }
 
+void PropertyGridSource::OnRowFocusLeft(uint64) noexcept {
+}
+
 void PropertyGridSource::CustomMenuItems(uint64, MenuBuilder&) noexcept {
 }
 
