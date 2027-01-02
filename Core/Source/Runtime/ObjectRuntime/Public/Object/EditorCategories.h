@@ -34,7 +34,9 @@ struct MergedTypeCategories {
 //   - autoExpand·autoCollapse = own 목록에서 반대 own 목록 항목을 빼고, 부모 반대 목록에서도 own
 //     항목을 뺀 뒤 부모 목록을 뒤에 붙인다.
 //   - prioritize = own이 비었을 때만 부모 목록.
-//   - NotPlaceable은 상속하고 HiddenInPicker·표시 문자열은 상속하지 않는다.
+//   - NotPlaceable·CollapseCategories는 상속하고 HiddenInPicker·표시 문자열은 상속하지 않는다.
+//     C++ 클래스는 CollapseCategories를 상속하지 않는다(MetaCompiler). 이 함수는 스크립트 클래스의
+//     병합이라 UE CLASS_ScriptInherit처럼 잇는다.
 //   - hiddenFields·multiLineFields(2.12절)는 parent 값을 그대로 쓴다. Sparks는 이 지정자를
 //     받지 않는다. out은 parent 배열을 빌리므로 parent가 out보다 오래 살아야 한다. own에 두 목록이
 //     있으면 InvalidArgument다.

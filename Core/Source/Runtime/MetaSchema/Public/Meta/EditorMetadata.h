@@ -46,10 +46,11 @@ enum class FieldEditFlags : uint32 {
     RebuildOnChange = 1u << 13,
     ExclusiveMin = 1u << 14,
     ExclusiveMax = 1u << 15,
+    Instanced = 1u << 16,
 };
 
 // 알려진 FieldEditFlags 비트 전체다(등록이 모르는 비트를 거부한다).
-inline constexpr uint32 KnownFieldEditFlags = (1u << 16) - 1;
+inline constexpr uint32 KnownFieldEditFlags = (1u << 17) - 1;
 
 constexpr bool HasFlag(uint32 flags, FieldEditFlags flag) noexcept {
     return (flags & static_cast<uint32>(flag)) != 0;
@@ -60,9 +61,10 @@ enum class TypeEditFlags : uint32 {
     None = 0,
     HiddenInPicker = 1u << 0,
     NotPlaceable = 1u << 1,
+    CollapseCategories = 1u << 2,
 };
 
-inline constexpr uint32 KnownTypeEditFlags = (1u << 2) - 1;
+inline constexpr uint32 KnownTypeEditFlags = (1u << 3) - 1;
 
 constexpr bool HasFlag(uint32 flags, TypeEditFlags flag) noexcept {
     return (flags & static_cast<uint32>(flag)) != 0;

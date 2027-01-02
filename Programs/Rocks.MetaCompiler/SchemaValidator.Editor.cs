@@ -471,6 +471,14 @@ internal static partial class SchemaValidator
             throw new MetadataException($"{where}: NoClear applies only to reference, SoftEntityId, AssetId and InstancedStruct fields", "RMC3408").At(field.Site);
         }
 
+        // 안쪽 객체를 만들어 담는 필드다(EditorMetadata 2.6절). 에셋은 패키지마다 하나라 안쪽에 만들 수 없고, 선언 subobject는 타입이 만든다.
+        if (editor.HasFlag("Instanced") &&
+            (target != "ObjectReference" || field.Spec.Subobject || (field.Reference is string held && IsEditorTypeA(held, "rocks::Asset", tryFind))))
+        {
+            throw new MetadataException($"{where}: Instanced applies only to strong object reference fields whose type is not an asset and that are not declared subobjects", "RMC3408",
+                "The editor creates an object of the picked class inside the object that owns the field (Docs/Design/EditorMetadata section 2.6).").At(field.Site);
+        }
+
         if (editor.Options.Length == 0)
         {
             return;

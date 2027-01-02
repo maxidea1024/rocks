@@ -108,6 +108,8 @@ internal sealed record TypeEditorSpec
 
     public bool NotPlaceable { get; init; }
 
+    public bool CollapseCategories { get; init; }
+
     // 하위 클래스 필드 숨김·여러 줄(EditorMetadata 2.12절)이다. 세 목록은 선언이 쓴 필드 도구 이름(병합하지 않는다)이고, HiddenFields·
     // MultiLineFields는 SchemaValidator가 부모와 병합해 EffectiveEditor에만 채우는 필드 안정 ID(Guid 문자열 — descriptor와 같은 철자)다.
     public IReadOnlyList<string> HideFields { get; init; } = [];
@@ -122,7 +124,7 @@ internal sealed record TypeEditorSpec
 
     public bool IsEmpty => DisplayName.Length == 0 && Category.Length == 0 && Help.Length == 0 && HideCategories.Count == 0 &&
         ShowCategories.Count == 0 && AutoExpandCategories.Count == 0 && AutoCollapseCategories.Count == 0 && PrioritizeCategories.Count == 0 &&
-        !HiddenInPicker && !NotPlaceable && HideFields.Count == 0 && ShowFields.Count == 0 && MultiLineFields.Count == 0 &&
+        !HiddenInPicker && !NotPlaceable && !CollapseCategories && HideFields.Count == 0 && ShowFields.Count == 0 && MultiLineFields.Count == 0 &&
         HiddenFieldIds.Count == 0 && MultiLineFieldIds.Count == 0;
 
     public bool Equals(TypeEditorSpec? other) =>
@@ -130,6 +132,7 @@ internal sealed record TypeEditorSpec
         HideCategories.SequenceEqual(other.HideCategories) && ShowCategories.SequenceEqual(other.ShowCategories) &&
         AutoExpandCategories.SequenceEqual(other.AutoExpandCategories) && AutoCollapseCategories.SequenceEqual(other.AutoCollapseCategories) &&
         PrioritizeCategories.SequenceEqual(other.PrioritizeCategories) && HiddenInPicker == other.HiddenInPicker && NotPlaceable == other.NotPlaceable &&
+        CollapseCategories == other.CollapseCategories &&
         HideFields.SequenceEqual(other.HideFields) && ShowFields.SequenceEqual(other.ShowFields) && MultiLineFields.SequenceEqual(other.MultiLineFields) &&
         HiddenFieldIds.SequenceEqual(other.HiddenFieldIds) && MultiLineFieldIds.SequenceEqual(other.MultiLineFieldIds);
 
@@ -137,7 +140,7 @@ internal sealed record TypeEditorSpec
 
     // 부모(병합된 값 — 뿌리 클래스는 None)와 병합한 값이다(UE UhtClass.cs MergeCategories·MergeShowCategories·PrioritizeCategories —
     // EditorMetadata 2.9절). 지울 때 남은 항목 순서는 유지하고 합친 목록은 중복 없이 처음 나온 순서다(UE는 이전 UHT 호환으로 중복을 남긴다 —
-    // Rocks는 보임 하나가 숨김을 푼다). 표시 문자열과 HiddenInPicker는 상속하지 않고 NotPlaceable은 상속한다. 숨김에도 없고 상위 경로도 숨겨지지
+    // Rocks는 보임 하나가 숨김을 푼다). 표시 문자열과 HiddenInPicker·CollapseCategories는 상속하지 않고 NotPlaceable은 상속한다. 숨김에도 없고 상위 경로도 숨겨지지
     // 않아 아무것도 다시 보이지 않는 보임 항목은 dropped에 담는다(UE는 조용히 버린다 — Rocks는 오류다).
     public TypeEditorSpec MergeWith(TypeEditorSpec parent) => MergeWith(parent, out _);
 
@@ -282,6 +285,7 @@ internal static class EditorSpecifiers
             PrioritizeCategories = List("PrioritizeCategories"),
             HiddenInPicker = flags.Contains("HiddenInPicker"),
             NotPlaceable = flags.Contains("NotPlaceable"),
+            CollapseCategories = flags.Contains("CollapseCategories"),
             HideFields = FieldList("HideFields"),
             ShowFields = FieldList("ShowFields"),
             MultiLineFields = FieldList("MultiLineFields"),
@@ -324,12 +328,12 @@ internal static class EditorSpecifiers
     // 런타임 FieldEditFlags 순서의 플래그 지정자다(Meta/EditorMetadata.h — 비트 = 목록 위치). Edit·DisplayOnly는 노출이고 비트가 아니다.
     public static readonly string[] FlagBits =
         ["Advanced", "InlineToggle", "NoInlineToggle", "MultiLine", "FixedUnits", "NoClear", "AllowAbstract", "FixedSize", "FixedOrder",
-         "NoDuplicate", "FlattenStruct", "NoAlpha", "NoReset", "RebuildOnChange", "ExclusiveMin", "ExclusiveMax"];
+         "NoDuplicate", "FlattenStruct", "NoAlpha", "NoReset", "RebuildOnChange", "ExclusiveMin", "ExclusiveMax", "Instanced"];
 
     // 받는 플래그다.
     private static readonly string[] AcceptedFlags =
         ["Advanced", "InlineToggle", "NoInlineToggle", "MultiLine", "FixedUnits", "NoClear", "AllowAbstract", "FixedSize", "FixedOrder", "NoDuplicate", "FlattenStruct", "NoAlpha",
-         "NoReset", "RebuildOnChange", "ExclusiveMin", "ExclusiveMax"];
+         "NoReset", "RebuildOnChange", "ExclusiveMin", "ExclusiveMax", "Instanced"];
 
     private static readonly string[] TextKeys =
         ["EditScope", "Help", "Units", "ElementTitle", "DisplayAfter", "AllowedTypes", "ExcludedTypes", "MustImplement", "Options", "EnableIf",

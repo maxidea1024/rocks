@@ -1,6 +1,6 @@
 # 편집 메타데이터(CU1)
 
-기준일: 2026-12-30 · 개정 29 · 상태: **설계 확정**(교차 검증 반영)
+기준일: 2027-01-03 · 개정 30 · 상태: **설계 확정**(교차 검증 반영)
 
 리플렉션 필드·타입이 Inspector(디테일 패널)·프로젝트 설정·선택 목록에 어떻게 보이고 편집되는지를 정하는 데이터다. UiToolkit [7장](../UiToolkit/07-CorePrerequisites.ko.md) CU1과 7.3절(편집 위치·도움말·타입 표시·분류 계층·타입 단위 지정자)의 세부 설계이고, Strata [SP-RF3](../RocksStrata/08-Prerequisites.ko.md)의 내용이다. 소비처는 Strata Inspector(ST6 — UiToolkit 35장 PropertyGrid에 원본 서술을 넘긴다), UiDemo 프로젝트 설정 창, 클래스·자산 선택 목록, Sparks 언어 서버다.
 
@@ -74,3 +74,4 @@ UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f09
 | 27 | 2026-12-23 | 3.6절(지형 TN7b3): `InlineToggle` bool을 보이는 필드가 따로 있으면 같은 bool을 읽는 필드에 `NoInlineToggle`을 쓸 수 있다(UE `HideEditConditionToggle`). RMC3413은 보이는 필드가 하나도 없을 때만 난다 |
 | 28 | 2026-12-29 | 5.32절(Plume PU8g4a): SkeletalMesh `samplingRegions`, SkeletalMeshSourceLod `supportUniformlyDistributedSampling`(UE 조건 `bAllowCPUAccess`는 없음 — PUD364), SkeletalMeshSamplingRegion·MaterialFilter·BoneFilter 표를 더하고 "Rocks에 없는 UE 필드"에서 `SamplingInfo`·`bSupportUniformlyDistributedSampling`을 뺌 |
 | 29 | 2026-12-30 | 4.4절 `CheckEditDefaults`: Registry 컨테이너를 담은 struct(처음은 Font의 `FallbackFontDesc`·`CompositeFontDesc`)의 수 멤버를 값 자리 풀기로 읽는다. 전에는 경로 읽기가 Unsupported라 범위 안 기본값도 위반으로 나왔다. 시험 fixture `EditorMetaReferenceEntry` |
+| 30 | 2027-01-03 | 2.6절 `Instanced`, 2.9절 `CollapseCategories`(RocksStrata 64장 IO1). 2.10절 미룸 표에서 `Instanced`를 뺌 |

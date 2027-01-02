@@ -29,6 +29,7 @@ enum class FieldEditFlags : uint32 {
     RebuildOnChange = 1 << 13,// 값이 바뀌면 Inspector가 행 구조를 다시 짓는다(UE ForceRebuildProperty)
     ExclusiveMin = 1 << 14,   // Min 끝을 뺀다(2.3절)
     ExclusiveMax = 1 << 15,
+    Instanced = 1 << 16,      // 안쪽 객체를 만들어 담는 참조(UE Instanced — 2.6절)
 };
 
 // 숫자 한정자 값이다. 필드 값 형식에 맞는 종류만 쓴다(정수 필드 Int·UInt, 실수 필드 Float).
@@ -67,7 +68,7 @@ struct TypeEditorMeta {
     // ';'로 이은 정규 범주 경로 목록(UiToolkit 7.3 (e))이다.
     Span<const char> hideCategories{}, showCategories{}, autoExpandCategories{},
         autoCollapseCategories{}, prioritizeCategories{};
-    uint32 flags = 0;  // TypeEditFlags: HiddenInPicker, NotPlaceable
+    uint32 flags = 0;  // TypeEditFlags: HiddenInPicker, NotPlaceable, CollapseCategories
     // 자기 선언 필드 중 편집 블록이 있는 필드의 ID를 선언 순서로 둔다(개정 16). 상속하지
     // 않는다 — 표시 순서(2.2절)는 소비자가 조상부터 이어 만든다. 비면 순서 정보가 없다.
     Span<const Guid> fieldOrder{};

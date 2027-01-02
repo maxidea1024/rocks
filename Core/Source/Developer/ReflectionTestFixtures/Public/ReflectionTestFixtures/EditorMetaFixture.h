@@ -46,7 +46,7 @@ struct EditorMetaEntry {
 ROCKS_CLASS(DisplayName = "Editor Meta Holder", Category = "Fixtures|Editor",
             Help = "Holds every editor specifier.", HideCategories = "Hidden;Base|Inner",
             AutoExpandCategories = "Tuning", AutoCollapseCategories = "Lists",
-            PrioritizeCategories = "Tuning", HiddenInPicker)
+            PrioritizeCategories = "Tuning", HiddenInPicker, CollapseCategories)
 class EditorMetaHolder : public Object {
     ROCKS_GENERATED_BODY()
 
@@ -95,7 +95,7 @@ public:
     ROCKS_PROPERTY(DisplayOnly, Category = "Lists", Units = "Bytes", FixedUnits) uint32 bytes = 0;
     ROCKS_PROPERTY() int32 hidden = 0;
     ROCKS_PROPERTY(Edit, Category = "Refs",
-                   AllowedTypes = "rocks::reflection_fixture::EditorMetaHolder", NoClear)
+                   AllowedTypes = "rocks::reflection_fixture::EditorMetaHolder", NoClear, Instanced)
     ObjectRef<Object> link;
     ROCKS_PROPERTY(Edit, Category = "Refs", AllowAbstract,
                    MustImplement = "rocks::reflection_fixture::IFixtureMarked")

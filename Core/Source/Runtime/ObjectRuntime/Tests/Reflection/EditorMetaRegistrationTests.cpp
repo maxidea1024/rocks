@@ -621,6 +621,7 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
         REQUIRE(link->allowedTypes.Size() == 1);
         CHECK(link->allowedTypes[0] == GeneratedType<EditorMetaHolder>::Id());
         CHECK(HasFlag(link->flags, FieldEditFlags::NoClear));
+        CHECK(HasFlag(link->flags, FieldEditFlags::Instanced));
         const FieldEditorMeta* kind = field("kind").editor;
         REQUIRE(kind != nullptr);
         CHECK(HasFlag(kind->flags, FieldEditFlags::AllowAbstract));

@@ -92,6 +92,11 @@ internal static class ModuleDescriptor
             json.WriteStringValue("NotPlaceable");
         }
 
+        if (editor.CollapseCategories)
+        {
+            json.WriteStringValue("CollapseCategories");
+        }
+
         json.WriteEndArray();
         foreach ((string key, IReadOnlyList<string> ids) in new[] { ("hiddenFields", editor.HiddenFieldIds), ("multiLineFields", editor.MultiLineFieldIds) })
         {
@@ -134,7 +139,7 @@ internal static class ModuleDescriptor
         foreach (JsonElement flag in element.GetProperty("flags").EnumerateArray())
         {
             string value = flag.GetString() ?? throw invalid("editor.flags");
-            if (value is not ("HiddenInPicker" or "NotPlaceable") || !flags.Add(value))
+            if (value is not ("HiddenInPicker" or "NotPlaceable" or "CollapseCategories") || !flags.Add(value))
             {
                 throw invalid("editor.flags");
             }
@@ -161,6 +166,7 @@ internal static class ModuleDescriptor
             PrioritizeCategories = List("prioritizeCategories"),
             HiddenInPicker = flags.Contains("HiddenInPicker"),
             NotPlaceable = flags.Contains("NotPlaceable"),
+            CollapseCategories = flags.Contains("CollapseCategories"),
             HiddenFieldIds = Ids("hiddenFields"),
             MultiLineFieldIds = Ids("multiLineFields"),
         };

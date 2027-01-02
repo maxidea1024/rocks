@@ -100,6 +100,8 @@ UE `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`GetK
 - 필드의 기대 타입과 관계가 없는 타입(기대 타입의 파생도 조상도 아닌 클래스)은 오류다.
 - `MetaClass`(38회)는 Rocks `ClassRef<Base>`의 기대 타입이 이미 맡는다(별도 지정자 없음).
 
+**`Instanced`**(UE `Instanced`·`EditInline`)는 고른 클래스의 객체를 그 필드를 가진 객체 안에 만들어 담는다. Inspector가 클래스 콤보와 그 객체의 속성 행을 보인다([RocksStrata 64장](../RocksStrata/64-InlineObjects.ko.md)). 강한 객체 참조(`ObjectRef`, `ObjectRefArray`, Map 값, struct 멤버)에만 쓴다. 에셋 타입과 선언 subobject(`Subobject`)에는 쓸 수 없다(RMC3408).
+
 ### 2.7 컨테이너
 
 | Rocks | UE 5.8 | 의미 |
@@ -121,18 +123,18 @@ UE `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`GetK
 
 ### 2.9 타입 단위
 
-UiToolkit 7.3 (c)·(e) 그대로다: CLASS·STRUCT·ENUM의 `DisplayName`·`Category`·`Help`, CLASS의 `HideCategories`·`ShowCategories`·`AutoExpandCategories`·`AutoCollapseCategories`·`PrioritizeCategories`(UE 병합 규칙 `Types/UhtClass.cs:919-941, 1349-1380`), `HiddenInPicker`(UE `HideDropdown`), `NotPlaceable`(WorldOnly 클래스, 상속). 상속하지 않는 것: `DisplayName`·`Category`·`Help`.
+UiToolkit 7.3 (c)·(e) 그대로다: CLASS·STRUCT·ENUM의 `DisplayName`·`Category`·`Help`, CLASS의 `HideCategories`·`ShowCategories`·`AutoExpandCategories`·`AutoCollapseCategories`·`PrioritizeCategories`(UE 병합 규칙 `Types/UhtClass.cs:919-941, 1349-1380`), `HiddenInPicker`(UE `HideDropdown`), `CollapseCategories`(UE와 같다 — 안쪽 객체의 속성을 범주로 묶지 않음), `NotPlaceable`(WorldOnly 클래스, 상속). 상속하지 않는 것: `DisplayName`·`Category`·`Help`.
 
 CU1d 구현 결정:
 
 - **값 형식:** 범주 목록은 `;`로 이은 범주 경로(1.2절 범주 문법 — 빈 항목·중복 항목 오류), 전체 `MaxCategoryListBytes`(1024) 이하다. 위반은 RMC3418이다. `DisplayName`·`Help`는 1.2절 표시 문자열(RMC3404), `Category`는 범주 경로(RMC3405)다.
-- **위치:** 범주 목록 다섯과 `HiddenInPicker`·`NotPlaceable`은 CLASS만 받는다(STRUCT·ENUM에 쓰면 모르는 지정자 오류 RMC2000 — 지정자 표에 없다). `NotPlaceable`은 실효 WorldOnly(상속 포함) 클래스만이다(RMC3418).
+- **위치:** 범주 목록 다섯과 `HiddenInPicker`·`CollapseCategories`·`NotPlaceable`은 CLASS만 받는다(STRUCT·ENUM에 쓰면 모르는 지정자 오류 RMC2000 — 지정자 표에 없다). `NotPlaceable`은 실효 WorldOnly(상속 포함) 클래스만이다(RMC3418).
 - **병합은 MetaCompiler가 한다.** UHT처럼 생성 시점에 부모의 병합된 목록과 합친 결과를 `TypeEditorMeta`에 싣는다(UE도 병합한 목록을 메타데이터에 넣는다 — `UhtClass.cs:935-941`). 규칙(UE 그대로):
   - `HideCategories` = 자기 목록 뒤에 부모 목록. 자기 `ShowCategories` 항목이 그 안에 있으면 지운다.
   - `ShowCategories` = 부모 목록에서 시작해, 자기 `ShowCategories` 항목 중 숨김 목록에 없고 상위 경로(`A|B|C`의 `A`, `A|B`)가 숨김 목록에 있는 것만 더한다(중복 없이).
   - `AutoExpandCategories`·`AutoCollapseCategories` = 자기 목록에서 반대 목록 항목을 빼고, 부모 반대 목록에서도 자기 목록 항목을 뺀 뒤 부모 목록을 뒤에 붙인다.
   - `PrioritizeCategories` = 자기 목록이 비었을 때만 부모 목록.
-  - `NotPlaceable`은 상속한다(UE `CLASS_Inherit`). `HiddenInPicker`는 상속하지 않는다(UE `CLASS_HideDropDown`은 상속 플래그가 아니다 — `CoreUObject/Public/UObject/ObjectMacros.h:292`).
+  - `NotPlaceable`은 상속한다(UE `CLASS_Inherit`). `HiddenInPicker`는 상속하지 않는다(UE `CLASS_HideDropDown`은 상속 플래그가 아니다 — `CoreUObject/Public/UObject/ObjectMacros.h:292`). `CollapseCategories`도 C++ 클래스는 상속하지 않고 Sparks 클래스는 상속한다(UE `CLASS_ScriptInherit` — 302행).
   - 지울 때 남은 항목 순서는 유지한다(UE `RemoveSwap`은 순서를 바꾸지만 숨김·펼침 목록은 집합이라 뜻이 같고, 결정적 출력을 위해 순서를 지킨다).
   - 중복은 하나로 합친다. UE는 이전 UHT 호환으로 부모 목록의 중복을 남겨(`UhtClass.cs:1539`) 보임 하나가 사본 하나만 지우므로, 조부모·부모가 모두 숨긴 범주는 자식 보임으로 풀리지 않는다. Rocks는 보임 하나로 푼다.
   - 뿌리 클래스(기반이 `rocks::Object`)도 빈 부모와 병합한다(UHT도 SuperClass 없이 병합을 돈다). 숨김에 없고 상위 경로도 숨겨지지 않아 아무것도 다시 보이지 않는 `ShowCategories` 항목은 오류다(RMC3418 — UE는 조용히 버린다).
@@ -152,7 +154,7 @@ CU1d 구현 결정:
 | `GetRestrictedEnumValues`·`EnumValueDisplayNameOverrides` | 함수·표시 이름 재정의 요구 때. `ValidEnumValues`·`InvalidEnumValues`는 2.11절(CU1g) |
 | (UE 없음) 하위 클래스별 메타 재정의 | 숨김과 `MultiLine`은 2.12절(CU1g). 다른 지정자의 재정의는 요구 때 |
 | (UE는 `TSoftObjectPtr<UCommonInputActionDomain>` 에셋 참조라 에셋 선택 목록이 뜬다) Guid로 가리키는 정의의 선택 목록 | 요구 발생(개정 20): UiScreens Screen `actionDomain`(입력 동작 영역 Guid — 5.37절). 지금은 Guid를 그대로 고친다. 영역이 에셋이 되든 `Options`가 Guid를 받든 입력 동작 정의 쪽 설계 때 정한다 |
-| `ShowInnerProperties`·`EditInline`·`Instanced` | 인라인 객체 편집(Instanced subobject)은 Prefab 선언 subobject가 맡는다 |
+| `ShowInnerProperties` | 다른 객체의 속성을 펼쳐만 보이는 것이다. 소비처 요구 때. 안쪽 객체의 편집은 `Instanced`다(2.6절) |
 | 경로 struct 메타(`ContentDir`·`RelativePath`·`FilePathFilter`·`LongPackageName`) | 경로 선택 struct를 설계할 때 |
 | `ConsoleVariable` | CVar와 설정 struct 동기화는 CVar 설계 몫 |
 | `DeprecatedProperty`·`DeprecationMessage` | Rocks 필드 폐기는 안정 ID `ids retire`로 한다 |

@@ -304,7 +304,7 @@ internal static class Specifiers
         foreach ((string key, Value? value) in values)
         {
             bool flag = key is "Abstract" or "WorldOnly" or "Transient" or "Deprecated" or "EditorOnly" or "ScriptType" or "NotScriptType" or
-                "ScriptExtensible" or "NotScriptExtensible" or "ScriptWorldAccess" or "HiddenInPicker" or "NotPlaceable" or "NoDefaultRoot";
+                "ScriptExtensible" or "NotScriptExtensible" or "ScriptWorldAccess" or "HiddenInPicker" or "NotPlaceable" or "CollapseCategories" or "NoDefaultRoot";
             bool number = key is "Version";
             bool label = key is "Name" or "Within" or "SubobjectList" or "SubobjectRoot" or "SubobjectAttach" or "DisplayName" or "Category" or "Help" ||
                 EditorSpecifiers.TypeListKeys.Contains(key) || EditorSpecifiers.FieldListKeys.Contains(key);
@@ -951,7 +951,7 @@ internal static class Specifiers
             values.Where(pair => pair.Key is "DisplayName" or "Category" or "Help" || EditorSpecifiers.TypeListKeys.Contains(pair.Key) ||
                     EditorSpecifiers.FieldListKeys.Contains(pair.Key))
                 .ToDictionary(pair => pair.Key, pair => pair.Value?.Text),
-            values.Keys.Where(key => key is "HiddenInPicker" or "NotPlaceable").ToHashSet(), symbol);
+            values.Keys.Where(key => key is "HiddenInPicker" or "NotPlaceable" or "CollapseCategories").ToHashSet(), symbol);
 
     public static EnumeratorSpec Enumerator(string text, string symbol, string name)
     {

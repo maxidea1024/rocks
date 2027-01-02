@@ -208,8 +208,10 @@ Result<void> MergeTypeCategories(const TypeEditorMeta* parent, const TypeEditorM
     out.meta.autoExpandCategories = expand.View();
     out.meta.autoCollapseCategories = collapse.View();
     out.meta.prioritizeCategories = prioritize.View();
-    out.meta.flags = (own.flags & static_cast<uint32>(TypeEditFlags::HiddenInPicker)) |
-                     ((own.flags | base.flags) & static_cast<uint32>(TypeEditFlags::NotPlaceable));
+    out.meta.flags =
+        (own.flags & static_cast<uint32>(TypeEditFlags::HiddenInPicker)) |
+        ((own.flags | base.flags) & (static_cast<uint32>(TypeEditFlags::NotPlaceable) |
+                                     static_cast<uint32>(TypeEditFlags::CollapseCategories)));
     // 선언 순서 목록은 상속하지 않는다(own의 view를 빌린다).
     out.meta.fieldOrder = own.fieldOrder;
     // 버튼도 상속하지 않는다(own의 view를 빌린다 — CollectEditorButtons가 사슬을 잇는다).

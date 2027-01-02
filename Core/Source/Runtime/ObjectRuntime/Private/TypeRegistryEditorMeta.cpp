@@ -652,6 +652,12 @@ Result<EditorMetaBlockLayout> ValidateFieldEditorMetas(Span<const FieldSchema> f
             }
         }
 
+        // 안쪽 객체를 만들어 담는 필드는 강한 객체 참조만이다(2.6절).
+        if (HasFlag(meta->flags, FieldEditFlags::Instanced) &&
+            target.kind != ValueKind::ObjectReference) {
+            return RejectFieldMeta(field, "Instanced on a field that holds no object reference");
+        }
+
         // enum 거름(2.11절): 대상 종류가 enum(Map 키 아님 — 대상은 값)이고 둘 중 하나만, 겹치지
         // 않는 값. Flags 아님·열거자 소속·Hidden·실효 후보는 enum 레코드를 아는 ResolveValueTypes가
         // 본다.

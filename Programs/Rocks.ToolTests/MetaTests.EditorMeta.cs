@@ -194,6 +194,26 @@ internal static partial class MetaTests
         AddRejectGroup(context, "Meta.EditorNoClearRejectsPlainStructs", [
             EntityField("Edit, NoClear", "Pack")],
             "RMC3408", "");
+        // 안쪽 객체를 만들어 담는 필드(EditorMetadata 2.6절): 강한 객체 참조와 그 배열만, 에셋 타입과 선언 subobject는 안 된다.
+        string InlineField(string type, string specifiers = "Edit, Instanced") =>
+            "#include <Object/ObjectRefArray.h>\n#include <Object/ObjectRefs.h>\n#include <Object/SoftObjectRef.h>\n" + EditorPreamble +
+            "ROCKS_CLASS(CollapseCategories)\nstruct Part : public rocks::Object {\nROCKS_PROPERTY(Edit) rocks::int32 count = 0;\n};\n}\n" +
+            "namespace rocks {\nROCKS_CLASS(Abstract)\nstruct Asset : public rocks::Object {\n};\n}\n" +
+            "namespace probe {\nROCKS_CLASS()\nstruct Thing : public rocks::Asset {\n};\n" +
+            "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : value(a) {}\n" +
+            "ROCKS_PROPERTY(" + specifiers + ") " + type + " value;\n};\n}\n";
+        context.Suite.Add("Meta.EditorInstancedAcceptsObjectReferences", async () =>
+        {
+            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+            await probe.GenerateAsync(InlineField("rocks::ObjectRefArray<Part>"));
+        });
+        AddRejectGroup(context, "Meta.EditorInstancedIsChecked", [
+            EditorField("Edit, Instanced"),
+            InlineField("rocks::ObjectRefArray<Thing>"),
+            InlineField("rocks::Array<rocks::WeakObjectRef<Part>>"),
+            InlineField("rocks::Array<rocks::SoftObjectRef<Part>>"),
+            SubobjectOwner("ROCKS_PROPERTY(Subobject, Root) rocks::ObjectRef<ScenePart> body;\nROCKS_PROPERTY(Edit, Subobject, Instanced) rocks::ObjectRef<Part> plain;")],
+            "RMC3408", "Instanced");
         // 후보 함수(RMC3414): 없는 함수·Pure 아님·인자·반환 형식·대상 필드 종류·struct 멤버의 멤버 함수 형식.
         string Options(string function, string specifiers = "Edit, Options = \"Choices\"", string type = "rocks::String") =>
             EditorPreamble + "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : value(a) {}\n" +
@@ -373,6 +393,7 @@ internal static partial class MetaTests
                 AutoCollapseCategories = ["C1", "C2"],
                 PrioritizeCategories = ["P1", "P2"],
                 NotPlaceable = true,
+                CollapseCategories = true,
                 HiddenInPicker = true,
                 DisplayName = "Parent",
             };
@@ -389,7 +410,7 @@ internal static partial class MetaTests
             Verify.Equal("C1;E1", string.Join(';', merged.AutoExpandCategories), "expand");
             Verify.Equal("E2;C2", string.Join(';', merged.AutoCollapseCategories), "collapse");
             Verify.Equal("P1;P2", string.Join(';', merged.PrioritizeCategories), "prioritize inherited");
-            Verify.That(merged.NotPlaceable && !merged.HiddenInPicker && merged.DisplayName.Length == 0, "flags and display text");
+            Verify.That(merged.NotPlaceable && !merged.HiddenInPicker && !merged.CollapseCategories && merged.DisplayName.Length == 0, "flags and display text");
             new TypeEditorSpec { ShowCategories = ["Q|R"] }.MergeWith(parent, out dropped);
             Verify.Equal("Q|R", string.Join(';', dropped), "shows nothing");
             new TypeEditorSpec { ShowCategories = ["A", "A|Z"] }.MergeWith(parent, out dropped);

@@ -57,6 +57,7 @@ TEST(EditorCategories_GeneratedTypeBlocks) {
     CHECK(Is(holder->autoCollapseCategories, "Lists"));
     CHECK(Is(holder->prioritizeCategories, "Tuning"));
     CHECK(HasFlag(holder->flags, TypeEditFlags::HiddenInPicker));
+    CHECK(HasFlag(holder->flags, TypeEditFlags::CollapseCategories));
 
     const TypeEditorMeta* child = GeneratedType<EditorMetaChild>::Schema().editor;
     REQUIRE(child != nullptr);
@@ -68,7 +69,8 @@ TEST(EditorCategories_GeneratedTypeBlocks) {
     CHECK(Is(child->prioritizeCategories, "Tuning"));
     CHECK(child->flags == 0);
 
-    // 실행 병합 함수도 같은 결과다(own = 파생 선언 목록).
+    // 실행 병합 함수도 목록은 같은 결과다(own = 파생 선언 목록). CollapseCategories는 이
+    // 함수(스크립트 클래스)만 잇는다.
     MergedTypeCategories merged;
     REQUIRE(
         MergeTypeCategories(holder, Lists("", "Base|Inner|Leaf;Hidden", "", "Tuning", ""), merged));
@@ -77,7 +79,7 @@ TEST(EditorCategories_GeneratedTypeBlocks) {
     CHECK(Is(merged.meta.autoExpandCategories, ""));
     CHECK(Is(merged.meta.autoCollapseCategories, "Tuning;Lists"));
     CHECK(Is(merged.meta.prioritizeCategories, "Tuning"));
-    CHECK(merged.meta.flags == 0);
+    CHECK(merged.meta.flags == static_cast<uint32>(TypeEditFlags::CollapseCategories));
 
     const TypeEditorMeta* entry = GeneratedType<EditorMetaEntry>::Schema().editor;
     REQUIRE(entry != nullptr);
@@ -116,7 +118,8 @@ TEST(EditorCategories_MergeInheritsFieldOverrides) {
 TEST(EditorCategories_MergeFollowsUhtRules) {
     const TypeEditorMeta parent = Lists("A;B|C", "X|Y", "E1;E2", "C1;C2", "P1;P2",
                                         static_cast<uint32>(TypeEditFlags::NotPlaceable) |
-                                            static_cast<uint32>(TypeEditFlags::HiddenInPicker));
+                                            static_cast<uint32>(TypeEditFlags::HiddenInPicker) |
+                                            static_cast<uint32>(TypeEditFlags::CollapseCategories));
     MergedTypeCategories merged;
     REQUIRE(MergeTypeCategories(&parent, Lists("D", "A;B|C|D", "C1", "E2", ""), merged));
     // 숨김: own D + 부모 A·B|C, 보임 A는 지움. B|C|D는 상위 B|C가 숨겨져 남음.
@@ -125,7 +128,8 @@ TEST(EditorCategories_MergeFollowsUhtRules) {
     CHECK(Is(merged.meta.autoExpandCategories, "C1;E1"));
     CHECK(Is(merged.meta.autoCollapseCategories, "E2;C2"));
     CHECK(Is(merged.meta.prioritizeCategories, "P1;P2"));
-    CHECK(merged.meta.flags == static_cast<uint32>(TypeEditFlags::NotPlaceable));
+    CHECK(merged.meta.flags == (static_cast<uint32>(TypeEditFlags::NotPlaceable) |
+                                static_cast<uint32>(TypeEditFlags::CollapseCategories)));
 
     // 선언 순서 목록은 상속하지 않고 own 것을 그대로 둔다(소비자가 조상 순서를 잇는다).
     TypeEditorMeta parentOrdered = parent;

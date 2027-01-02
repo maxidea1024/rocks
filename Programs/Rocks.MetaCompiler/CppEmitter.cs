@@ -2302,7 +2302,7 @@ internal static partial class CppEmitter
             return null;
         }
 
-        uint flags = (editor.HiddenInPicker ? 1u : 0u) | (editor.NotPlaceable ? 2u : 0u);
+        uint flags = (editor.HiddenInPicker ? 1u : 0u) | (editor.NotPlaceable ? 2u : 0u) | (editor.CollapseCategories ? 4u : 0u);
         string List(IReadOnlyList<string> list) => View(string.Join(';', list));
         body($"#if {EditorDataCondition}");
         string fieldOrder = "{}";
