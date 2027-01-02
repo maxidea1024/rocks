@@ -8,5 +8,6 @@ public sealed class MeshOperations : PluginModuleRules
 
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["Core", "DynamicMesh"];
+    // AnimationRuntime: the skinning matrices of a pose.
+    protected override string[] PublicDependencies => ["AnimationRuntime", "Core", "DynamicMesh"];
 }

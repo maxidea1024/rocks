@@ -68,4 +68,20 @@ ROCKS_MESHTOOLS_API Result<void> ImportSkeletalMeshLod(SkeletalMesh& mesh,
                                                        uint32 lod, MeshLodImportInput&& input,
                                                        Array<LostClothBinding>& lost) noexcept;
 
+// 원본이 있는 LOD lod의 원본을, 편집기에서 고친 input으로 바꾼다(UE USkeletalMesh::
+// CommitMeshDescription — Docs/Design/MeshModeling 3.3절). 섹션 정보, 머티리얼 맵, 우선 섹션, 천
+// 바인딩은 ImportSkeletalMeshLod와 같은 규칙으로 새 묶음을 따라간다. 파일에서 온 것이 아니므로
+// LOD의 나머지는 그대로다: 빌드와 축소 설정, 파일 기록, 기본 메시와 함께 임포트했는지. baked
+// 원본은 옛 원본을 줄인 것이라 지운다. input.file과 recompute 값은 쓰지 않는다. LOD 0도 된다.
+//
+// 사용 예(편집 명령 안):
+//   auto edited = EditSkeletalMeshLodSource(mesh, context, lod, Move(input), lost);
+//
+// 오류: 없는 LOD이거나 원본이 없으면 InvalidArgument(아무것도 쓰지 않는다), 나머지는
+// ImportStaticMeshLod와 같다.
+ROCKS_MESHTOOLS_API Result<void> EditSkeletalMeshLodSource(SkeletalMesh& mesh,
+                                                           const MeshLodImportContext& context,
+                                                           uint32 lod, MeshLodImportInput&& input,
+                                                           Array<LostClothBinding>& lost) noexcept;
+
 } // namespace rocks

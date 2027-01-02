@@ -12,7 +12,7 @@
 
 | 모듈 | 내용 | 기대는 것 |
 |---|---|---|
-| `MeshOperations` | 화면을 모르는 계산(고르게 하기, 밀어내기, 가중치 묶기 등). `DynamicMesh`를 받아 고친다. 어느 스레드에서나 부른다 | `DynamicMesh`, `Animation`(본 계층) |
+| `MeshOperations` | 화면을 모르는 계산(고르게 하기, 밀어내기, 가중치 묶기 등). `DynamicMesh`를 받아 고친다. 어느 스레드에서나 부른다 | `DynamicMesh`, `AnimationRuntime`(자세의 행렬), 뒤에 `Animation`(본 계층) |
 | `MeshModelingTools` | 도구 틀, 편집 중인 메시, 도구들 | `MeshOperations`, `EditorViewport`, `EditorBackend`, `DynamicMeshFramework` |
 | `MeshModelingEditor` | Toolbox 패널, 메시 편집기에 붙이기 | `MeshModelingTools`, `EditorMesh`, `Inspector` |
 
