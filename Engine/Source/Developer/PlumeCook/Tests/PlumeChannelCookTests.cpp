@@ -2,6 +2,7 @@
 
 #include "PlumeSystemCookTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Core/Diagnostics/Log.h>
 #include <Plume/PlumeChannel.generated.h>

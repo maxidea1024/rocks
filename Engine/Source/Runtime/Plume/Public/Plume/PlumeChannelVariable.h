@@ -1,15 +1,16 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 
 namespace rocks {
 
-// 효과 채널 원소의 변수
-// 하나다(Docs/Design/Plume/12-GameplayIntegration/12.14-Pu11b1ChannelCore.ko.md 12.14.4·12.14.5절 —
-// UE FNiagaraDataChannelVariable). type은 PlumeTypeRegistry 이름이다. 게임 쪽 저장 타입은
-// PlumeChannelLayout이 정한다(float·vec·quat·position은 double — PUD571).
+// 효과 채널 원소의 변수 하나다(UE FNiagaraDataChannelVariable — 12.14.4·12.14.5절,
+// Docs/Design/Plume/12-GameplayIntegration/12.14-Pu11b1ChannelCore.ko.md).
+// type은 PlumeTypeRegistry 이름이다. 게임 쪽 저장 타입은 PlumeChannelLayout이 정한다
+// (float·vec·quat·position은 double — PUD571).
 ROCKS_STRUCT()
 struct PlumeChannelVariable {
     ROCKS_GENERATED_BODY()
