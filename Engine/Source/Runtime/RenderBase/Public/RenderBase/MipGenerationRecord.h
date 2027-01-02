@@ -24,6 +24,8 @@ struct MipGenerationPipeline {
     MipGenerationPath path = MipGenerationPath::Compute;
     MipGenerationFilter filter = MipGenerationFilter::Average;
     uint32 sourceSlot = 0;
+    // compute만 쓴다. 대상 mip의 쓰기 slot이다.
+    uint32 targetSlot = 0;
     // cube 원본만 쓴다(texel 중심을 가리키는 방향을 점 샘플러로 읽는다).
     uint32 samplerSlot = 0;
     bool cube = false;

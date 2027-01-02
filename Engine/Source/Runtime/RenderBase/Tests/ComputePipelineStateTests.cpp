@@ -1,10 +1,6 @@
-#include "ParameterLayoutFill.h"
 #include "PipelineCacheBench.h"
 
 #include <RenderBase/ComputePipelineState.h>
-#include <RenderBase/EngineShaderTypes.h>
-#include <RenderBase/ShaderSet.h>
-#include <RenderBase/UtilityShaderTypes.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <TestSupport/Test.h>
 
@@ -65,12 +61,15 @@ TEST(ComputePipelineState_NamesFollowTheLayout) {
     CHECK(names.writableBuffers[1].IsEmpty());
     CHECK(names.writableBuffers[2] == StringView("typedWrite"));
 
-    CHECK(BufferViewSlot(names, "items") == 1u);
-    CHECK(WritableSlot(names, "image") == 1u);
-    CHECK(WritableSlot(names, "typedWrite") == 2u);
-    CHECK(BufferViewSlot(names, "image") == NoBindingSlot);
-    CHECK(WritableSlot(names, "depth") == NoBindingSlot);
-    CHECK(BufferViewSlot(names, StringView()) == NoBindingSlot);
+    // 묶는 쪽이 얻는 번호는 표의 자리와 같다.
+    const auto items = FindBufferViewSlot(layout, "items");
+    const auto image = FindWritableSlot(layout, "image");
+    const auto typedWrite = FindWritableSlot(layout, "typedWrite");
+    REQUIRE(items && image && typedWrite);
+    CHECK(items.Value() == 1u && image.Value() == 1u && typedWrite.Value() == 2u);
+    CHECK(FindBufferViewSlot(layout, "image").Error() == ErrorCode::NotFound);
+    CHECK(FindWritableSlot(layout, "items").Error() == ErrorCode::NotFound);
+    CHECK(FindWritableSlot(layout, "depth").Error() == ErrorCode::NotFound);
 }
 
 TEST(ComputePipelineState_TooManyResourcesFail) {
@@ -93,31 +92,19 @@ TEST(ComputePipelineState_TooManyResourcesFail) {
     }
 }
 
-TEST(ComputePipelineState_RequestChecksTheEntryAndConstants) {
-    CacheBench bench;
-    REQUIRE(bench.ready);
-    testing::RegistryShaderSet shaders(Heap(), bench.device, bench.registry,
-                                       testing::FillParameterLayout, shader::ShaderFeatureCompute);
-    REQUIRE(shaders.ready);
+TEST(ComputePipelineState_ConstantsFollowTheShader) {
+    shader::ShaderBindingLayout layout(Heap());
+    // 컴파일러가 쓰지 않는 상수를 지웠으면 보내지 않는다.
+    auto reads = ReadsDrawConstants(layout, 32);
+    REQUIRE(reads);
+    CHECK(!reads.Value());
 
-    const auto clear = shaders.set.FindEntry(ClearWritableComputeType.hash);
-    const auto pixel = shaders.set.FindEntry(CopyTexturePixelType.hash);
-    REQUIRE(clear);
-    REQUIRE(pixel);
-
-    const uint32 bytes = shaders.set.BindingLayout(clear.Value())->rootConstantBytes;
-    REQUIRE(bytes != 0);
-    const auto request = MakeComputeRequest(shaders.set, clear.Value(), bytes);
-    REQUIRE(request);
-    CHECK(request.Value().set == &shaders.set);
-    CHECK(request.Value().computeEntry == clear.Value());
-    CHECK(request.Value().state.drawConstantBytes == bytes);
-
-    CHECK(MakeComputeRequest(shaders.set, clear.Value(), bytes + 16).Error() ==
-          ErrorCode::InvalidArgument);
-    CHECK(MakeComputeRequest(shaders.set, pixel.Value()).Error() == ErrorCode::InvalidArgument);
-    CHECK(MakeComputeRequest(shaders.set, shaders.set.EntryCount()).Error() ==
-          ErrorCode::InvalidArgument);
+    layout.rootConstantBytes = 32;
+    reads = ReadsDrawConstants(layout, 32);
+    REQUIRE(reads);
+    CHECK(reads.Value());
+    CHECK(ReadsDrawConstants(layout, 48).Error() == ErrorCode::InvalidArgument);
+    CHECK(ReadsDrawConstants(layout, 0).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace compute_pipeline_state_tests_file
