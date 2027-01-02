@@ -48,6 +48,7 @@ constexpr StringView GizmoCaptureName = "StaticMeshViewportGizmo.ppm";
 constexpr StringView ShapesCaptureName = "StaticMeshViewportShapes.ppm";
 constexpr StringView ShowMenuCaptureName = "StaticMeshViewportShowMenu.ppm";
 constexpr StringView VertexColorsCaptureName = "StaticMeshVertexColors.ppm";
+constexpr StringView MaterialMasksCaptureName = "StaticMeshMaterialMasks.ppm";
 constexpr StringView UvCaptureName = "StaticMeshViewportUv.ppm";
 constexpr StringView LightmapUvCaptureName = "StaticMeshViewportLightmapUv.ppm";
 constexpr StringView CheckSocketName = "SelfTestSocket";
@@ -305,6 +306,12 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
     tool->Views().Toggle(StaticMeshView::VertexColors);
     ExpectView(WaitForShownMesh(window, context) && !viewport.View().IsUnlitOverridden(),
                "the mesh returns to its materials", passed);
+    tool->Views().Toggle(StaticMeshView::MaterialMasks);
+    ExpectView(WaitForShownMesh(window, context) && !viewport.View().IsUnlitOverridden() &&
+                   context.capture.Execute(MaterialMasksCaptureName),
+               "the capture of the material masks is written", passed);
+    tool->Views().Toggle(StaticMeshView::MaterialMasks);
+    ExpectView(WaitForShownMesh(window, context), "the mesh returns from its masks", passed);
     passed = CheckUvAndEdge(viewport, reader, *tool, sockets.GetAllocator(), context) && passed;
     passed = CheckLightmapUv(reader, *tool, sockets.GetAllocator(), context) && passed;
     tool->Views().Toggle(StaticMeshView::Sockets);

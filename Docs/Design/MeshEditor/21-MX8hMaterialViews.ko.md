@@ -26,7 +26,8 @@
    - 정점 색: 모든 슬롯에 `SetMaterial(slot, M_VertexColor)`.
    - 마스크: 머티리얼에 그림이 든 마스크가 있는 슬롯마다 `M_MaterialMaskView`를 부모로 런타임 머티리얼을 만들고 값을 넣는다. 같은 마스크를 쓰는 슬롯은 텍스처를 나눠 쓴다.
    - 끄기: `TruncateOverrideMaterials(0)`. 미리보기 컴포넌트에는 다른 override가 없다.
-   - 마스크 에셋의 텍셀은 미리보기 World가 로드한 머티리얼의 `physicalMaterialMask`(hard 참조)와 그 패키지의 bulk에서 읽는다. 물리 재질 칸이 모두 비어도 보인다(UE와 같다). 그래서 충돌용 표(`slotMasks`)는 쓰지 않는다.
+   - 마스크 에셋의 텍셀은 미리보기 World가 로드한 머티리얼의 `physicalMaterialMask`(hard 참조)와 그 패키지의 bulk에서 읽는다. 물리 재질 칸이 모두 비어도 보인다(UE와 같다). 그래서 충돌용 표(`slotMasks`)는 쓰지 않는다. 머티리얼 인스턴스는 부모의 마스크를 쓰지 않는다(충돌의 질의와 같다).
+   - 읽는 일은 `ReadMeshMaterialMasks`가, 거는 일은 `MeshMaterialViews`가 한다. `MeshMaterialViews`는 읽는 함수를 delegate로 받아 시험이 마스크를 바로 준다.
    - 저장하지 않은 편집도 미리보기에 오는 것은 보인다. 새로 만들어 저장하지 않은 에셋, 읽기 전용 패키지, 머티리얼 창에서 Apply하지 않은 편집은 보이지 않는다.
 4. **텍스처.** `RenderTerrainScene::AddTexture`로 만든다. mip은 하나이고, 텍셀은 B, G, R, A 차례의 선형 값이다(회색 0.05는 13). 색 번호를 여덟 색으로 바꾼 것이다. 크기의 상한은 마스크의 검증(한 변 8192)이 정한다. 가장 큰 마스크는 CPU 배열과 lane의 사본이 저마다 256 MiB이므로 배열을 부름 뒤에 바로 놓는다.
    - 머티리얼을 바꾼 바로 뒤에 `RemoveTexture`로 놓아도 된다. 아직 그리는 텍스처는 렌더 쪽이 늦게 회수한다.
@@ -42,8 +43,9 @@
 - 텍스처: 여덟 색과 모르는 텍셀의 byte, 홀수 폭, 같은 마스크를 쓰는 슬롯 둘은 텍스처 하나, 끄면 놓음, 할당 실패. 연결이 없을 때는 조용히 기다리고, 붙으면 걸린다.
 - 쓸 수 없는 마스크: 그림 없음, UV 채널 없음, 낮은 LOD에만 채널 없음, 손상된 bulk. Warning은 한 번.
 - 배경과 조명: 켠 동안 바닥과 환경이 숨고 설정은 그대로, 켠 동안 바꾼 바닥 설정이 끈 뒤에 나옴, Lit은 `Unlit`으로 바뀌고 Wireframe은 그대로, 시각화를 켠 채로도 `Unlit`, 켠 동안 설정을 다시 맞춰도 바닥이 나타나지 않음.
-- 머티리얼 식: UV의 안·밖·음수·1.0에서 주소 방식 셋의 텍셀이 `ColorAt`과 같음(같은 식의 CPU 참조).
-- self-test 캡처: `StaticMeshVertexColors.ppm`, `StaticMeshMaterialMasks.ppm`. 마스크 보기는 후처리를 거쳐 색이 바뀌므로 자리마다 가장 센 채널로 확인한다. 화면도 직접 본다.
+- 머티리얼 식: 주소 방식 셋이 `ColorAt`과 같은 자리를 읽는지는 마스크가 있는 프로젝트의 화면으로 본다. 식을 C++로 옮겨 견주는 시험은 셰이더가 틀려도 통과하므로 두지 않는다.
+- 에셋: 코드의 고정 id가 `M_MaterialMaskView.rasset`의 id와 같음.
+- self-test 캡처: `StaticMeshVertexColors.ppm`, `StaticMeshMaterialMasks.ppm`. TestContent의 메시에는 마스크가 없어 그 캡처는 원래 머티리얼이다. 마스크가 있는 시험 프로젝트를 따로 지어 화면을 직접 본다. 마스크 보기는 후처리를 거쳐 색이 바뀌므로 자리마다 가장 센 채널로 확인한다.
 
 ## 21.5 나눔
 

@@ -2062,6 +2062,9 @@
     "StaticMeshEditor.Commands.ShowComplexCollisionToolTip": {
       "source": "Toggles display of the complex collision for this static mesh."
     },
+    "StaticMeshEditor.Commands.ShowMaterialMasksToolTip": {
+      "source": "Toggles physical material masks."
+    },
     "StaticMeshEditor.Commands.ShowNormalsToolTip": {
       "source": "Toggles display of vertex normals in the Preview Pane."
     },
@@ -2241,6 +2244,9 @@
     },
     "StaticMeshEditor.Views.Heading": {
       "source": "Mesh Components"
+    },
+    "StaticMeshEditor.Views.MaterialMasks": {
+      "source": "Physical Material Masks"
     },
     "StaticMeshEditor.Views.Normals": {
       "source": "Normals"

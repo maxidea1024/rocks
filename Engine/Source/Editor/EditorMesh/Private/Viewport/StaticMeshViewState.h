@@ -18,7 +18,8 @@ enum class StaticMeshView : uint8 {
     Pivot,
     Bounds,
     ComplexCollision,
-    VertexColors
+    VertexColors,
+    MaterialMasks
 };
 
 // 창 하나의 보기 값이다. 처음에는 소켓만 켜져 있다. 저장하지 않고 실행 취소 대상이 아니다. 소유
@@ -39,8 +40,16 @@ public:
         return (shown_ & BitOf(view)) != 0;
     }
 
+    // 정점 색과 마스크는 메시의 머티리얼을 바꾸는 보기라 하나를 켜면 다른 하나가 꺼진다.
     void Toggle(StaticMeshView view) noexcept {
-        shown_ ^= BitOf(view);
+        const uint32 materialViews =
+            BitOf(StaticMeshView::VertexColors) | BitOf(StaticMeshView::MaterialMasks);
+        const uint32 bit = BitOf(view);
+        if ((bit & materialViews) != 0) {
+            shown_ &= ~(materialViews & ~bit);
+        }
+
+        shown_ ^= bit;
         Notify();
     }
 

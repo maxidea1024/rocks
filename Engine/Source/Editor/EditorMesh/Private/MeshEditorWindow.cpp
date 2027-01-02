@@ -53,6 +53,8 @@
 #include "Sockets/MeshSocketTools.h"
 #include "Sockets/SocketManagerTab.h"
 #include "Sockets/SocketSelfCheck.h"
+#include "Viewport/MeshMaskReader.h"
+#include "Viewport/MeshMaterialMasks.h"
 #include "Viewport/PreviewMeshReader.h"
 #include "Viewport/StaticMeshViewCommands.h"
 #include "Viewport/StaticMeshViewSelfCheck.h"
@@ -563,8 +565,15 @@ void MeshEditorWindow::UpdateMaterialViews() noexcept {
     scene->SetBackdropHidden(vertexColors);
     view.SetUnlitOverride(vertexColors);
 
-    MeshMaterialTarget target{.component = preview_->Component()};
+    MeshMaterialView shown = MeshMaterialView::None;
     if (vertexColors) {
+        shown = MeshMaterialView::VertexColors;
+    } else if (viewTool_->Views().IsShown(StaticMeshView::MaterialMasks)) {
+        shown = MeshMaterialView::Masks;
+    }
+
+    MeshMaterialTarget target{.component = preview_->Component()};
+    if (shown != MeshMaterialView::None) {
         // 로드 전이면 메시가 비어 있고, 다음 프레임에 다시 본다.
         (void)preview_->VisitStaticMesh(MeshPreview::StaticMeshVisitor::CreateLambda(
             [&target](const PreviewStaticMesh& mesh) noexcept {
@@ -574,7 +583,14 @@ void MeshEditorWindow::UpdateMaterialViews() noexcept {
             }));
     }
 
-    if (materialViews_.Update(scene->GetWorld(), target, vertexColors)) {
+    const auto readMasks =
+        MeshMaterialViews::ReadMasks::CreateLambda([this](MeshMaterialMasks& out) noexcept {
+            return preview_->VisitStaticMesh(MeshPreview::StaticMeshVisitor::CreateLambda(
+                [&out](const PreviewStaticMesh& mesh) noexcept {
+                    return ReadMeshMaterialMasks(mesh, out);
+                }));
+        });
+    if (materialViews_.Update(scene->GetWorld(), target, shown, readMasks)) {
         view.RequestRedraw();
     }
 }

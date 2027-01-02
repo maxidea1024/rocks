@@ -42,8 +42,9 @@ const CommandRow Rows[] = {
     {editor::StaticMeshShowBoundsCommand, "Bounds"},
     {editor::StaticMeshShowSimpleCollisionCommand, "Simple Collision"},
     {editor::StaticMeshShowComplexCollisionCommand, "Complex Collision"},
+    {editor::StaticMeshShowMaterialMasksCommand, "Physical Material Masks"},
 };
-constexpr usize RowCount = 10;
+constexpr usize RowCount = 11;
 
 } // namespace
 
