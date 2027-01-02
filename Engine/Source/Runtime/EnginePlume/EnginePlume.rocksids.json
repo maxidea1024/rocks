@@ -239,6 +239,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeChannelAccessContext::location",
+      "id": "41f1e1a345d048b191c82df535373496",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannelAccessContext::overrideLocation",
+      "id": "3419aa09356f4e5f9f4c66f4ddc49616",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannelAccessContext::owner",
+      "id": "266385b4263846bb93e9e2e8c302cc99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeStaticMeshSectionFilter::allowedMaterialSlots",
       "id": "90d6317e83164530a63688b58b34a0af",
       "aliases": [],
@@ -668,6 +689,13 @@
       "kind": "type",
       "name": "rocks::EffectWarmupOverride",
       "id": "c59c0176617a4783a8e900ce188c42dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannelAccessContext",
+      "id": "dad7e0ab83e643d18edc6cc10ed2b1e8",
       "aliases": [],
       "retired": false
     },

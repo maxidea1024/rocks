@@ -844,6 +844,10 @@ struct CookLoadRig {
             subsystemTypes[count++] = extraSubsystem.Value();
         }
 
+        if (secondSubsystem.HasValue()) {
+            subsystemTypes[count++] = secondSubsystem.Value();
+        }
+
         if (materialCollections) {
             subsystemTypes[count++] = ParameterCollectionSubsystem::Type();
         }
@@ -1042,7 +1046,7 @@ struct CookLoadRig {
     TestPackageIo io;
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
-    WorldSubsystemType subsystemTypes[6];
+    WorldSubsystemType subsystemTypes[7];
     UniquePtr<World> world;
     bool ready = false;
     // StartWorld 전에 고른다: World에 LineBatchSubsystem을 넣는가다.
@@ -1057,6 +1061,9 @@ struct CookLoadRig {
     // StartWorld 전에 고른다: World에 PhysicsWorldSubsystem을 넣는가와 더할 시험 Subsystem이다.
     bool physics = false;
     Optional<WorldSubsystemType> extraSubsystem;
+    // StartWorld 전에 고른다: extraSubsystem 뒤에 더할 두 번째 시험 Subsystem이다(채널 시험의 단계
+    // 탐침 — 12.14.12절).
+    Optional<WorldSubsystemType> secondSubsystem;
     // StartWorld 전에 고른다: World에 머티리얼 컬렉션 값(ParameterCollectionSubsystem)을 넣고 같은
     // 관리자를 묶는가다(PU11a3 — 12.13.9절).
     bool materialCollections = false;

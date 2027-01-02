@@ -157,6 +157,33 @@ public:
     virtual void OnFrameEnd(World&, const TickContext&) noexcept {
     }
 
+    // 매 Tick 프레임 처음에 초기화 차례로 불린다(UE FWorldDelegates::OnWorldTickStart 자리 —
+    // Docs/Design/Plume/12-GameplayIntegration/12.14-Pu11b1ChannelCore.ko.md 12.14.3절). 시계를
+    // 진행한 뒤, 네트워크 수신(EngineStage::NetReceive)·스크립트 입력·시작 처리·모든 tick phase
+    // 앞이다. pause 중에도, BeginPlay 전 프레임에도 불린다(판단은 context.paused로).
+    // context.phase는 PrePhysics이고 delta는 그 프레임 값이다. 편집 프레임(UpdateEditorFrame)에는
+    // 불리지 않는다.
+    //
+    // 이 안에서는 객체를 만들거나 파괴하지 않는다. 자기 상태의 프레임을 여는 자리다(예: Plume
+    // 효과 채널이 지난 프레임 자료를 이전 프레임으로 돌린다).
+    virtual void OnFrameBegin(World&, const TickContext&) noexcept {
+    }
+
+    // 매 Tick 프레임에 tick 단계마다 그 단계의 엔진 단계·tick보다 먼저 초기화 차례로 불린다(UE
+    // Niagara World 관리자의 tick 그룹 맨 앞 일 — bHighPriority tick 함수 자리, Docs/Design/Plume/
+    // 12-GameplayIntegration/12.14-Pu11b1ChannelCore.ko.md 12.14.3절). context.phase가 그 단계다.
+    // Physics는 고정 스텝 수와 무관하게 프레임에 한 번, 첫 고정 스텝 앞에서다(delta는 프레임 값).
+    // pause 중에도 불린다(판단은 context.paused로). 편집 프레임에는 불리지 않는다. 이 안에서는
+    // tick과 같이 객체를 만들고 파괴할 수 있다(변경 창 안 — 스크립트 요청은 끝에 적용한다).
+    virtual void OnPhaseBegin(World&, const TickContext&) noexcept {
+    }
+
+    // 매 Tick 프레임에 tick 단계마다 그 단계의 tick(Physics는 단계 끝 엔진 단계까지) 뒤에
+    // 초기화 차례로 불린다. 나머지 규칙은 OnPhaseBegin과 같다. PreRender의 것은 시스템 상태 다시
+    // 만들기·파괴 정리·OnFrameEnd 앞이다.
+    virtual void OnPhaseEnd(World&, const TickContext&) noexcept {
+    }
+
     // World::RegisterSubsystemTickFunction으로 등록한 Tick 함수 function(0–3)이 그 단계에서 불린다
     // (Docs/Design/EngineRuntime 16.8절 ERD195 — UE World 관리자가 거는 Actor 없는 FTickFunction).
     // context.phase가 등록한 단계다. 등록·해제·켜짐 바꾸기는 이 안에서도 된다(해제·끄기는 남은
@@ -5039,6 +5066,10 @@ private:
     // 편집 프레임에 TickInEditor인 Subsystem만 돌린다(UpdateEditorFrame).
     void RunEditorTickableSubsystems() noexcept;
     void TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept;
+    // 모든 Subsystem의 OnFrameBegin을 초기화 차례로 부른다(Tick 처음 — 12.14.3절).
+    void RunFrameBeginSubsystems(const TickPhaseFrame& frame) noexcept;
+    // 모든 Subsystem의 OnPhaseBegin(begin 참)·OnPhaseEnd를 초기화 차례로 변경 창 안에서 부른다.
+    void RunPhaseSubsystems(TickPhase phase, const TickPhaseFrame& frame, bool begin) noexcept;
     // 모든 Subsystem의 OnFrameEnd를 초기화 차례로 부른다(Tick 끝 — 15.4절).
     void RunFrameEndSubsystems(const TickPhaseFrame& frame) noexcept;
     // World API 밖에서 파괴(RequestDestroy·Object::Destroy)된 Actor·Component·Level을 찾아 World

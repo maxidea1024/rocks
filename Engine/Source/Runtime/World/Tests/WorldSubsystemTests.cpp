@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <TestSupport/Test.h>
@@ -546,6 +547,233 @@ TEST(WorldSubsystem_FrameEndSkipsEditorFrames) {
     REQUIRE(world.UpdateEditorFrame(0.0));
     REQUIRE(world.UpdateEditorFrame(0.25));
     CHECK(LogIs(""));
+    REQUIRE(world.Shutdown());
+}
+
+namespace {
+
+// 12.14.3절(Plume PUD567) 프레임 처음 hook을 기록한다. PrePhysics 맨 앞 Tick 함수도 기록한다.
+template <char Tag>
+class FrameBeginRecorder : public WorldSubsystem {
+public:
+    void OnTickFunction(World&, uint8, const TickContext&) noexcept override {
+        Log(Tag, "tf");
+    }
+
+    void OnFrameBegin(World&, const TickContext& context) noexcept override {
+        Log(Tag, context.paused ? "bp" : "fb");
+        wrongPhase += context.phase == TickPhase::PrePhysics ? 0 : 1;
+        if (context.frameIndex <= lastFrame && calls != 0) {
+            ++frameNotRising;
+        }
+
+        lastFrame = context.frameIndex;
+        ++calls;
+    }
+
+    static void Reset() noexcept {
+        wrongPhase = 0;
+        frameNotRising = 0;
+        lastFrame = 0;
+        calls = 0;
+    }
+
+    // PrePhysics가 아닌 문맥으로 불린 수다.
+    static inline uint32 wrongPhase = 0;
+    // frameIndex가 늘지 않은 수다.
+    static inline uint32 frameNotRising = 0;
+    static inline uint64 lastFrame = 0;
+    static inline uint32 calls = 0;
+};
+
+class FirstFrameBegin final : public FrameBeginRecorder<'B'> {};
+class SecondFrameBegin final : public FrameBeginRecorder<'C'> {};
+
+const char NetReceiveTag = 'N';
+
+} // namespace
+
+// 12.14.3절(Plume PUD567): OnFrameBegin은 Tick마다 한 번, 초기화 차례로, 네트워크 수신과 모든 tick
+// phase 앞에 불린다. BeginPlay 전 프레임과 pause 중에도 불린다.
+TEST(WorldSubsystem_FrameBeginRunsBeforeNetReceive) {
+    FirstFrameBegin::Reset();
+    SecondFrameBegin::Reset();
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, FirstFrameBegin>("FirstFrameBegin"),
+        MakeSubsystemType<WorldSubsystem, SecondFrameBegin>("SecondFrameBegin")};
+    Fixture fixture(types);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.SetEngineStage(EngineStage::NetReceive, &RecordStage,
+                                 const_cast<char*>(&NetReceiveTag)));
+    ResetLog();
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(LogIs("BfbCfbNsg"));
+
+    REQUIRE(world.BeginPlay());
+    FirstFrameBegin* first = world.GetSubsystem<FirstFrameBegin>();
+    REQUIRE(first != nullptr);
+    TickFunctionSettings earliest;
+    earliest.phase = TickPhase::PrePhysics;
+    earliest.priority = NumericLimits<int32>::Min();
+    earliest.tickWhenPaused = true;
+    REQUIRE(world.RegisterSubsystemTickFunction(*first, 0, earliest));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    ResetLog();
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(LogIs("BfbCfbNsgBtf"));
+
+    world.SetPaused(true);
+    ResetLog();
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(LogIs("BbpCbpNsgBtf"));
+    world.SetPaused(false);
+    CHECK(FirstFrameBegin::calls == 4);
+    CHECK(SecondFrameBegin::calls == 4);
+    CHECK(FirstFrameBegin::wrongPhase == 0);
+    CHECK(FirstFrameBegin::frameNotRising == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 12.14.3절: 편집 프레임(UpdateEditorFrame)에는 OnFrameBegin을 부르지 않는다.
+TEST(WorldSubsystem_FrameBeginSkipsEditorFrames) {
+    FirstFrameBegin::Reset();
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, FirstFrameBegin>("FirstFrameBegin")};
+    Fixture fixture(types, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ResetLog();
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    REQUIRE(world.UpdateEditorFrame(0.25));
+    CHECK(LogIs(""));
+    CHECK(FirstFrameBegin::calls == 0);
+    REQUIRE(world.Shutdown());
+}
+
+namespace {
+
+// 12.14.3절(Plume PUD568) 단계 시작·끝 hook을 기록한다. 사건은 'b'·'e'와 단계 번호다.
+class PhaseRecorder final : public WorldSubsystem {
+public:
+    void OnPhaseBegin(World& world, const TickContext& context) noexcept override {
+        Record('b', context);
+        if (context.phase == spawnPhase) {
+            auto actor = world.SpawnActor<LateActor>();
+            spawned = actor ? actor.Value() : ObjectHandle{};
+        }
+    }
+
+    void OnPhaseEnd(World& world, const TickContext& context) noexcept override {
+        Record('e', context);
+        if (context.phase == spawnPhase && !spawned.IsNull()) {
+            destroyed = world.DestroyActor(spawned).IsOk();
+        }
+    }
+
+    static void Reset() noexcept {
+        paused = 0;
+        calls = 0;
+        spawnPhase = TickPhase::Count;
+        spawned = {};
+        destroyed = false;
+    }
+
+    // pause 문맥으로 불린 수와 모든 부름 수다.
+    static inline uint32 paused = 0;
+    static inline uint32 calls = 0;
+    // 이 단계 시작에서 Actor 하나를 만든다(변경 창 안 — Count면 만들지 않는다).
+    static inline TickPhase spawnPhase = TickPhase::Count;
+    static inline ObjectHandle spawned{};
+    static inline bool destroyed = false;
+
+private:
+    void Record(char event, const TickContext& context) noexcept;
+};
+
+const char CrowdTag = 'W';
+const char ResultsTag = 'R';
+const char ResumeTag = 'U';
+const char PhaseTimersTag = 'T';
+
+} // namespace
+
+void PhaseRecorder::Record(char event, const TickContext& context) noexcept {
+    const char text[2] = {event, static_cast<char>('0' + static_cast<uint32>(context.phase))};
+    Log('Q', text);
+    ++calls;
+    paused += context.paused ? 1 : 0;
+}
+
+// 12.14.3절: OnPhaseBegin은 그 단계의 엔진 단계보다 앞(PrePhysics crowd, PostPhysics 스크립트
+// 재개, LateUpdate 타이머), OnPhaseEnd는 그 단계 tick 뒤다. Physics는 프레임에 한 번이고 끝은 단계
+// 끝 엔진 단계(물리 결과) 뒤다. pause 중에도 불리고 편집 프레임에는 불리지 않는다.
+TEST(WorldSubsystem_PhaseHooksWrapEngineStages) {
+    PhaseRecorder::Reset();
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, PhaseRecorder>("PhaseRecorder")};
+    Fixture fixture(types);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(
+        world.SetEngineStage(EngineStage::CrowdUpdate, &RecordStage, const_cast<char*>(&CrowdTag)));
+    REQUIRE(world.SetEngineStage(EngineStage::PhysicsResults, &RecordStage,
+                                 const_cast<char*>(&ResultsTag)));
+    REQUIRE(world.SetEngineStage(EngineStage::ScriptResume, &RecordStage,
+                                 const_cast<char*>(&ResumeTag)));
+    REQUIRE(world.SetEngineStage(EngineStage::Timers, &RecordStage,
+                                 const_cast<char*>(&PhaseTimersTag)));
+    REQUIRE(world.BeginPlay());
+    ResetLog();
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(LogIs("Qb0WsgQe0Qb1RsgQe1Qb2UsgQe2Qb3TsgQe3Qb4Qe4"));
+    CHECK(PhaseRecorder::calls == 10);
+    CHECK(PhaseRecorder::paused == 0);
+
+    world.SetPaused(true);
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(PhaseRecorder::calls == 20);
+    CHECK(PhaseRecorder::paused == 10);
+    world.SetPaused(false);
+    REQUIRE(world.Shutdown());
+}
+
+// 12.14.3절: 단계 hook 안에서는 tick처럼 Actor를 만들고 파괴할 수 있다. 만든 Actor는 다음 시작
+// 처리(다음 프레임)에서 시작하고, 파괴는 그 프레임 정리에서 끝난다.
+TEST(WorldSubsystem_PhaseHooksMaySpawnAndDestroy) {
+    PhaseRecorder::Reset();
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, PhaseRecorder>("PhaseRecorder")};
+    Fixture fixture(types);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    PhaseRecorder::spawnPhase = TickPhase::PostPhysics;
+    REQUIRE(world.Tick(1.0 / 60.0));
+    const ObjectHandle first = PhaseRecorder::spawned;
+    REQUIRE(!first.IsNull());
+    CHECK(PhaseRecorder::destroyed);
+    CHECK(!world.HasActor(first));
+    PhaseRecorder::spawnPhase = TickPhase::Count;
+    REQUIRE(world.Shutdown());
+}
+
+// 12.14.3절: 편집 프레임에는 단계 hook을 부르지 않는다.
+TEST(WorldSubsystem_PhaseHooksSkipEditorFrames) {
+    PhaseRecorder::Reset();
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, PhaseRecorder>("PhaseRecorder")};
+    Fixture fixture(types, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    REQUIRE(world.UpdateEditorFrame(0.25));
+    CHECK(PhaseRecorder::calls == 0);
     REQUIRE(world.Shutdown());
 }
 
