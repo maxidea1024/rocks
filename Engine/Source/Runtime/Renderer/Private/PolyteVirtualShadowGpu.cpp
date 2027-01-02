@@ -369,7 +369,6 @@ PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSetting
         PolyteVirtualShadowInputs shadows;
         shadows.pages = inputs.pages;
         shadows.rowPages = VirtualShadowPoolRowPages(inputs.poolPages);
-        shadows.notesLodPending = inputs.notesLodPending;
         shadows.runs = batch_.Runs();
         shadows.runBatches = batch_.RunBatches();
         PolyteListInputs list;

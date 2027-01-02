@@ -284,8 +284,7 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
                                                     stillness.standsStill);
 #if POLYTE_VIRTUAL_SHADOWS
             // 가려진 것은 그리지 않으므로 다시 그릴 까닭도 없다. 보류한 것은 Post가 적는다.
-            const bool notes = PolyteCull.polyteShadowPool.y != 0u;
-            if (notes && leaf && projected <= threshold && !box.occluded) {
+            if (leaf && projected <= threshold && !box.occluded) {
                 const bool finest =
                     (polytePages.Load(header + PolyteClusterFlagsWord * 4u) & PolyteClusterFinest) != 0u;
                 const uint abandoned = polyteLeaves[leafPlace + PolyteLeafWordsPerUnit];

@@ -82,6 +82,6 @@ Polyte 메시는 page가 올라오기 전에 성긴 단계로 그린다. 그 그
 - 프레임마다 풀의 32분의 1(적어도 64페이지)에서만 바꾼다. 큰 장면을 처음 볼 때 page가 올 때마다 모든 페이지를 다시 그리는 것을 막는다. 고르기는 풀을 돌아가며 한다. 한 자리가 예산을 다 쓰지 못한다.
 - 읽기에 끝내 실패한 page의 자리(Polyte 4.3절)는 표시하지 않는다. 기다려도 나아지지 않는다.
 
-**기본으로 끈다(VSD36).** 켜는 설정은 `render.virtual_shadows.invalidate_on_lod_delta`다(UE `r.Nanite.VSMInvalidateOnLODDelta`, 기본 0). 끄면 `LodPending`을 적지도 보지도 않는다. page가 늦게 올라온 정적 그림자는 그 페이지를 다른 까닭으로 다시 그릴 때까지 성긴 채로 남는다. 켜면 page가 계속 올라오는 장면에서 정적 페이지를 프레임마다 많이 다시 그린다.
+**기본으로 끈다(VSD36).** 켜는 설정은 `render.virtual_shadows.invalidate_on_lod_delta`다(UE `r.Nanite.VSMInvalidateOnLODDelta`, 기본 0). 끄면 되쓰기가 `LodPending`을 보지 않는다. 적는 것은 늘 한다: 성기게 그린 층의 지난 HZB를 버리는 데도 쓰기 때문이다(11.2절). page가 늦게 올라온 정적 그림자는 그 페이지를 다른 까닭으로 다시 그릴 때까지 성긴 채로 남는다. 켜면 page가 계속 올라오는 장면에서 정적 페이지를 프레임마다 많이 다시 그린다.
 
 켰을 때의 구조는 UE의 `DeferredInvalidationBudget`과 같다. UE는 수를 제한하지 않는다.

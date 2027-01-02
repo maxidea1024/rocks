@@ -311,7 +311,6 @@ bool PolyteVirtualShadowRun::AddPasses(const render::SceneGpuFrame& frame) noexc
     draws.binColumns = Span<const uint32>(NoColumns);
     draws.bindings = &stage_.Bindings();
     draws.failures = &drawFailures_;
-    draws.notesLodPending = true;
     return test_.Check(shadows_.AddDraws(frame, settings, draws).IsOk(),
                        "the shadow draws are recorded") &&
            stage_.EndPages(frame);
