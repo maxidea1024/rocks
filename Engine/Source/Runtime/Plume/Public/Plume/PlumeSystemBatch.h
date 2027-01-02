@@ -260,8 +260,8 @@ private:
                          int32 inputOffset, int32 rowCount, uint32 run) noexcept;
     void TransferResults() noexcept;
     // 포트 생성 항목을 이미터마다 모은다(Docs/Design/Plume/12-GameplayIntegration/
-    // 12.15-Pu11c1ChannelPorts.ko.md 12.15.7절 — 결과 옮기기 뒤, 이미터 tick 앞, step마다). 먼저 모든
-    // 이미터의 목록을 비운다. 한 이미터의 모으기가 실패하면 그 목록을 비우고 Error 한 줄이다.
+    // 12.15-Pu11c1ChannelPorts.ko.md 12.15.7절 — 결과 옮기기 뒤, 이미터 tick 앞, step마다). 먼저
+    // 모든 이미터의 목록을 비운다. 한 이미터의 모으기가 실패하면 그 목록을 비우고 Error 한 줄이다.
     void CollectPortSpawns() noexcept;
     void TickEmitters(const PlumeBatchTickArgs& args) noexcept;
     Result<void> CompleteInstances() noexcept;

@@ -1,4 +1,4 @@
-#include "../Private/ChannelEmitterSpawns.h"
+#include <EnginePlume/ChannelEmitterSpawns.h>
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -123,12 +123,12 @@ TEST(EnginePlumeChannelSpawnTable_UeBucketOrder) {
     ChannelEmitterSpawns table = Table({2, 0, 5});
     Array<PlumePortSpawnEntry> entries(TableAllocator());
     REQUIRE(table.Finish(false, 0, entries).IsOk());
-    CHECK(Sequence(table, {{2, 0, 5}, {2, 1, 5}, {2, 2, 5}, {2, 3, 5}, {0, 0, 2}, {0, 1, 2},
-                           {2, 4, 5}}));
+    CHECK(Sequence(table,
+                   {{2, 0, 5}, {2, 1, 5}, {2, 2, 5}, {2, 3, 5}, {0, 0, 2}, {0, 1, 2}, {2, 4, 5}}));
     // 다시 만들어도(자르지 않은 수) 같다.
     table.BuildTable(7);
-    CHECK(Sequence(table, {{2, 0, 5}, {2, 1, 5}, {2, 2, 5}, {2, 3, 5}, {0, 0, 2}, {0, 1, 2},
-                           {2, 4, 5}}));
+    CHECK(Sequence(table,
+                   {{2, 0, 5}, {2, 1, 5}, {2, 2, 5}, {2, 3, 5}, {0, 0, 2}, {0, 1, 2}, {2, 4, 5}}));
 }
 
 // 남은 자리로 잘리면 원소 차례로 앞 원소부터 채운 수로 표를 만든다: 3·4를 5로 → 3·2.

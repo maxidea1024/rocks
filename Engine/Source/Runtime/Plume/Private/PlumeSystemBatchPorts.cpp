@@ -112,8 +112,9 @@ Result<void> PlumeSystemBatch::InitializePorts(Span<const PlumePortRuntime* cons
                         HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::PostTick);
         portFrameEnd_ = portFrameEnd_ ||
                         HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::FrameEnd);
-        portSpawnSources_ = portSpawnSources_ || HasPlumePortRuntimeFlag(source.runtime,
-                                                             PlumePortRuntimeFlags::SpawnRequests);
+        portSpawnSources_ =
+            portSpawnSources_ ||
+            HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::SpawnRequests);
         (void)ports_.TryPushBack(ports[index]); // 위에서 자리를 잡았다
         (void)portSources_.TryPushBack(source); // 위에서 자리를 잡았다
     }
@@ -593,9 +594,9 @@ void PlumeSystemBatch::CollectPortSpawns() noexcept {
                 }
 
                 const PlumePortRuntime* runtime = PortRuntime(source, *instance);
-                auto appended =
-                    runtime->AppendSpawns(PortData(*instance, source), PortContext(*instance, source),
-                                          static_cast<int32>(slot), emitter.portSpawns_);
+                auto appended = runtime->AppendSpawns(
+                    PortData(*instance, source), PortContext(*instance, source),
+                    static_cast<int32>(slot), emitter.portSpawns_);
                 if (!appended) {
                     emitter.portSpawns_.Clear();
                     Log::Error(LogPlume,

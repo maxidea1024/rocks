@@ -349,8 +349,8 @@ void ChannelPortPins::ReadRow(const PlumeVmExternalContext& context, int32 row,
 }
 
 bool ChannelPortPins::MatchRow(const PlumeVmExternalContext& context, int32 row,
-                              const PlumeChannelStore& store, usize index, const Vec3d& origin,
-                              int32 op) const noexcept {
+                               const PlumeChannelStore& store, usize index, const Vec3d& origin,
+                               int32 op) const noexcept {
     if (!allValid_) {
         return false;
     }

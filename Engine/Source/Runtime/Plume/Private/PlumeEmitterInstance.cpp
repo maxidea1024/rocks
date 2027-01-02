@@ -46,7 +46,8 @@ PlumeEmitterInstance::PlumeEmitterInstance() noexcept
       eventSets_(detail::PlumeAllocator()), eventCounts_(detail::PlumeAllocator()),
       handlerUniforms_(detail::PlumeAllocator()), handlerUniformStarts_(detail::PlumeAllocator()),
       grabbed_(detail::PlumeAllocator()), eventSpawns_(detail::PlumeAllocator()),
-      portSpawns_(detail::PlumeAllocator()), bindings_(detail::PlumeAllocator()), portBindings_(detail::PlumeAllocator()) {
+      portSpawns_(detail::PlumeAllocator()), bindings_(detail::PlumeAllocator()),
+      portBindings_(detail::PlumeAllocator()) {
 }
 
 PlumeEmitterInstance::~PlumeEmitterInstance() noexcept {

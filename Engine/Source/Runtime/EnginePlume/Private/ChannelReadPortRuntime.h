@@ -10,6 +10,8 @@
 
 namespace rocks {
 
+struct ChannelReadPortInstanceData;
+
 // ChannelReadPort의 실행 객체다(Docs/Design/Plume/12-GameplayIntegration/
 // 12.15-Pu11c1ChannelPorts.ko.md 12.15.6절 — UE UNiagaraDataInterfaceDataChannelRead
 // InitPerInstanceData·PerInstanceTick·GetVMExternalFunction·PostStageTick). 칸 사본을 갖고 인스턴스

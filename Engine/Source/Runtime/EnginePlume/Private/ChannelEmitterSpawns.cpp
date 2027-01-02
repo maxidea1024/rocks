@@ -1,4 +1,4 @@
-#include "ChannelEmitterSpawns.h"
+#include <EnginePlume/ChannelEmitterSpawns.h>
 
 #include <Base/NumericLimits.h>
 

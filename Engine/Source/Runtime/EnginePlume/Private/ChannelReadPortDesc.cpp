@@ -18,8 +18,8 @@
 #include <Plume/PlumeScriptRole.h>
 
 // ChannelReadPort 서술이다(Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md
-// 12.15.6·12.15.7절 — UE UNiagaraDataInterfaceDataChannelRead::GetFunctionsInternal의 차례·이름·설명
-// 원문).
+// 12.15.6·12.15.7절 — UE UNiagaraDataInterfaceDataChannelRead::GetFunctionsInternal의
+// 차례·이름·설명 원문).
 namespace rocks {
 
 namespace {

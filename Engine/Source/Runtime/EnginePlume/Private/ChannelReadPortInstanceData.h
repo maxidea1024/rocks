@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ChannelEmitterSpawns.h"
+#include <EnginePlume/ChannelEmitterSpawns.h>
 #include "ChannelPortPins.h"
 
 #include <Core/Containers/Array.h>

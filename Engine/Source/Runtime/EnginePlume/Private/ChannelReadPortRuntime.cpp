@@ -230,8 +230,8 @@ ErrorCode SpawnConditionalRows(const PlumeVmExternalContext& context) noexcept {
 }
 
 // specifier 변수 크기다(UE NDCValueSize — int·float는 |값|, 벡터·position은 길이).
-double SpawnVariableSize(const ChannelReadSpawnBound& bound, const ChannelReadPortInstanceData& state,
-                         usize element) noexcept {
+double SpawnVariableSize(const ChannelReadSpawnBound& bound,
+                         const ChannelReadPortInstanceData& state, usize element) noexcept {
     double values[SpawnVariableComponents] = {};
     const usize read = bound.pins.ReadComponents(*state.store, element, state.origin,
                                                  Span<double>(values, SpawnVariableComponents));
@@ -716,9 +716,8 @@ ChannelReadPortRuntime::BindSpawn(const PlumePortBindInfo& info,
     auto slots = bound.pins.Build(state.layout.Get(), pins, firstSlot, missing);
     if (!slots) {
         if (slots.Error() == ErrorCode::OutOfMemory || conditional) {
-            return BindResult::Failure(slots.Error() == ErrorCode::OutOfMemory
-                                           ? slots.Error()
-                                           : ErrorCode::NotFound);
+            return BindResult::Failure(
+                slots.Error() == ErrorCode::OutOfMemory ? slots.Error() : ErrorCode::NotFound);
         }
 
         accepted = false; // VarType이 등록 타입이 아니다
