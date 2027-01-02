@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
+#include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabOverrideIssue.h>
@@ -374,6 +375,15 @@ Result<PrefabInstanceId> DuplicatePrefabPlacement(PrefabPlacementSync& sync,
     }
 
     const ObjectHandle level = record->level;
+    // 원본이 쓰는 원형이다. 공급에 다시 물으면 저장하지 않은 prefab 편집이 사본에만 나타난다
+    // (Docs/Design/Prefab/41-Pf10dDuplicate.ko.md 16.45.20절). 잃은 노드가 있는 인스턴스는 옛
+    // 원형으로 펼치면 그 노드가 돌아올 수 있고, 게임 형태는 lease로 펼쳐야 하므로 다시 묻는다.
+    SharedPtr<const PrefabArchetype> archetype;
+    if (record->lostNodes.IsEmpty() && record->archetype.Get() != nullptr &&
+        record->archetype->Configuration() == ClassDefaultsConfiguration::Editor) {
+        archetype = record->archetype;
+    }
+
     // 복제본은 새 정체성이라 틀을 비운다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O4).
     captured.instanceGuid = instanceGuid;
     captured.entityFrame.Clear();
@@ -384,7 +394,9 @@ Result<PrefabInstanceId> DuplicatePrefabPlacement(PrefabPlacementSync& sync,
     }
 
     captured.transform = local.Value();
-    auto spawned = SpawnPrefabPlacement(placements, level, captured, issues, failure);
+    auto spawned =
+        archetype ? SpawnPrefabPlacementAs(placements, level, captured, archetype, issues, failure)
+                  : SpawnPrefabPlacement(placements, level, captured, issues, failure);
     if (!spawned) {
         return fail(spawned.Error());
     }

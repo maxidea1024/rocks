@@ -173,7 +173,8 @@ private:
 // Level 값이다 — 다른 Level 복사는 Entity 값 다시 매기기와 함께 ST). 복사본을 가리키는 referrer는
 // 없다. 복사본의 명시 override 표지와 인스턴스 단위 undo는 편집 세션 몫(ST)이다. 새 Guid는 호출자가
 // 준다(붙여넣기는 무작위 — TryNewGuid). transform은 World 좌표다(옮긴 Level이면 레벨 좌표로 바꿔
-// 기록하고 다시 곱해 펼친다 — 16.42절 T4).
+// 기록하고 다시 곱해 펼친다 — 16.42절 T4). 사본은 source가 지금 쓰는 원형으로 펼친다. prefab이
+// 그 뒤 바뀌었어도 source와 같은 모양이고, 전파(RebasePrefabWorldInstances)가 둘을 함께 바꾼다.
 //
 // 사용 예(편집기 복제 명령):
 //   auto guid = TryNewGuid();

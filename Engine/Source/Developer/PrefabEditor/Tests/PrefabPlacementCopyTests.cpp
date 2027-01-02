@@ -148,6 +148,67 @@ TEST(PrefabPlacement_EditorCopyReissuesInstance) {
     CHECK(PlacementCount(*side.world, side.level) == 2);
 }
 
+// 놓은 뒤 prefab이 바뀌어도 사본은 원본과 같은 모양이다(Docs/Design/Prefab/
+// 41-Pf10dDuplicate.ko.md 16.45.20절). 새로 놓은 것만 새 모양이다.
+TEST(PrefabPlacement_CopyKeepsTheSourceArchetype) {
+    PlacementScene scene("prefab-placement-copy-archetype");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(33));
+    REQUIRE(side.Open());
+    auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed);
+    const int32 before = PartSetting(*side.world, side.ActorOf(placed.Value()));
+    REQUIRE(before != ChangedSetting);
+    REQUIRE(SetPartSetting(*scene.author, scene.authored, ChangedSetting));
+    REQUIRE(scene.SaveAuthored());
+
+    auto fresh = side.Place(SecondInstance, At(0.0, 0.0, 0.0));
+    REQUIRE(fresh);
+    CHECK(PartSetting(*side.world, side.ActorOf(fresh.Value())) == ChangedSetting);
+    auto copy =
+        DuplicatePrefabPlacement(*side.sync, placed.Value(), ThirdInstance, At(0.0, SecondY, 0.0));
+    REQUIRE(copy);
+    CHECK(PartSetting(*side.world, side.ActorOf(copy.Value())) == before);
+    const PrefabInstanceRecord* source = side.prefabs->FindInstance(placed.Value());
+    const PrefabInstanceRecord* record = side.prefabs->FindInstance(copy.Value());
+    REQUIRE(source != nullptr && record != nullptr);
+    CHECK(record->archetype.Get() == source->archetype.Get());
+    CHECK(record->resolvedRevision == source->resolvedRevision);
+    // 값이 같으므로 override가 생기지 않는다.
+    CHECK(record->overrides.values.IsEmpty());
+}
+
+// 원형을 줄 때의 거부다. 실패는 World를 바꾸지 않는다.
+TEST(PrefabPlacement_SpawnAsRejectsAnotherArchetype) {
+    PlacementScene scene("prefab-placement-spawn-as");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(34));
+    REQUIRE(side.Open());
+    auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed);
+    const PrefabInstanceRecord* source = side.prefabs->FindInstance(placed.Value());
+    REQUIRE(source != nullptr);
+    const SharedPtr<const PrefabArchetype> archetype = source->archetype;
+    PrefabPlacement placement(scene.env.allocator);
+    REQUIRE(side.Placement(SecondInstance, PrefabId, At(0.0, 0.0, 0.0), placement));
+
+    auto missing = SpawnPrefabPlacementAs(*side.placements, side.level, placement, {});
+    CHECK(!missing && missing.Error() == ErrorCode::InvalidArgument);
+    placement.instanceGuid = Guid{};
+    auto unnamed = SpawnPrefabPlacementAs(*side.placements, side.level, placement, archetype);
+    CHECK(!unnamed && unnamed.Error() == ErrorCode::InvalidArgument);
+    placement.instanceGuid = SecondInstance;
+    REQUIRE(placement.prefab.TryAssign(FixedId(LevelId), StringView()));
+    AssetDiagnostic failure;
+    auto other = SpawnPrefabPlacementAs(*side.placements, side.level, placement, archetype, nullptr,
+                                        &failure);
+    CHECK(!other && other.Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.error == ErrorCode::InvalidArgument);
+    CHECK(side.prefabs->InstanceCount() == 1);
+}
+
 // Tryout 복제 전 sync: 편집 World에서 옮긴 인스턴스를 SyncLevelsForTryout하면 배치 기록이 옮긴
 // transform을 담는다. 저장 길로 본문·행을 만들어 Tryout World에 편입하면 추적 열쇠·펼친 Actor
 // ID가 편집 World와 같고 transform·weak(행)가 맞다. Tryout World에는 SyncLevelsForTryout이
