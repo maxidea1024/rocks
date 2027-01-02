@@ -40,7 +40,7 @@ struct IkRigAutoIkResult {
 //                     .rig = rig});
 //   Array<Name> made(allocator);
 //   const IkRigGoalRequest goal{.name = "hand_l_Goal", .bone = handLeft};
-//   (void)edits.AddGoals({&goal, 1}, solvers, made);
+//   (void)edits.AddGoals({&goal, 1}, {.solvers = solvers}, made);
 class IkRigEdits final {
 public:
     // 편집의 이름과 오류다.
@@ -55,8 +55,8 @@ public:
 
     // --- 목표 ---
 
-    // 목표를 더해 solvers에 잇고, 지은 이름을 out에 더한다.
-    Result<void> AddGoals(Span<const IkRigGoalRequest> goals, Span<const ObjectHandle> solvers,
+    // 목표를 더해 targets에 잇고, 지은 이름을 out에 더한다.
+    Result<void> AddGoals(Span<const IkRigGoalRequest> goals, const IkRigGoalTargets& targets,
                           Array<Name>& out) noexcept;
     // 지은 이름을 준다. 이름이 겹치면 번호를 센다. 오류: 빈 글 InvalidArgument.
     Result<Name> RenameGoal(Name goal, StringView name) noexcept;
@@ -87,10 +87,9 @@ public:
 
     // --- 사슬 ---
 
-    // 사슬을 더한다. 새로 만드는 목표는 goalSolvers에 잇는다. 지은 이름을 out에 더한다.
-    Result<void> AddChains(Span<const IkRigChainRequest> chains,
-                           Span<const ObjectHandle> goalSolvers, Array<Name>& out,
-                           bool isMirror = false) noexcept;
+    // 사슬을 더한다. 새로 만드는 목표는 targets에 잇는다. 지은 이름을 out에 더한다.
+    Result<void> AddChains(Span<const IkRigChainRequest> chains, const IkRigGoalTargets& targets,
+                           Array<Name>& out, bool isMirror = false) noexcept;
     Result<Name> RenameChain(Name chain, StringView name) noexcept;
     Result<void> SetChainStartBone(Name chain, Name bone) noexcept;
     Result<void> SetChainEndBone(Name chain, Name bone) noexcept;
@@ -137,6 +136,12 @@ private:
     // 사슬 하나를 고친다. edit는 Result<bool>(IkRigChain&)이다.
     template <class Edit>
     Result<void> EditChain(Name chain, StringView title, Edit&& edit) noexcept;
+    // targets의 솔버를 out에 모은다. 새 솔버는 record에서 먼저 더한다.
+    Result<void> PrepareTargets(IkRigRecord& record, const IkRigGoalTargets& targets,
+                                Array<ObjectHandle>& out) noexcept;
+    // goal이 이어졌고 목표를 여럿 잇는 솔버를 out에 모은다.
+    Result<void> FindSolversOf(IkRigRecord& record, Name goal,
+                               Array<ObjectHandle>& out) const noexcept;
     Result<Name> BoneOfGoal(Name goal) const noexcept;
     // 목표를 더하고 solvers에 잇는다.
     Result<Name> AddGoal(IkRigRecord& record, StringView name, Name bone,

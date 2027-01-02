@@ -69,7 +69,7 @@ struct RigBench : AssetEditsScene {
     Name AddGoal(StringView name, StringView bone, Span<const ObjectHandle> solvers = {}) noexcept {
         Array<Name> made(env.allocator);
         const IkRigGoalRequest goal{.name = name, .bone = Intern(bone)};
-        CHECK(Edits().AddGoals(Span<const IkRigGoalRequest>(&goal, 1), solvers, made));
+        CHECK(Edits().AddGoals(Span<const IkRigGoalRequest>(&goal, 1), {.solvers = solvers}, made));
         return made.IsEmpty() ? Name{} : made[0];
     }
 

@@ -7,6 +7,10 @@
 #include "../EditorAnimationLog.h"
 #include "../SelfCheckAssets.h"
 #include "Chains/IkRigChainPanel.h"
+#include "Hierarchy/IkRigHierarchyCommands.h"
+#include "Hierarchy/IkRigHierarchyPanel.h"
+#include "Hierarchy/IkRigTree.h"
+#include "Hierarchy/IkRigTreeSource.h"
 #include "IkRigActions.h"
 #include "IkRigBoneSource.h"
 #include "IkRigCommands.h"
@@ -41,15 +45,18 @@ namespace rocks::editor {
 namespace ik_rig_window {
 
 // 오른쪽 기둥의 몫, 그 뒤에 나눈 왼쪽 기둥의 몫, 오른쪽에서 Asset Browser의 몫, 가운데에서 Output
-// Log의 몫이다. UE가 적은 비율(0.2 : 0.8 : 0.2, 0.6 : 0.6, 0.6 : 0.2)이다.
+// Log의 몫, 왼쪽에서 Solver Stack의 몫이다. UE가 적은 비율(0.2 : 0.8 : 0.2, 0.6 : 0.6, 0.6 : 0.2,
+// 0.6 : 0.4)이다.
 constexpr float DetailsShare = 0.2f;
-constexpr float SolverStackShare = 0.2f / 1.2f;
+constexpr float HierarchyShare = 0.2f / 1.2f;
+constexpr float SolverStackShare = 0.4f;
 constexpr float AssetBrowserShare = 0.5f;
 constexpr float OutputLogShare = 0.25f;
 // 까닭을 읽을 만큼 알림을 둔다(초).
 constexpr float FailureSeconds = 5.0f;
 constexpr TextLiteral ViewportText = Loc("IkRigEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral AssetBrowserText = Loc("IkRigEditor.Tab.AssetBrowser", "Asset Browser");
+constexpr TextLiteral HierarchyText = Loc("IkRigEditor.Tab.Hierarchy", "Hierarchy");
 constexpr TextLiteral SolverStackText = Loc("IkRigEditor.Tab.SolverStack", "Solver Stack");
 constexpr TextLiteral RetargetingText = Loc("IkRigEditor.Tab.Retargeting", "IK Retargeting");
 constexpr TextLiteral DetailsText = Loc("IkRigEditor.Tab.Details", "Details");
@@ -64,6 +71,7 @@ constexpr TextLiteral BusyText =
 constexpr ui::VectorImageKey AutoChainsIcon =
     ui::VectorImageKey::FromPath("IkRigEditor/AutoChains");
 constexpr ui::VectorImageKey AutoIkIcon = ui::VectorImageKey::FromPath("IkRigEditor/AutoIk");
+constexpr ui::VectorImageKey HierarchyIcon = ui::VectorImageKey::FromPath("IkRigEditor/Hierarchy");
 constexpr ui::VectorImageKey SolverStackIcon =
     ui::VectorImageKey::FromPath("IkRigEditor/SolverStack");
 constexpr ui::VectorImageKey RetargetingIcon =
@@ -84,7 +92,7 @@ TextContextSnapshot CurrentTextContext() noexcept {
 
 IkRigWindow::IkRigWindow(Allocator& allocator) noexcept
     : allocator_(allocator), state_(allocator, ik_rig_window::CurrentTextContext()),
-      goalDrag_(allocator), cells_(allocator) {
+      goalDrag_(allocator), cells_(allocator), add_(allocator) {
 }
 
 IkRigWindow::~IkRigWindow() noexcept {
@@ -125,6 +133,8 @@ Result<void> IkRigWindow::Build(const IkRigWindowArgs& args) noexcept {
     built = built ? BuildCommands(args) : Move(built);
     built = built ? preview_->Connect(commands_) : Move(built);
     built = built ? BuildAnimations(args) : Move(built);
+    built = built ? BuildAdding(args) : Move(built);
+    built = built ? BuildHierarchy(args) : Move(built);
     built = built ? BuildLists(args) : Move(built);
     built = built ? BuildDocks(args) : Move(built);
     if (!built) {
@@ -228,6 +238,53 @@ Result<void> IkRigWindow::BuildCommands(const IkRigWindowArgs& args) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> IkRigWindow::BuildAdding(const IkRigWindowArgs& args) noexcept {
+    return add_.Start(
+        {.state = &state_,
+         .edits = edits_.Get(),
+         .shaper = shaper_,
+         .platform = args.platform,
+         .findAnchor = Delegate<const ui::Element*()>::CreateLambda(
+             [this]() noexcept { return static_cast<const ui::Element*>(docks_.Get()); }),
+         .notify = IkRigActions::NoticeHandler::CreateRaw(this, &IkRigWindow::Notify)});
+}
+
+Result<void> IkRigWindow::BuildHierarchy(const IkRigWindowArgs& args) noexcept {
+    auto source = SharedPtr<IkRigTreeSource>::TryMake(allocator_, allocator_);
+    auto commands = SharedPtr<IkRigHierarchyCommands>::TryMake(allocator_, allocator_);
+    auto panel = SharedPtr<IkRigHierarchyPanel>::TryMake(allocator_, allocator_);
+    if (!source || !commands || !panel) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    treeSource_ = Move(source.Value());
+    hierarchyCommands_ = Move(commands.Value());
+    hierarchy_ = Move(panel.Value());
+    Result<void> ready = treeSource_->Start(state_, ik_rig_window::CurrentTextContext());
+    ready =
+        ready
+            ? hierarchyCommands_->Start({.state = &state_,
+                                         .edits = edits_.Get(),
+                                         .actions = actions_,
+                                         .add = &add_,
+                                         .set = args.commandSet,
+                                         .bindings = args.editor->bindings,
+                                         .shaper = shaper_,
+                                         .beginRename = Delegate<void(Name, uint32)>::CreateLambda(
+                                             [this](Name goal, uint32 user) noexcept {
+                                                 hierarchy_->Tree()->BeginRename(goal, user);
+                                             })})
+            : Move(ready);
+    return ready ? hierarchy_->Initialize({.tree = {.state = &state_,
+                                                    .edits = edits_.Get(),
+                                                    .source = treeSource_,
+                                                    .commands = hierarchyCommands_,
+                                                    .shaper = shaper_,
+                                                    .platform = args.platform},
+                                           .browsing = args.editor->details.browsing})
+                 : Move(ready);
+}
+
 Result<void> IkRigWindow::BuildLists(const IkRigWindowArgs& args) noexcept {
     auto bones = SharedPtr<IkRigBoneSource>::TryMake(allocator_, allocator_);
     auto solvers = SharedPtr<IkRigSolverStack>::TryMake(allocator_, allocator_);
@@ -239,13 +296,18 @@ Result<void> IkRigWindow::BuildLists(const IkRigWindowArgs& args) noexcept {
     bones_ = Move(bones.Value());
     solvers_ = Move(solvers.Value());
     chains_ = Move(chains.Value());
+    auto mirror = Delegate<void(Span<const Name>)>::CreateLambda(
+        [this](Span<const Name> names) noexcept { add_.MirrorChains(names); });
     Result<void> ready =
         solvers_->Initialize({.state = &state_, .edits = edits_.Get(), .shaper = shaper_});
     return ready ? chains_->Initialize({.list = {.state = &state_,
                                                  .edits = edits_.Get(),
                                                  .bones = bones_,
                                                  .shaper = shaper_,
-                                                 .platform = args.platform}})
+                                                 .platform = args.platform,
+                                                 .onMirror = Move(mirror)},
+                                        .onAdd = Delegate<void()>::CreateLambda(
+                                            [this]() noexcept { add_.AddChains(); })})
                  : Move(ready);
 }
 
@@ -284,7 +346,10 @@ Result<void> IkRigWindow::PlaceTabs(ui::DockManager& area) noexcept {
     ready = ready ? area.Dock(IkRigRetargetingTab, IkRigAssetBrowserTab, ui::DockSide::Center)
                   : Move(ready);
     ready = ready ? area.ActivateTab(IkRigAssetBrowserTab) : Move(ready);
-    ready = ready ? area.DockAtEdge(IkRigSolverStackTab, ui::DockSide::Left, SolverStackShare)
+    ready = ready ? area.DockAtEdge(IkRigHierarchyTab, ui::DockSide::Left, HierarchyShare)
+                  : Move(ready);
+    ready = ready ? area.Dock(IkRigSolverStackTab, IkRigHierarchyTab, ui::DockSide::Bottom,
+                              SolverStackShare)
                   : Move(ready);
     return ready ? area.SetHideTabWell(IkRigViewportTab, true) : Move(ready);
 }
@@ -301,6 +366,7 @@ Result<void> IkRigWindow::RegisterTabs(ui::DockManager& area) noexcept {
     const Tab tabs[] = {
         {IkRigViewportTab, ViewportText, panel_icons::Viewport, preview_->Content(), {}},
         {IkRigAssetBrowserTab, AssetBrowserText, ui::icons::BrowseContent, animations_, {}},
+        {IkRigHierarchyTab, HierarchyText, HierarchyIcon, SharedPtr<ui::Element>(hierarchy_), {}},
         {IkRigSolverStackTab,
          SolverStackText,
          SolverStackIcon,
@@ -346,6 +412,15 @@ void IkRigWindow::Release() noexcept {
         actions_->Release();
     }
 
+    add_.Release();
+    if (hierarchyCommands_) {
+        hierarchyCommands_->Release();
+    }
+
+    if (hierarchy_) {
+        hierarchy_->Release();
+    }
+
     // 목록은 탭이 쥐므로 창보다 오래 남을 수 있다.
     if (messagesView_) {
         messagesView_->SetSource(nullptr);
@@ -376,6 +451,10 @@ void IkRigWindow::Release() noexcept {
     edits_.Reset();
     assets_ = nullptr;
     window_ = nullptr;
+}
+
+IkRigHierarchyPanel* IkRigWindow::Hierarchy() const noexcept {
+    return hierarchy_.Get();
 }
 
 IkRigSolverStack* IkRigWindow::SolverStack() const noexcept {
@@ -425,6 +504,7 @@ void IkRigWindow::Update() noexcept {
     if (const TextContextSnapshot context = ik_rig_window::CurrentTextContext();
         context.Revision() != textRevision_) {
         textRevision_ = context.Revision();
+        treeSource_->SetContext(context);
         if (auto shown = state_.Messages().SetContext(context); !shown) {
             Log::Warning(LogEditorAnimation,
                          "The IK rig messages keep their previous language ({Error})",
@@ -434,6 +514,7 @@ void IkRigWindow::Update() noexcept {
 
     (void)state_.Update();
     bones_->Show(state_.Mesh());
+    hierarchy_->Update();
     solvers_->Update();
     chains_->Update();
     UpdatePreview();
@@ -473,10 +554,11 @@ bool IkRigWindow::SelfCheck(const PanelSelfCheckContext&) noexcept {
     bool passed = true;
     ExpectSelfCheck(docks_->IsOpen(IkRigViewportTab) && docks_->IsOpen(IkRigOutputLogTab) &&
                         docks_->IsOpen(IkRigDetailsTab) && docks_->IsOpen(IkRigAssetBrowserTab) &&
-                        docks_->IsOpen(IkRigSolverStackTab) && docks_->IsOpen(IkRigRetargetingTab),
+                        docks_->IsOpen(IkRigHierarchyTab) && docks_->IsOpen(IkRigSolverStackTab) &&
+                        docks_->IsOpen(IkRigRetargetingTab),
                     "IK rig editor",
-                    "the Viewport, Output Log, Details, Asset Browser, Solver Stack and IK "
-                    "Retargeting tabs are open",
+                    "the Viewport, Output Log, Details, Asset Browser, Hierarchy, Solver "
+                    "Stack and IK Retargeting tabs are open",
                     passed);
     return passed;
 }

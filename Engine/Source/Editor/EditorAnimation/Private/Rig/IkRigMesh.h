@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/BoneHierarchy.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -27,7 +28,8 @@ namespace rocks::editor {
 class IkRigMesh final {
 public:
     explicit IkRigMesh(Allocator& allocator) noexcept
-        : bones_(allocator), input_(allocator), hierarchy_(allocator), model_(allocator) {
+        : bones_(allocator), input_(allocator), hierarchy_(allocator), source_(allocator),
+          model_(allocator) {
     }
 
     // input_이 bones_를 가리킨다.
@@ -52,6 +54,12 @@ public:
         return model_;
     }
 
+    // Model과 같은 본으로 out을 다시 짓는다. 본 아래에 행을 더할 쪽이 자기 모델을 만들 때 쓴다.
+    // names는 메시의 이름을 발급한 pool이다. 오류: pool의 오류, 할당 실패(빈 모델이 된다).
+    Result<void> BuildModel(SkeletonModel& out, NamePool& names) const noexcept {
+        return out.Build({.meshBones = &source_, .names = &names});
+    }
+
     // 메시의 스켈레톤 에셋이다. 대표 에셋이 아니면 빈 id다.
     AssetId SkeletonAsset() const noexcept {
         return skeleton_;
@@ -66,6 +74,8 @@ private:
     PoseSkeleton bones_;
     SkeletonHierarchy input_;
     IkHierarchy hierarchy_;
+    // 본의 이름과 부모만 있다.
+    BoneHierarchy source_;
     SkeletonModel model_;
     AssetId skeleton_{};
 };

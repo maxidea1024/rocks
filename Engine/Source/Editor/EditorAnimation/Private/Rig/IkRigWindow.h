@@ -3,6 +3,7 @@
 #include "../Details/AnimationCells.h"
 #include "IkRigState.h"
 #include "Preview/IkRigGoalDrag.h"
+#include "Questions/IkRigAddTask.h"
 
 #include <Base/Types.h>
 #include <Core/Delegate.h>
@@ -38,8 +39,11 @@ class IkRigBoneSource;
 class IkRigChainPanel;
 class IkRigDetails;
 class IkRigEdits;
+class IkRigHierarchyCommands;
+class IkRigHierarchyPanel;
 class IkRigPreview;
 class IkRigSolverStack;
+class IkRigTreeSource;
 class MessageLogListView;
 class PreviewSceneTab;
 class ShellExtensions;
@@ -115,9 +119,15 @@ public:
         return details_.Get();
     }
 
-    // Solver Stack과 IK Retargeting 탭의 내용이다. 만들다 실패한 창이면 null이다.
+    // Hierarchy, Solver Stack, IK Retargeting 탭의 내용이다. 만들다 실패한 창이면 null이다.
+    IkRigHierarchyPanel* Hierarchy() const noexcept;
     IkRigSolverStack* SolverStack() const noexcept;
     IkRigChainPanel* Chains() const noexcept;
+
+    // 새 목표와 새 사슬을 묻고 만드는 일이다.
+    IkRigAddTask& Adding() noexcept {
+        return add_;
+    }
 
     // 툴바의 Reset과 자동 만들기 둘이다. 창을 프레임마다 맞추기 시작한다.
     Result<void> FillToolBar(ui::ToolBarBuilder& bar) noexcept;
@@ -131,6 +141,8 @@ private:
     Result<void> BuildMessages(const IkRigWindowArgs& args) noexcept;
     Result<void> BuildActions() noexcept;
     Result<void> BuildCommands(const IkRigWindowArgs& args) noexcept;
+    Result<void> BuildAdding(const IkRigWindowArgs& args) noexcept;
+    Result<void> BuildHierarchy(const IkRigWindowArgs& args) noexcept;
     Result<void> BuildLists(const IkRigWindowArgs& args) noexcept;
     Result<void> BuildDocks(const IkRigWindowArgs& args) noexcept;
     Result<void> RegisterTabs(ui::DockManager& area) noexcept;
@@ -164,6 +176,10 @@ private:
     SharedPtr<IkRigPreview> preview_;
     SharedPtr<IkRigDetails> details_;
     SharedPtr<IkRigActions> actions_;
+    IkRigAddTask add_;
+    SharedPtr<IkRigTreeSource> treeSource_;
+    SharedPtr<IkRigHierarchyCommands> hierarchyCommands_;
+    SharedPtr<IkRigHierarchyPanel> hierarchy_;
     SharedPtr<IkRigBoneSource> bones_;
     SharedPtr<IkRigSolverStack> solvers_;
     SharedPtr<IkRigChainPanel> chains_;

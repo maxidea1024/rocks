@@ -47,6 +47,11 @@ public:
     // 문서나 미리 보기 메시, 그 스켈레톤이 바뀌었으면 다시 읽는다. 읽었으면 참이다. 읽지 못하면
     // 앞의 것이 남고 로그에 한 번 적는다.
     bool Update() noexcept;
+    // 다음 Update가 바뀐 것이 없어도 메시의 본까지 다시 읽게 한다.
+    void RequestReload() noexcept {
+        wantsReload_ = true;
+    }
+
     // 다시 읽을 때마다 는다.
     uint64 Revision() const noexcept {
         return revision_;
@@ -132,6 +137,7 @@ private:
     ErrorCode problem_ = ErrorCode::None;
     MeshStamp meshStamp_;
     bool isMeshRead_ = false;
+    bool wantsReload_ = false;
 };
 
 } // namespace rocks::editor

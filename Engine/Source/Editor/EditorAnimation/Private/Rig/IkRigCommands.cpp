@@ -7,6 +7,7 @@
 #include "../Preview/AnimationPreviewCommandList.h"
 #include "../Preview/AnimationPreviewCommands.h"
 #include "../Preview/AnimationSkeletonCommands.h"
+#include "Hierarchy/IkRigHierarchyCommands.h"
 #include "IkRigActions.h"
 #include "Preview/IkRigPreview.h"
 
@@ -64,6 +65,10 @@ Result<void> DefineIkRigCommands(ui::CommandSet& set, Allocator& allocator) noex
             !added) {
             return added;
         }
+    }
+
+    if (auto defined = DefineIkRigHierarchyCommands(set, category); !defined) {
+        return defined;
     }
 
     if (auto defined = DefineAnimationSkeletonCommands(set, IkRigEditorCommandDomain, category);

@@ -14,6 +14,7 @@ inline constexpr StringView IkRigOutputLogTab = "IkRigEditor.OutputLog";
 inline constexpr StringView IkRigViewportTab = "IkRigEditor.Viewport";
 inline constexpr StringView IkRigPreviewSceneTab = "IkRigEditor.PreviewScene";
 inline constexpr StringView IkRigAssetBrowserTab = "IkRigEditor.AssetBrowser";
+inline constexpr StringView IkRigHierarchyTab = "IkRigEditor.Hierarchy";
 inline constexpr StringView IkRigSolverStackTab = "IkRigEditor.SolverStack";
 inline constexpr StringView IkRigRetargetingTab = "IkRigEditor.Retargeting";
 
@@ -29,6 +30,30 @@ inline constexpr Guid IkRigAutoChainsCommand{IkRigEditorCommandDomain, 2};
 inline constexpr Guid IkRigAutoIkCommand{IkRigEditorCommandDomain, 3};
 // 세부 창에 에셋의 설정을 보인다.
 inline constexpr Guid IkRigAssetSettingsCommand{IkRigEditorCommandDomain, 4};
+
+// Hierarchy 탭의 명령이다. 61 앞의 번호는 재생과 스켈레톤 보기의 것이다. 지우기와 이름 바꾸기는
+// 공용 편집 셋의 명령을 쓴다.
+//
+// 고른 본마다 목표를 만든다.
+inline constexpr Guid IkRigNewGoalCommand{IkRigEditorCommandDomain, 61};
+// 고른 목표를 고른 솔버에 잇거나 푼다.
+inline constexpr Guid IkRigConnectGoalCommand{IkRigEditorCommandDomain, 62};
+inline constexpr Guid IkRigDisconnectGoalCommand{IkRigEditorCommandDomain, 63};
+// 고른 본을 고른 솔버의 시작 본이나 끝 본으로 한다.
+inline constexpr Guid IkRigSetStartBoneCommand{IkRigEditorCommandDomain, 64};
+inline constexpr Guid IkRigSetEndBoneCommand{IkRigEditorCommandDomain, 65};
+// 고른 솔버에 고른 본의 설정을 더하거나 지운다.
+inline constexpr Guid IkRigAddBoneSettingsCommand{IkRigEditorCommandDomain, 66};
+inline constexpr Guid IkRigRemoveBoneSettingsCommand{IkRigEditorCommandDomain, 67};
+// 고른 본을 모든 솔버에서 빼거나 다시 넣는다.
+inline constexpr Guid IkRigExcludeBoneCommand{IkRigEditorCommandDomain, 68};
+inline constexpr Guid IkRigIncludeBoneCommand{IkRigEditorCommandDomain, 69};
+// 고른 본에서 리타깃 사슬을 만든다.
+inline constexpr Guid IkRigNewChainCommand{IkRigEditorCommandDomain, 70};
+inline constexpr Guid IkRigSetPelvisCommand{IkRigEditorCommandDomain, 71};
+inline constexpr Guid IkRigClearPelvisCommand{IkRigEditorCommandDomain, 72};
+// 미리 보기 메시의 본을 다시 읽는다.
+inline constexpr Guid IkRigRefreshHierarchyCommand{IkRigEditorCommandDomain, 73};
 
 // 툴바와 그 묶음이다.
 inline constexpr StringView IkRigEditorToolBarName = "AssetEditor.IkRigEditor.ToolBar";

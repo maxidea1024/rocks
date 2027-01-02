@@ -51,9 +51,16 @@ Result<SharedPtr<const IkRigMesh>> IkRigMesh::Read(EditorPackageSet& packages, A
                 out.skeleton_ = owner.Value();
             }
 
-            if (auto shown =
-                    out.model_.Build({.meshBones = &value.bones, .names = registry.Names()});
-                !shown) {
+            for (const BoneInfo& bone : value.bones.bones) {
+                BoneInfo copied(allocator);
+                copied.name = bone.name;
+                copied.parentIndex = bone.parentIndex;
+                if (auto added = out.source_.bones.TryPushBack(Move(copied)); !added) {
+                    return added;
+                }
+            }
+
+            if (auto shown = out.BuildModel(out.model_, *registry.Names()); !shown) {
                 return shown;
             }
 

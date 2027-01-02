@@ -97,6 +97,8 @@ public:
     StringView GetText() const noexcept;
     // 원래 글자를 바꾼다(레이블과 편집 상자 모두 — 알리지 않는다).
     Result<void> SetText(StringView text) noexcept;
+    // 편집하지 않을 때 보이는 글의 typeface를 바꾼다. 다른 항목을 다시 묶는 행이 쓴다.
+    Result<void> SetTypeface(Typeface typeface) noexcept;
     void SetReadOnly(bool readOnly) noexcept;
     bool IsReadOnly() const noexcept;
     // 편집을 시작한다(위 조건). 초점은 user의 것을 상자로 옮기고, 끝나면 되돌린다.

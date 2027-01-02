@@ -584,6 +584,7 @@
     {symbol: "SkeletonExtraRow", name: "text", reason: "name of a row the editor adds under a bone (asset data), not translated"},
     {symbol: "SkeletonModel::TextOf", name: "return", reason: "bone, socket or mesh name (data entered by the user), not translated"},
     {symbol: "SkeletonTreeFilter::Options", name: "text", reason: "search text typed by the user, matched as entered"},
+    {symbol: "SkeletonTreeView::IsItemFound", name: "text", reason: "search text typed by the user, matched as entered"},
     {symbol: "SkeletonTreeView::SearchText", name: "return", reason: "search text typed by the user, matched as entered"},
     {symbol: "SkeletonTreeView::SetSearchText", name: "text", reason: "search text typed by the user, matched as entered"},
     {symbol: "SkeletonViewOverlay::Caption", name: "return", reason: "bone name and values already resolved for the viewport"},

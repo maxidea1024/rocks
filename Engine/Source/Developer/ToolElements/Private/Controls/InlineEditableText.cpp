@@ -127,6 +127,15 @@ Result<void> InlineEditableText::ShapeLabel() noexcept {
     return shaped;
 }
 
+Result<void> InlineEditableText::SetTypeface(Typeface typeface) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    typeface_ = typeface;
+    return ShapeLabel();
+}
+
 void InlineEditableText::SetReadOnly(bool readOnly) noexcept {
     readOnly_ = readOnly;
     if (readOnly_) {

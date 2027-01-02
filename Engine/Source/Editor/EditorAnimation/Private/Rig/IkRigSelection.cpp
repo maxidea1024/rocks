@@ -1,55 +1,11 @@
 #include "IkRigSelection.h"
 
+#include "IkRigItemFollow.h"
 #include "IkRigSnapshot.h"
 
 #include <Core/Move.h>
 
 namespace rocks::editor {
-
-namespace ik_rig_selection {
-
-bool Contains(Span<const Name> names, Name name) noexcept {
-    for (const Name other : names) {
-        if (other == name) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// before의 같은 자리에서 이름만 바뀐 줄이면 새 이름을, 그대로 있으면 name을, 없어졌으면 빈 이름을
-// 준다.
-Name FollowName(Name name, Span<const Name> before, Span<const Name> after) noexcept {
-    if (Contains(after, name)) {
-        return name;
-    }
-
-    // 줄이 늘거나 줄었으면 자리가 같은 줄이라고 볼 수 없다.
-    if (before.Size() != after.Size()) {
-        return {};
-    }
-
-    for (usize index = 0; index < before.Size(); ++index) {
-        if (before[index] == name) {
-            return Contains(before, after[index]) ? Name{} : after[index];
-        }
-    }
-
-    return {};
-}
-
-bool HasSettings(const IkRigItem& item, const IkRigSnapshot& snapshot) noexcept {
-    const IkRigSolverSnapshot* const solver = snapshot.FindSolver(item.solver);
-    if (solver == nullptr) {
-        return false;
-    }
-
-    return item.kind == IkRigItemKind::GoalSettings ? solver->goalSettings.Contains(item.name)
-                                                    : solver->boneSettings.Contains(item.name);
-}
-
-} // namespace ik_rig_selection
 
 IkRigSelection::IkRigSelection(Allocator& allocator) noexcept
     : items_(allocator), solvers_(allocator), chains_(allocator), goalNames_(allocator),
@@ -153,31 +109,20 @@ void IkRigSelection::Clear() noexcept {
 }
 
 void IkRigSelection::Follow(const IkRigSnapshot& snapshot) noexcept {
-    using namespace ik_rig_selection;
     bool isChanged = false;
     for (usize index = items_.Size(); index > 0; --index) {
         IkRigItem& item = items_[index - 1];
-        if (item.kind == IkRigItemKind::Bone) {
-            continue;
-        }
-
-        if (item.kind != IkRigItemKind::BoneSettings) {
-            const Name name = FollowName(item.name, goalNames_.View(), snapshot.goals.View());
-            isChanged = isChanged || name != item.name;
-            item.name = name;
-        }
-
-        const bool isGone = item.name.IsNone() ||
-                            (item.kind != IkRigItemKind::Goal && !HasSettings(item, snapshot));
-        if (isGone) {
+        const Name before = item.name;
+        const bool isKept = FollowIkRigItem(item, goalNames_.View(), snapshot);
+        isChanged = isChanged || !isKept || item.name != before;
+        if (!isKept) {
             (void)items_.TryRemoveAt(index - 1);
-            isChanged = true;
         }
     }
 
     for (usize index = chains_.Size(); index > 0; --index) {
         const Name name =
-            FollowName(chains_[index - 1], chainNames_.View(), snapshot.chains.View());
+            FollowIkRigName(chains_[index - 1], chainNames_.View(), snapshot.chains.View());
         isChanged = isChanged || name != chains_[index - 1];
         chains_[index - 1] = name;
         if (name.IsNone()) {

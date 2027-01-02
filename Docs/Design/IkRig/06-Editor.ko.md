@@ -232,7 +232,13 @@ preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::S
 - 위에는 `+` 단추(문맥 메뉴와 같은 메뉴), 찾기(`Filter Hierarchy Tree...`), 거르기: Show All Types, Show Only Bones, Show Only Goals, Show Only Bone Settings, Hide Unaffected Bones, Clear Filters.
 - 처음에는 모두 펼친다. 두 번 누르면 아래까지 모두 펼치거나 접는다. F2는 목표의 이름을 바꾼다.
 - 목표를 본에 끌어 놓으면 목표의 본이 바뀐다.
-- 메시가 없으면 가운데에 `Select Preview Mesh` 단추를 보인다(UE `Import Hierarchy`).
+- Hide Unaffected Bones와 종류의 거르기는 함께 걸 수 있다. Clear Filters는 둘 다 푼다. 찾는 글은 그대로다.
+- 이름을 바꾸려는 목표가 숨어 있으면 찾는 글과 거르기를 풀고 이름 칸을 연다.
+- 메시가 없으면 맨 위에 초록 `Select Preview Mesh` 단추만 보인다(UE `Import Hierarchy`). 누르면 스켈레탈 메시의 목록이 열리고, 고르면 rig의 `previewMesh`로 적는다.
+- Delete와 Backspace는 고른 목표와 설정을 지운다. 문맥 메뉴에는 지우기와 이름 바꾸기가 없다(UE와 같다).
+- 고른 것이 없으면 메뉴의 맨 위에 `Nothing selected.`를 보인다. Set End Bone은 쓸 수 있을 때만 보인다.
+- 시작 본이나 끝 본을 정하면 세부 창이 그 솔버를 보인다. 본 설정을 더하거나 지우면 고른 본을 보인다.
+- Refresh Hierarchy는 미리 보기 메시의 본을 다시 읽는다. 에셋은 바뀌지 않는다.
 
 문맥 메뉴:
 
@@ -255,11 +261,15 @@ preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::S
 
 물음은 기록을 열기 전에 모두 마친다. 기록은 "Add New Goals" 하나다.
 
-물음 창은 `ui::OpenModalWindow`로 만든다. 답은 콜백으로 오므로 물음을 차례로 잇고 마지막에 적는다. 적을 때 솔버와 본, 사슬을 다시 찾아 없어진 것은 뺀다. 이름은 만드는 함수가 돌려준 것을 쓴다. 그 사이 에셋을 다시 읽었거나 창을 닫았으면 모두 버린다.
+물음 창은 `ui::OpenModalWindow`로 만든다. 답은 콜백으로 오므로 물음을 차례로 잇고 마지막에 적는다. 적을 때 사슬과 목표를 다시 찾아 없어진 것은 뺀다. 이름은 만드는 함수가 돌려준 것을 쓴다. 편집기 창을 닫으면 물음도 닫히고 모두 버린다. 솔버를 새로 만들었으면 그 솔버도 고른다.
 
 ### 새 사슬
 
-"Add New Retarget Chain" 창: Chain Name(고칠 수 있음), Start Bone, End Bone, Goal(읽기만), 단추 `Add Chain`, `Cancel`, 그리고 끝 본에 목표가 있으면 `Add Chain using Goal`, 없으면 `Add Chain and Goal`. 새 목표의 이름은 `{사슬}_Goal`이다. 고른 본에서 찾은 사슬마다 한 번 묻는다. `Cancel`은 그 사슬만 뺀다. 모두 묻고 나서 기록 하나로 적는다. 고른 본이 없으면(사슬 탭의 단추) 이름이 `NewRetargetChain`이고 본이 빈 창으로 묻는다.
+"Add New Retarget Chain" 창: Chain Name(고칠 수 있음), Start Bone, End Bone, Goal(읽기만), 단추 `Add Chain`, `Cancel`, 그리고 끝 본에 목표가 있으면 `Add Chain using Goal`, 없으면 `Add Chain and Goal`. 새 목표의 이름은 `{사슬}_Goal`이다. 고른 본에서 찾은 사슬마다 한 번 묻는다. `Cancel`은 그 사슬만 뺀다. 모두 묻고 나서 기록 하나로 적는다. 고른 본이 없으면(사슬 탭의 단추) 이름이 `NewRetargetChain`이고 본이 빈 창으로 묻는다. 끝 본이 비면 `Add Chain and Goal`은 꺼진다.
+
+목표를 새로 만들려는데 솔버가 하나도 없으면 "Add Default Solver" 창이 묻는다. 창을 닫으면 그 사슬은 목표 없이 만든다. 만든 뒤에도 고른 본은 그대로다(UE와 같다).
+
+Mirror Chain은 고른 사슬마다 반대쪽 본의 사슬을 같은 창으로 묻는다. 이름과 본은 좌우를 바꾼 것이다. 반대쪽 본이 없는 사슬은 묻지 않고, 하나도 없으면 알린다. 새 목표는 원래 목표가 이어진 솔버에 잇는다. 목표를 하나만 쓰는 솔버에는 잇지 않고 알린다.
 
 ### Solver Stack
 

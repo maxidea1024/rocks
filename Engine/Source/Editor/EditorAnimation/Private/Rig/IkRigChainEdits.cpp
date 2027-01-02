@@ -30,7 +30,7 @@ Result<void> AppendChainGoalName(NamePool& names, Name chain, StringBuilderBase&
 } // namespace
 
 Result<void> IkRigEdits::AddChains(Span<const IkRigChainRequest> chains,
-                                   Span<const ObjectHandle> goalSolvers, Array<Name>& out,
+                                   const IkRigGoalTargets& targets, Array<Name>& out,
                                    bool isMirror) noexcept {
     const StringView title = isMirror             ? "Mirror Retarget Chains"
                              : chains.Size() == 1 ? "Add Retarget Chain"
@@ -38,6 +38,11 @@ Result<void> IkRigEdits::AddChains(Span<const IkRigChainRequest> chains,
     const usize before = out.Size();
     auto done = Run(title, [&](IkRigRecord& record) noexcept -> Result<void> {
         NamePool& names = *record.Registry().Names();
+        Array<ObjectHandle> solvers(record.Registry().ObjectAllocator());
+        if (auto ready = PrepareTargets(record, targets, solvers); !ready) {
+            return ready;
+        }
+
         const StringView fields[] = {"chains"};
         for (const IkRigChainRequest& chain : chains) {
             Name made;
@@ -74,7 +79,15 @@ Result<void> IkRigEdits::AddChains(Span<const IkRigChainRequest> chains,
                 return written;
             }
 
-            const auto goal = AddGoal(record, text.View(), chain.endBone, goalSolvers);
+            Array<ObjectHandle> alike(record.Registry().ObjectAllocator());
+            if (!chain.goalLike.IsNone()) {
+                if (auto found = FindSolversOf(record, chain.goalLike, alike); !found) {
+                    return found;
+                }
+            }
+
+            const auto goal = AddGoal(record, text.View(), chain.endBone,
+                                      chain.goalLike.IsNone() ? solvers.View() : alike.View());
             if (!goal) {
                 return Result<void>::Failure(goal.Error());
             }

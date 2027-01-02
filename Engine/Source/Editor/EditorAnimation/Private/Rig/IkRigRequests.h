@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks::editor {
@@ -24,6 +25,16 @@ struct IkRigChainRequest {
     Name goal{};
     // `{사슬}_Goal`을 끝 본에 새로 만들어 잇는다. goal은 쓰지 않는다.
     bool addsGoal = false;
+    // 새로 만드는 목표를 이 목표가 이어진 솔버에 잇는다. 목표가 하나뿐인 솔버는 이 목표를 잃게
+    // 되므로 잇지 않는다. 비우면 IkRigGoalTargets의 솔버에 잇는다.
+    Name goalLike{};
+};
+
+// 새로 만드는 목표를 이을 솔버다.
+struct IkRigGoalTargets {
+    Span<const ObjectHandle> solvers{};
+    // 이 종류의 솔버를 먼저 더하고 거기에도 잇는다. 없으면 비운다.
+    TypeId newSolver{};
 };
 
 // 솔버와 이름으로 가리키는 설정 하나다. 목표 설정이면 목표의 이름, 본 설정이면 본의 이름이다.

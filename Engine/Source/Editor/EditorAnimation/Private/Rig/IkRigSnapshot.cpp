@@ -91,7 +91,8 @@ Result<void> ReadLinks(const IkSolverLinkEditor& links, Span<const Name> goals,
     out.hasStartBone = links.Has(IkSolverLinkKind::StartBone);
     out.hasEndBone = links.Has(IkSolverLinkKind::EndBone);
     out.hasBoneSettings = links.Has(IkSolverLinkKind::Bones);
-    out.takesGoals = links.Has(IkSolverLinkKind::Goals) || links.Has(IkSolverLinkKind::Goal);
+    out.takesManyGoals = links.Has(IkSolverLinkKind::Goals);
+    out.takesGoals = out.takesManyGoals || links.Has(IkSolverLinkKind::Goal);
     for (const Name goal : goals) {
         if (goal.IsNone() || out.goals.Contains(goal)) {
             continue;

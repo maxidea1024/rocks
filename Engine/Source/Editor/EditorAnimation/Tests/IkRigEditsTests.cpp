@@ -148,7 +148,8 @@ TEST(EditorAnimation_IkRigEdits_AChainCanBringItsGoal) {
                                   .startBone = bench.Intern("upperarm_l"),
                                   .endBone = bench.Intern("hand_l"),
                                   .addsGoal = true};
-    REQUIRE(bench.Edits().AddChains(Span<const IkRigChainRequest>(&chain, 1), One(body), made));
+    REQUIRE(bench.Edits().AddChains(Span<const IkRigChainRequest>(&chain, 1),
+                                    {.solvers = One(body)}, made));
     REQUIRE(bench.Rig().goals.Size() == 1);
     CHECK(bench.Rig().goals[0].name == bench.Intern("LeftArm_Goal"));
     CHECK(bench.Rig().goals[0].bone == chain.endBone);

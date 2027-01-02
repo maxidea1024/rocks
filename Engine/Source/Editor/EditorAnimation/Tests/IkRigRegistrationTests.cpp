@@ -108,7 +108,8 @@ TEST(EditorAnimation_IkRigWindow_FollowsTheSelectionAndStopsAfterRelease) {
     REQUIRE(content.docks && content.release.IsBound() && content.toolBarEnd);
     CHECK(content.docks->IsOpen(IkRigDetailsTab) && content.docks->IsOpen(IkRigOutputLogTab));
     CHECK(content.docks->IsOpen(IkRigViewportTab) && content.docks->IsOpen(IkRigAssetBrowserTab));
-    CHECK(content.docks->IsOpen(IkRigSolverStackTab) && content.docks->IsOpen(IkRigRetargetingTab));
+    CHECK(content.docks->IsOpen(IkRigHierarchyTab) && content.docks->IsOpen(IkRigSolverStackTab));
+    CHECK(content.docks->IsOpen(IkRigRetargetingTab));
     // viewport 모듈이 없으면 조명 설정 탭도 없다.
     CHECK(!content.docks->IsOpen(IkRigPreviewSceneTab));
     const SharedPtr<IkRigWindow> window = bench.registration.FindWindow(content.docks.Get());

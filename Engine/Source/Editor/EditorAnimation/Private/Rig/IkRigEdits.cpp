@@ -62,6 +62,51 @@ Result<Array<ObjectHandle>> IkRigEdits::Solvers() const noexcept {
                 : Result<Array<ObjectHandle>>::Failure(read.Error());
 }
 
+Result<void> IkRigEdits::PrepareTargets(IkRigRecord& record, const IkRigGoalTargets& targets,
+                                        Array<ObjectHandle>& out) noexcept {
+    Result<void> ready = out.TryAppend(targets.solvers);
+    if (!ready || targets.newSolver == TypeId{}) {
+        return ready;
+    }
+
+    const auto added = record.AddSolver(targets.newSolver);
+    return added ? out.TryPushBack(added.Value()) : Result<void>::Failure(added.Error());
+}
+
+Result<void> IkRigEdits::FindSolversOf(IkRigRecord& record, Name goal,
+                                       Array<ObjectHandle>& out) const noexcept {
+    const auto solvers = Solvers();
+    if (!solvers) {
+        return Result<void>::Failure(solvers.Error());
+    }
+
+    const ObjectAccessContext access = record.Access();
+    for (const ObjectHandle solver : solvers.Value()) {
+        // 목록의 빈 칸이다.
+        if (solver.IsNull()) {
+            continue;
+        }
+
+        IkSolverLinkEditor links(record.Registry(), access, solver);
+        if (auto opened = links.Open(); !opened) {
+            return opened;
+        }
+
+        const auto uses = links.UsesGoal(goal);
+        if (!uses) {
+            return Result<void>::Failure(uses.Error());
+        }
+
+        if (uses.Value() && links.Has(IkSolverLinkKind::Goals)) {
+            if (auto added = out.TryPushBack(solver); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<Name> IkRigEdits::AddGoal(IkRigRecord& record, StringView name, Name bone,
                                  Span<const ObjectHandle> solvers) noexcept {
     NamePool& names = *record.Registry().Names();
@@ -88,11 +133,16 @@ Result<Name> IkRigEdits::AddGoal(IkRigRecord& record, StringView name, Name bone
 }
 
 Result<void> IkRigEdits::AddGoals(Span<const IkRigGoalRequest> goals,
-                                  Span<const ObjectHandle> solvers, Array<Name>& out) noexcept {
+                                  const IkRigGoalTargets& targets, Array<Name>& out) noexcept {
     const usize before = out.Size();
     auto done = Run("Add New Goals", [&](IkRigRecord& record) noexcept -> Result<void> {
+        Array<ObjectHandle> solvers(record.Registry().ObjectAllocator());
+        if (auto ready = PrepareTargets(record, targets, solvers); !ready) {
+            return ready;
+        }
+
         for (const IkRigGoalRequest& goal : goals) {
-            const auto made = AddGoal(record, goal.name, goal.bone, solvers);
+            const auto made = AddGoal(record, goal.name, goal.bone, solvers.View());
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }

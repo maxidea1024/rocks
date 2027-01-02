@@ -32,6 +32,8 @@ struct IkRigSolverSnapshot {
     bool hasBoneSettings = false;
     // 목표를 이을 칸이 있는지다.
     bool takesGoals = false;
+    // 목표를 여럿 이을 수 있는지다. 거짓이면 잇는 목표가 앞의 것을 대신한다.
+    bool takesManyGoals = false;
     // rig의 목표 가운데 이어진 것이다.
     Array<Name> goals;
     // 설정이 있는 목표와 본이다. 줄의 차례이고 빈 이름은 뺀다.

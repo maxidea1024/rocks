@@ -53,10 +53,12 @@ bool IkRigState::CanEdit() const noexcept {
 
 bool IkRigState::Update() noexcept {
     if (args_.document == nullptr ||
-        (args_.document->Revision() == seen_ && StampOfMesh() == meshStamp_)) {
+        (!wantsReload_ && args_.document->Revision() == seen_ && StampOfMesh() == meshStamp_)) {
         return false;
     }
 
+    isMeshRead_ = isMeshRead_ && !wantsReload_;
+    wantsReload_ = false;
     seen_ = args_.document->Revision();
     const auto read = Read();
     const ErrorCode problem = read ? ErrorCode::None : read.Error();
