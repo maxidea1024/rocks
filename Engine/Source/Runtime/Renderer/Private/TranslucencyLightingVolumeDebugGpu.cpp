@@ -29,21 +29,6 @@ constexpr uint64 TranslucencyVolumeDebugBoxLines = 12;
 // 표지가 없을 때 묶는 수 버퍼의 uint 수(raw view 정렬 한 칸)다.
 constexpr uint32 TranslucencyVolumeDebugDummyWords = 4;
 
-graphics::PipelineBindingNames TranslucencyVolumeFrustumCullNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableBuffers[0] = "cullVisibleCounts";
-    return names;
-}
-
-graphics::PipelineBindingNames TranslucencyLightingVolumeDebugNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "debugVoxelsInner";
-    names.bufferViews[1] = "debugVoxelsOuter";
-    names.bufferViews[2] = "debugVisibleCounts";
-    names.writableBuffers[0] = "debugPrintEntries";
-    return names;
-}
-
 uint64 TranslucencyVolumeVoxelCount(int32 dim) noexcept {
     const uint64 size = static_cast<uint64>(dim);
     return size * size * size;
@@ -93,16 +78,16 @@ OpenTranslucencyLightingVolumeDebug(Allocator& allocator, ShaderSet& shaders,
                                     TranslucencyLightingVolumeDebugShaders& out) noexcept {
     TranslucencyLightingVolumeDebugShaders opened;
     const auto build = [&](shader::ShaderTypeName type, const shader::ShaderParameterLayout& layout,
-                           const graphics::PipelineBindingNames& names, uint32& entryOut,
+                           uint32& entryOut,
                            UniquePtr<ShaderResourceMap>& map) noexcept -> Result<void> {
         auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType);
         if (!entry) {
             return Result<void>::Failure(entry.Error());
         }
 
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
         const char* reason = nullptr;
-        auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
+        auto built = ShaderResourceMap::BuildCompute(allocator, layout,
+                                                     shaders.BindingLayout(entry.Value()), &reason);
         if (!built) {
             Log::Error(LogRenderer,
                        "Renderer translucency lighting volume debug {Type} resource map failed: "
@@ -123,7 +108,7 @@ OpenTranslucencyLightingVolumeDebug(Allocator& allocator, ShaderSet& shaders,
     if (auto built =
             build(TranslucencyVolumeFrustumCullComputeType,
                   shader::ShaderParameterLayoutOf<TranslucencyVolumeFrustumCullParameters>(),
-                  TranslucencyVolumeFrustumCullNames(), opened.cullEntry, opened.cullMap);
+                  opened.cullEntry, opened.cullMap);
         !built) {
         return built;
     }
@@ -131,7 +116,7 @@ OpenTranslucencyLightingVolumeDebug(Allocator& allocator, ShaderSet& shaders,
     if (auto built =
             build(TranslucencyLightingVolumeDebugComputeType,
                   shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeDebugParameters>(),
-                  TranslucencyLightingVolumeDebugNames(), opened.debugEntry, opened.debugMap);
+                  opened.debugEntry, opened.debugMap);
         !built) {
         return built;
     }
@@ -254,8 +239,7 @@ Result<GraphBuffer> AddTranslucencyLightingVolumeDebugPasses(
     cullConstants.cullMinOuter = minOuter;
     cullConstants.cullControl = {size, 0u, 0u, 0u};
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.cullEntry, *opened.cullMap,
-            TranslucencyVolumeFrustumCullNames(), cull, &cullConstants,
+            graph, cache, shaders, opened.cullEntry, *opened.cullMap, cull, &cullConstants,
             ComputeGroupCount{groups, groups, groups}, TranslucencyVolumeFrustumCullPassName,
             "translucency lighting volume frustum cull");
         !added) {
@@ -275,8 +259,7 @@ Result<GraphBuffer> AddTranslucencyLightingVolumeDebugPasses(
     // 표지가 없으면 그릴 voxel 상자가 없어 글자를 쓰는 group 하나로 충분하다.
     const uint32 debugGroups = inputs.marks != nullptr ? groups : 1u;
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.debugEntry, *opened.debugMap,
-            TranslucencyLightingVolumeDebugNames(), debug, &debugConstants,
+            graph, cache, shaders, opened.debugEntry, *opened.debugMap, debug, &debugConstants,
             ComputeGroupCount{debugGroups, debugGroups, debugGroups},
             TranslucencyLightingVolumeDebugPassName, "translucency lighting volume debug");
         !added) {

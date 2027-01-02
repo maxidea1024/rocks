@@ -28,16 +28,12 @@ struct NoComputeRootConstants {};
 template <typename Parameters, typename Constants = NoComputeRootConstants>
 Result<void> AddComputeParametersPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                       uint32 entry, const ShaderResourceMap& resourceMap,
-                                      const graphics::PipelineBindingNames& names,
                                       const Parameters* parameters, const Constants* constants,
                                       ComputeGroupCount groups, TraceScopeName& name,
                                       const char* what, uint32* bindFailures = nullptr) noexcept {
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = entry;
-    request.state.drawConstantBytes =
-        constants != nullptr ? static_cast<uint32>(sizeof(Constants)) : 0;
-    request.state.bindings = names;
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer {Pass} pipeline could not be created: {Error}", what,
@@ -96,7 +92,9 @@ Result<void> AddComputeParametersPass(RenderGraph& graph, PipelineCache& cache, 
             // 상수가 없는 판은 빈 구조체라 상수 크기 규칙(16의 배수)을 지키지 못한다.
             if constexpr (!IsSameV<Constants, NoComputeRootConstants>) {
                 if (bound && record.rootConstants) {
-                    bound = commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants))
+                    bound = record.resourceMap
+                                ->SetDrawConstants(commands,
+                                                   graphics::DrawConstantBytes(record.constants))
                                 .IsOk();
                 }
             }

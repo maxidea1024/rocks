@@ -24,13 +24,6 @@ TraceScopeName NotePassName("Renderer.VirtualShadowNoteOverflow");
 
 constexpr char RedrawLabel[] = "VirtualShadowRedraw";
 
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VirtualShadowOverflowCountersName;
-    names.writableBuffers[0] = VirtualShadowRedrawName;
-    return names;
-}
-
 } // namespace virtual_shadow_redraw_gpu
 
 VirtualShadowRedrawGpu::VirtualShadowRedrawGpu(Allocator& allocator) noexcept
@@ -39,9 +32,9 @@ VirtualShadowRedrawGpu::VirtualShadowRedrawGpu(Allocator& allocator) noexcept
 
 Result<void> VirtualShadowRedrawGpu::Open(ShaderSet& shaders) noexcept {
     const auto open = [&](const shader::ShaderTypeName& type) noexcept {
-        return post_pass::OpenPass(*allocator_, shaders, type, 0,
-                                   shader::ShaderParameterLayoutOf<VirtualShadowRedrawParameters>(),
-                                   virtual_shadow_redraw_gpu::BindingNames());
+        return post_pass::OpenPass(
+            *allocator_, shaders, type, 0,
+            shader::ShaderParameterLayoutOf<VirtualShadowRedrawParameters>());
     };
     auto note = open(VirtualShadowNoteOverflowComputeType);
     if (!note) {
@@ -96,9 +89,9 @@ Result<void> VirtualShadowRedrawGpu::BeginFrame(const SceneGpuFrame& frame, uint
     VirtualShadowRedrawConstants constants{};
     constants.virtualShadowRedrawRun =
         shader::ShaderUint4{frameNumber, poolPages, reset ? 1u : 0u, 0};
-    if (auto added = engine_compute::AddDispatch(
-            graph, frame.cache, frame.shaders, plan_.entry, *plan_.map, BindingNames(), parameters,
-            constants, GraphTextureView{}, ComputeGroupCount{1, 1, 1}, PlanPassName);
+    if (auto added = engine_compute::AddDispatch(graph, frame.cache, frame.shaders, plan_.entry,
+                                                 *plan_.map, parameters, constants,
+                                                 ComputeGroupCount{1, 1, 1}, PlanPassName);
         !added) {
         return added;
     }
@@ -147,8 +140,8 @@ VirtualShadowRedrawGpu::Note(const SceneGpuFrame& frame, GraphBuffer counters,
         shader::ShaderUint4{all[4].limit, all[5].limit, all[6].limit, all[7].limit};
     static_assert(layout::VirtualShadowOverflowLists == 8);
     return engine_compute::AddDispatch(graph, frame.cache, frame.shaders, note_.entry, *note_.map,
-                                       BindingNames(), parameters, constants, GraphTextureView{},
-                                       ComputeGroupCount{1, 1, 1}, NotePassName);
+                                       parameters, constants, ComputeGroupCount{1, 1, 1},
+                                       NotePassName);
 }
 
 void VirtualShadowRedrawGpu::Release(Array<RenderHandle>& retired) noexcept {

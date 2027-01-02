@@ -54,15 +54,9 @@ constexpr graphics::PixelFormat FrameCounterFormat = graphics::PixelFormat::R32U
 // 이력이 직접 갖는 텍스처 수다(장면 층, 프레임 수).
 constexpr usize InterpolationHistoryTextures = 2;
 
-// pyramid 한 단계의 이름이다(slot 순서).
-constexpr const char* PyramidLevelNames[FrameInterpolationPyramidLevels] = {
-    "interpolationPyramidLevel0Target", "interpolationPyramidLevel1Target",
-    "interpolationPyramidLevel2Target", "interpolationPyramidLevel3Target",
-    "interpolationPyramidLevel4Target", "interpolationPyramidLevel5Target"};
-
 template <typename Parameters>
-UpscalerComputePassInfo MakeUnboundPassInfo(const shader::ShaderTypeName& type,
-                                            TraceScopeName& name, const char* what) noexcept {
+UpscalerComputePassInfo MakeInterpolationPassInfo(const shader::ShaderTypeName& type,
+                                                  TraceScopeName& name, const char* what) noexcept {
     UpscalerComputePassInfo info;
     info.type = &type;
     info.layout = &shader::ShaderParameterLayoutOf<Parameters>();
@@ -72,77 +66,50 @@ UpscalerComputePassInfo MakeUnboundPassInfo(const shader::ShaderTypeName& type,
     return info;
 }
 
-// targets는 쓰기 텍스처의 이름이다(slot 순서).
-template <typename Parameters, usize Count>
-UpscalerComputePassInfo MakeInterpolationPassInfo(const shader::ShaderTypeName& type,
-                                                  TraceScopeName& name, const char* what,
-                                                  const char* const (&targets)[Count]) noexcept {
-    UpscalerComputePassInfo info = MakeUnboundPassInfo<Parameters>(type, name, what);
-    for (usize slot = 0; slot < Count; ++slot) {
-        info.bindings.writableTextures[slot] = targets[slot];
-    }
-
-    return info;
-}
-
-template <typename Parameters>
-UpscalerComputePassInfo MakePyramidPassInfo(const shader::ShaderTypeName& type,
-                                            TraceScopeName& name, const char* what) noexcept {
-    return MakeInterpolationPassInfo<Parameters>(type, name, what, PyramidLevelNames);
-}
-
 UpscalerComputePassInfo InterpolationPassInfo(InterpolationPass pass) noexcept {
     switch (pass) {
     case InterpolationPass::Prepare:
         return MakeInterpolationPassInfo<FrameInterpolationPrepareParameters>(
-            FrameInterpolationPrepareComputeType, PreparePassName, "frame interpolation prepare",
-            {"interpolationDilatedMotionTarget", "interpolationDilatedDepthTarget",
-             "interpolationPreviousDepthTarget"});
+            FrameInterpolationPrepareComputeType, PreparePassName, "frame interpolation prepare");
     case InterpolationPass::Setup:
         return MakeInterpolationPassInfo<FrameInterpolationSetupParameters>(
-            FrameInterpolationSetupComputeType, SetupPassName, "frame interpolation setup",
-            {"interpolationFrameCountTarget"});
+            FrameInterpolationSetupComputeType, SetupPassName, "frame interpolation setup");
     case InterpolationPass::MiddleDepth:
         return MakeInterpolationPassInfo<FrameInterpolationMiddleDepthParameters>(
             FrameInterpolationMiddleDepthComputeType, MiddleDepthPassName,
-            "frame interpolation middle depth", {"interpolationMiddleDepthTarget"});
+            "frame interpolation middle depth");
     case InterpolationPass::MotionField:
         return MakeInterpolationPassInfo<FrameInterpolationMotionFieldParameters>(
             FrameInterpolationMotionFieldComputeType, MotionFieldPassName,
-            "frame interpolation motion field",
-            {"interpolationMotionFieldXTarget", "interpolationMotionFieldYTarget"});
+            "frame interpolation motion field");
     case InterpolationPass::MotionPyramid:
-        return MakePyramidPassInfo<FrameInterpolationMotionPyramidParameters>(
+        return MakeInterpolationPassInfo<FrameInterpolationMotionPyramidParameters>(
             FrameInterpolationMotionPyramidComputeType, MotionPyramidPassName,
             "frame interpolation motion pyramid");
     case InterpolationPass::FlowField:
         return MakeInterpolationPassInfo<FrameInterpolationFlowFieldParameters>(
             FrameInterpolationFlowFieldComputeType, FlowFieldPassName,
-            "frame interpolation optical flow field",
-            {"interpolationFlowFieldXTarget", "interpolationFlowFieldYTarget"});
+            "frame interpolation optical flow field");
     case InterpolationPass::Disocclusion:
         return MakeInterpolationPassInfo<FrameInterpolationDisocclusionParameters>(
             FrameInterpolationDisocclusionComputeType, DisocclusionPassName,
-            "frame interpolation disocclusion", {"interpolationDisocclusionTarget"});
+            "frame interpolation disocclusion");
     case InterpolationPass::Blend:
         return MakeInterpolationPassInfo<FrameInterpolationBlendParameters>(
-            FrameInterpolationBlendComputeType, BlendPassName, "frame interpolation blend",
-            {"interpolationBlendedTarget"});
+            FrameInterpolationBlendComputeType, BlendPassName, "frame interpolation blend");
     case InterpolationPass::FillPyramid:
-        return MakePyramidPassInfo<FrameInterpolationFillPyramidParameters>(
+        return MakeInterpolationPassInfo<FrameInterpolationFillPyramidParameters>(
             FrameInterpolationFillPyramidComputeType, FillPyramidPassName,
             "frame interpolation fill pyramid");
     case InterpolationPass::Fill:
         return MakeInterpolationPassInfo<FrameInterpolationFillParameters>(
-            FrameInterpolationFillComputeType, FillPassName, "frame interpolation fill",
-            {"interpolationOutputTarget"});
+            FrameInterpolationFillComputeType, FillPassName, "frame interpolation fill");
     case InterpolationPass::Visualize:
         break;
     }
 
     return MakeInterpolationPassInfo<FrameInterpolationVisualizeParameters>(
-        FrameInterpolationVisualizeComputeType, VisualizePassName, "frame interpolation visualize",
-        {"interpolationOutputTarget"});
+        FrameInterpolationVisualizeComputeType, VisualizePassName, "frame interpolation visualize");
 }
 
 ComputeGroupCount SpdGroupsOf(IntVec2 size) noexcept {

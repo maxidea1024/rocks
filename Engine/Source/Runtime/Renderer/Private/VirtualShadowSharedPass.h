@@ -23,7 +23,6 @@ Result<void> OpenVirtualShadowSharedPass(Allocator& allocator, ShaderSet& shader
                                          const SharedConstantSlotTable& slots,
                                          const shader::ShaderTypeName& type,
                                          const shader::ShaderParameterLayout& layout,
-                                         const graphics::PipelineBindingNames& names,
                                          PostShaderPass& outPass,
                                          SharedConstantSlotMap& outSlots) noexcept;
 

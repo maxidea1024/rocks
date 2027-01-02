@@ -248,6 +248,7 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
 
     MaterialDraw& bound = *drawMaterial.Value();
     bound.compute = shaders.compute;
+    bound.outputSlots = shaders.outputSlots;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
     bound.passMap = shaders.passMap.Get();

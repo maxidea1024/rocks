@@ -280,6 +280,11 @@ constinit CVar<bool> PipelinePrewarmRetryFailedVar =
         .Help("Forget the pipelines that could not be created once, so that they are tried "
               "again. Turn it off and on again to repeat.");
 
+constinit CVar<bool> PipelinePrewarmEngineComputeVar =
+    cvar::Var("render.pipeline_prewarm.engine_compute", PipelinePrewarmSettings{}.engineCompute)
+        .Help("Create the compute pipelines of the engine and its plugins on worker threads when "
+              "their shaders are opened.");
+
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
         .Help("Let render graph resources whose lifetimes do not overlap share memory on devices "
@@ -946,6 +951,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.pipelinePrewarm.enabled = cvars::PipelinePrewarmVar.Get();
     settings.pipelinePrewarm.threads = static_cast<uint32>(cvars::PipelinePrewarmThreadsVar.Get());
     settings.pipelinePrewarm.retryFailed = cvars::PipelinePrewarmRetryFailedVar.Get();
+    settings.pipelinePrewarm.engineCompute = cvars::PipelinePrewarmEngineComputeVar.Get();
     settings.lightmapDensity.ideal = cvars::LightmapDensityIdealVar.Get();
     settings.lightmapDensity.max = cvars::LightmapDensityMaxVar.Get();
     settings.volumeLightmapMaxUploadKib =

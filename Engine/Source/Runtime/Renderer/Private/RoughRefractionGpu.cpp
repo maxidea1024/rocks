@@ -24,18 +24,6 @@ TraceScopeName RoughRefractionCopyPassName("Renderer.RoughRefractionCopy");
 TraceScopeName RoughRefractionDownsamplePassName("Renderer.RoughRefractionDownsample");
 TraceScopeName RoughRefractionBlurPassName("Renderer.RoughRefractionBlur");
 
-graphics::PipelineBindingNames RoughRefractionCopyBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "roughRefractionCopyTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames RoughRefractionFilterBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "roughRefractionFilterTarget";
-    return names;
-}
-
 IntVec2 RoughRefractionMipSize(const IntVec2& size, uint32 mip) noexcept {
     return IntVec2(math::Max(size.x >> mip, 1), math::Max(size.y >> mip, 1));
 }
@@ -84,7 +72,7 @@ Result<void> AddRoughRefractionFilter(const RoughRefractionFilterContext& contex
         0.0f, 0.0f, 0.0f};
     return AddComputeParametersPass(
         context.graph, context.cache, context.shaders, context.pass.entry, *context.pass.map,
-        RoughRefractionFilterBindingNames(), parameters, &constants,
+        parameters, &constants,
         post_pass::GroupsOf(IntVec2(constants.filterSize.x, constants.filterSize.y)), *step.name,
         "rough refraction filter");
 }
@@ -108,9 +96,8 @@ Result<void> AddRoughRefractionCopy(RenderGraph& graph, PipelineCache& cache, Sh
                               inputs.depthRectMin.y};
     constants.copySize = {inputs.renderSize.x, inputs.renderSize.y, 0, 0};
     constants.copyLimits = {inputs.maxLuminance, 0.0f, 0.0f, 0.0f};
-    return AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map,
-                                    RoughRefractionCopyBindingNames(), parameters, &constants,
-                                    post_pass::GroupsOf(inputs.renderSize),
+    return AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map, parameters,
+                                    &constants, post_pass::GroupsOf(inputs.renderSize),
                                     RoughRefractionCopyPassName, "rough refraction copy");
 }
 
@@ -131,12 +118,10 @@ Result<void> OpenRoughRefraction(Allocator& allocator, ShaderSet& shaders,
                                  RoughRefractionShaders& out) noexcept {
     auto copy =
         post_pass::OpenPass(allocator, shaders, RoughRefractionCopyComputeType, 0,
-                            shader::ShaderParameterLayoutOf<RoughRefractionCopyParameters>(),
-                            RoughRefractionCopyBindingNames());
+                            shader::ShaderParameterLayoutOf<RoughRefractionCopyParameters>());
     auto filter =
         post_pass::OpenPass(allocator, shaders, RoughRefractionFilterComputeType, 0,
-                            shader::ShaderParameterLayoutOf<RoughRefractionFilterParameters>(),
-                            RoughRefractionFilterBindingNames());
+                            shader::ShaderParameterLayoutOf<RoughRefractionFilterParameters>());
     if (!copy || !filter) {
         const ErrorCode error = !copy ? copy.Error() : filter.Error();
         Log::Error(LogRenderer,

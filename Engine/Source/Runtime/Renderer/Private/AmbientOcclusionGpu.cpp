@@ -35,13 +35,6 @@ constexpr uint32 GtaoPassCount = AmbientOcclusionShaders::Count - GtaoCombinedIn
 constexpr shader::ShaderTypeName AmbientOcclusionTypes[AmbientOcclusionShaders::Count] = {
     AmbientOcclusionSetupComputeType, AmbientOcclusionComputeType, GtaoCombinedComputeType,
     GtaoSpatialFilterComputeType,     GtaoUpsampleComputeType,     GtaoTemporalFilterComputeType};
-constexpr const char* AmbientOcclusionTargets[AmbientOcclusionShaders::Count] = {
-    AmbientOcclusionSetupTargetName, AmbientOcclusionTargetName, AmbientOcclusionTargetName,
-    AmbientOcclusionTargetName,      AmbientOcclusionTargetName, AmbientOcclusionTargetName};
-constexpr uint32 AmbientOcclusionConstantBytes[AmbientOcclusionShaders::Count] = {
-    sizeof(AmbientOcclusionSetupConstants), sizeof(AmbientOcclusionPassConstants),
-    sizeof(GroundTruthOcclusionConstants),  sizeof(GroundTruthOcclusionConstants),
-    sizeof(GroundTruthOcclusionConstants),  sizeof(GtaoTemporalConstants)};
 // 로그의 pass 이름이다(AmbientOcclusionShaders 배열 순).
 constexpr const char* AmbientOcclusionPassLabels[AmbientOcclusionShaders::Count] = {
     "setup",         "step",
@@ -71,12 +64,6 @@ constexpr uint32 FlagSetupAsInput = 1u << 3;
 constexpr uint32 FlagUpsample = 1u << 4;
 constexpr uint32 FlagDepthBounds = 1u << 5;
 constexpr uint32 FlagNormalFromDepth = 1u << 6;
-
-graphics::PipelineBindingNames AmbientOcclusionBindingNames(uint32 index) noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = AmbientOcclusionTargets[index];
-    return names;
-}
 
 // pass 람다가 값으로 잡는 기록이다.
 struct AmbientOcclusionRecord {
@@ -109,16 +96,20 @@ void ExecuteAmbientOcclusion(GraphPassContext& pass,
     Result<void> set = Result<void>::Success();
     switch (record.index) {
     case SetupIndex:
-        set = commands.SetDrawConstants(graphics::DrawConstantBytes(record.setup));
+        set = record.resourceMap->SetDrawConstants(commands,
+                                                   graphics::DrawConstantBytes(record.setup));
         break;
     case PassIndex:
-        set = commands.SetDrawConstants(graphics::DrawConstantBytes(record.pass));
+        set = record.resourceMap->SetDrawConstants(commands,
+                                                   graphics::DrawConstantBytes(record.pass));
         break;
     case GtaoTemporalFilterIndex:
-        set = commands.SetDrawConstants(graphics::DrawConstantBytes(record.temporal));
+        set = record.resourceMap->SetDrawConstants(commands,
+                                                   graphics::DrawConstantBytes(record.temporal));
         break;
     default:
-        set = commands.SetDrawConstants(graphics::DrawConstantBytes(record.gtao));
+        set = record.resourceMap->SetDrawConstants(commands,
+                                                   graphics::DrawConstantBytes(record.gtao));
         break;
     }
 
@@ -178,8 +169,6 @@ Result<graphics::PipelineHandle> AmbientOcclusionPipeline(PipelineCache& cache, 
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entries[index];
-    request.state.bindings = AmbientOcclusionBindingNames(index);
-    request.state.drawConstantBytes = AmbientOcclusionConstantBytes[index];
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -485,9 +474,9 @@ Result<void> OpenAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(slotMap.Error());
         }
 
-        auto resourceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<AmbientOcclusionParameters>(), stages,
-            AmbientOcclusionBindingNames(index), &reason);
+        auto resourceMap = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<AmbientOcclusionParameters>(),
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!resourceMap) {
             Log::Error(LogRenderer,
                        "Renderer ambient occlusion {Type} resource map failed: {Reason}",

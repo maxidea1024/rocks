@@ -4,16 +4,19 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <RenderBase/EngineComputePrewarm.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RuntimeVirtualTextureUnsettledViews.h>
 
 namespace rocks::render {
 
+class EngineRenderResources;
 class ShaderSet;
 class SharedConstantSlotTable;
 
@@ -79,6 +82,26 @@ public:
     //   scenes.FollowShaders(cache, resources.Shaders(), resources.ProjectShaders());
     void FollowShaders(PipelineCache& cache, ShaderSet* engineShaders,
                        ShaderSet* projectShaders) noexcept;
+
+    // 지금 쓰는 두 집합의 엔진 compute 파이프라인을 cache에 미리 청한다(EngineComputePrewarm,
+    // Docs/Design/PipelinePrewarm 5b장). 집합마다 한 번이므로 프레임마다 불러도 된다. 처음 쓰는
+    // 기능이 드라이버의 컴파일을 기다리느라 프레임이 끊기는 것을 막는다. cache는 Record에 넘기는
+    // 것이다. FollowShaders와 PipelineCompiler::ApplySettings 뒤에 부른다.
+    void PrewarmEngineCompute(PipelineCache& cache) noexcept;
+
+    // 프레임 첫머리에 셰이더와 파이프라인에 관한 일을 차례대로 한다: settings를 컴파일러에
+    // 적용하고, FollowShaders로 집합을 따라가고, 설정이 켜졌으면 엔진 compute를 미리 청하고
+    // (PrewarmEngineCompute와 밉 만들기), cache가 버린 항목을 거둔다. ApplyShaderUpdates 뒤에
+    // 프레임마다 부른다. Open 전에는 설정을 적용하고 cache를 거두기만 한다.
+    //
+    // cache는 Record에 넘기는 것이고, resources.Compiler()를 주고 만든 것이어야 한다. 컴파일러 없이
+    // 만들면 그리기는 되지만 아무것도 미리 만들지 않는다.
+    //
+    // 사용 예:
+    //   (void)resources.ApplyShaderUpdates(nullptr);
+    //   scenes.FollowResources(cache, resources, settings.system.pipelinePrewarm);
+    void FollowResources(PipelineCache& cache, EngineRenderResources& resources,
+                         const PipelinePrewarmSettings& settings) noexcept;
 
     // 프레임을 닫는다 — 그래프 실행 뒤(실행하지 않은 프레임이면 executed 거짓), retired 회수 전에
     // 프레임마다 한 번 부른다(Record를 부르지 않았거나 실패한 프레임도). (1) 이번 프레임 Record가
@@ -221,6 +244,10 @@ private:
     const PathTracingDenoiserRegistry* pathTracingDenoisers_ = nullptr;
     Renderer renderer_;
     RendererGpu gpu_;
+    EngineComputePrewarm enginePrewarm_;
+    EngineComputePrewarm projectPrewarm_;
+    // 밉을 만드는 캐시(EngineRenderResources::UtilityPipelines)에 청한다.
+    EngineComputePrewarm utilityPrewarm_;
     // Open의 handle 테이블과 hook이다(나중에 생긴 Project 집합의 판정 문맥 설치 — MDS-3 세부).
     RenderHandleTable* handles_ = nullptr;
     RendererGpuMaterialHooks hooks_;

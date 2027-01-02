@@ -205,6 +205,8 @@ inline constexpr uint32 VirtualShadowDepthsSlot = 2;
 struct MaterialDraw {
     // compute pass면 참이다(묶기 단계는 MaterialBindStage).
     bool compute = false;
+    // compute pass가 쓰는 자원의 slot(MaterialPassShaders::outputSlots)이다.
+    const uint32* outputSlots = nullptr;
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
     // pass만의 자원(MaterialPassShaders::passMap)의 지도다. null이면 없다.
@@ -229,6 +231,19 @@ struct MaterialDraw {
     GraphTextureView feedbackBoard;
     GraphConstantBuffer feedbackConstants;
 };
+
+// compute 머티리얼 셰이더가 쓰는 자원의 slot을 outputs의 차례로 slots에 적는다. 셰이더가 쓰지 않는
+// 이름은 NoMaterialBindingSlot이다. 셰이더가 쓰는 자원이 outputs에 없으면 묶을 길이 없으므로 로그를
+// 남기고 NotFound다.
+Result<void> FindMaterialOutputSlots(const shader::ShaderBindingLayout& layout,
+                                     Span<const char* const> outputs, Span<uint32> slots) noexcept;
+
+// compute 머티리얼 pass가 쓰는 자원 하나를 묶는다. output은 여는 쪽이 준 이름의 차례다. view가
+// null이거나 셰이더가 그 자원을 쓰지 않으면 아무것도 하지 않는다.
+void BindMaterialOutput(GraphPassContext& pass, const MaterialDraw& material, uint32 output,
+                        GraphBufferView view) noexcept;
+void BindMaterialOutput(GraphPassContext& pass, const MaterialDraw& material, uint32 output,
+                        GraphTextureView view) noexcept;
 
 ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 

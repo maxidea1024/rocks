@@ -38,8 +38,10 @@ inline const char* BindRayMaterial(GraphPassContext& pass, const SharedConstantB
         return "material constants or textures";
     }
 
-    return commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.draw)) ? nullptr
-                                                                                 : "draw constants";
+    return dispatch.material->resourceMap->SetDrawConstants(
+               commands, graphics::DrawConstantBytes(dispatch.draw))
+               ? nullptr
+               : "draw constants";
 }
 
 } // namespace rocks::render

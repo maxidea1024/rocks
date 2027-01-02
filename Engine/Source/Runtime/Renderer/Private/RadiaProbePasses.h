@@ -23,10 +23,9 @@ namespace rocks::render::radia_probe {
 template <typename Parameters>
 Result<void> OpenPass(Allocator& allocator, ShaderSet& shaders,
                       const SharedConstantSlotTable& slots, const shader::ShaderTypeName& type,
-                      uint32 permutation, const graphics::PipelineBindingNames& names,
-                      RadiaProbeShaderPass& out) noexcept {
+                      uint32 permutation, RadiaProbeShaderPass& out) noexcept {
     auto made = post_pass::OpenPass(allocator, shaders, type, permutation,
-                                    shader::ShaderParameterLayoutOf<Parameters>(), names);
+                                    shader::ShaderParameterLayoutOf<Parameters>());
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
@@ -51,7 +50,7 @@ Result<void> OpenPass(Allocator& allocator, ShaderSet& shaders,
 // 사용 예:
 //   Recorder<RadiaProbeParameters, RadiaProbeConstants> recorder(frame, parameters, constants,
 //                                                                bindings);
-//   recorder.Add(shaders.place, names, RadiaProbePlacePassName, groups);
+//   recorder.Add(shaders.place, RadiaProbePlacePassName, groups);
 //   return recorder.Status();
 template <typename Parameters, typename Constants>
 class Recorder {
@@ -70,15 +69,14 @@ public:
         parameters_ = parameters;
     }
 
-    void Add(const RadiaProbeShaderPass& pass, const graphics::PipelineBindingNames& names,
-             TraceScopeName& name, ComputeGroupCount groups,
+    void Add(const RadiaProbeShaderPass& pass, TraceScopeName& name, ComputeGroupCount groups,
              const engine_compute::IndirectGroups& indirect = {}) noexcept {
         if (error_ != ErrorCode::None) {
             return;
         }
 
         auto added = engine_compute::AddSharedDispatch(
-            frame_.graph, frame_.cache, frame_.shaders, pass.shader.entry, *pass.shader.map, names,
+            frame_.graph, frame_.cache, frame_.shaders, pass.shader.entry, *pass.shader.map,
             parameters_, constants_, bindings_, pass.slots, groups, name, indirect);
         if (!added) {
             error_ = added.Error();

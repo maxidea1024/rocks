@@ -15,6 +15,7 @@
 #include "RendererPostMaterials.h"
 #include "RendererSimpleElements.h"
 #include "RendererVirtualShadowDraws.h"
+#include "SlottedComputeGpu.h"
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -314,7 +315,7 @@ bool IsPixelAnimationVelocity(const InstanceBatch& batch) noexcept {
 
 // morph gather dispatch 하나다(38.5c절 RS12c — pass 람다가 값으로 잡는다).
 struct MorphGatherDispatch {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     GraphBufferView offsets;
     GraphBufferView entries;
     GraphBufferView weights;
@@ -323,20 +324,18 @@ struct MorphGatherDispatch {
     ComputeGroupCount groups;
 };
 
-// gather 파이프라인 이름 자리다(읽기 offsets·entries·weights, 쓰기 deltas).
-constexpr uint32 MorphGatherOffsetsSlot = 0;
-constexpr uint32 MorphGatherEntriesSlot = 1;
-constexpr uint32 MorphGatherWeightsSlot = 2;
-constexpr uint32 MorphGatherDeltasSlot = 0;
+// gather가 여는 버퍼의 차례다.
+constexpr const char* MorphGatherReads[] = {MorphOffsetsName, MorphEntriesName, MorphWeightsName};
+constexpr const char* MorphGatherWrites[] = {MorphDeltasOutName};
 
 void ExecuteMorphGather(GraphPassContext& pass, const MorphGatherDispatch& dispatch) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(dispatch.pipeline);
-    commands.SetBufferView(MorphGatherOffsetsSlot, pass.View(dispatch.offsets));
-    commands.SetBufferView(MorphGatherEntriesSlot, pass.View(dispatch.entries));
-    commands.SetBufferView(MorphGatherWeightsSlot, pass.View(dispatch.weights));
-    commands.SetWritableBufferView(MorphGatherDeltasSlot, pass.View(dispatch.deltas));
-    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+    commands.SetPipeline(dispatch.pipeline.pipeline);
+    commands.SetBufferView(dispatch.pipeline.reads[0], pass.View(dispatch.offsets));
+    commands.SetBufferView(dispatch.pipeline.reads[1], pass.View(dispatch.entries));
+    commands.SetBufferView(dispatch.pipeline.reads[2], pass.View(dispatch.weights));
+    commands.SetWritableBufferView(dispatch.pipeline.writes[0], pass.View(dispatch.deltas));
+    if (!SetSlottedConstants(commands, dispatch.pipeline, dispatch.constants)) {
         Log::Error(LogRenderer, "Renderer morph gather constants could not be set; the dispatch "
                                 "is skipped");
         return;
@@ -347,7 +346,7 @@ void ExecuteMorphGather(GraphPassContext& pass, const MorphGatherDispatch& dispa
 
 // 천 변형 dispatch 하나다(38.5e절 RS12e — pass 람다가 값으로 잡는다).
 struct ClothDeformDispatch {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     GraphBufferView mappings;
     GraphBufferView simData;
     GraphBufferView vertices;
@@ -355,18 +354,17 @@ struct ClothDeformDispatch {
     ComputeGroupCount groups;
 };
 
-// 천 변형 파이프라인 이름 자리다(읽기 mappings·simData, 쓰기 vertices).
-constexpr uint32 ClothDeformMappingsSlot = 0;
-constexpr uint32 ClothDeformSimDataSlot = 1;
-constexpr uint32 ClothDeformVerticesSlot = 0;
+// 천 변형이 여는 버퍼의 차례다.
+constexpr const char* ClothDeformReads[] = {ClothMappingsName, ClothSimDataName};
+constexpr const char* ClothDeformWrites[] = {ClothVerticesOutName};
 
 void ExecuteClothDeform(GraphPassContext& pass, const ClothDeformDispatch& dispatch) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(dispatch.pipeline);
-    commands.SetBufferView(ClothDeformMappingsSlot, pass.View(dispatch.mappings));
-    commands.SetBufferView(ClothDeformSimDataSlot, pass.View(dispatch.simData));
-    commands.SetWritableBufferView(ClothDeformVerticesSlot, pass.View(dispatch.vertices));
-    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+    commands.SetPipeline(dispatch.pipeline.pipeline);
+    commands.SetBufferView(dispatch.pipeline.reads[0], pass.View(dispatch.mappings));
+    commands.SetBufferView(dispatch.pipeline.reads[1], pass.View(dispatch.simData));
+    commands.SetWritableBufferView(dispatch.pipeline.writes[0], pass.View(dispatch.vertices));
+    if (!SetSlottedConstants(commands, dispatch.pipeline, dispatch.constants)) {
         Log::Error(LogRenderer, "Renderer cloth deform constants could not be set; the dispatch "
                                 "is skipped");
         return;
@@ -545,7 +543,7 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
 
 // HZB mip 하나의 dispatch다(pass 람다가 값으로 잡는다).
 struct HzbDispatch {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     uint32 furthestSourceSlot = 0;
     uint32 closestSourceSlot = 0;
     GraphTextureView furthestSource;
@@ -558,14 +556,14 @@ struct HzbDispatch {
 
 void ExecuteHzb(GraphPassContext& pass, const HzbDispatch& dispatch) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(dispatch.pipeline);
+    commands.SetPipeline(dispatch.pipeline.pipeline);
     commands.SetTexture(graphics::ShaderStage::Compute, dispatch.furthestSourceSlot,
                         pass.View(dispatch.furthestSource));
     commands.SetTexture(graphics::ShaderStage::Compute, dispatch.closestSourceSlot,
                         pass.View(dispatch.closestSource));
-    commands.SetWritableTexture(0, pass.View(dispatch.furthestTarget));
-    commands.SetWritableTexture(1, pass.View(dispatch.closestTarget));
-    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+    commands.SetWritableTexture(dispatch.pipeline.writes[0], pass.View(dispatch.furthestTarget));
+    commands.SetWritableTexture(dispatch.pipeline.writes[1], pass.View(dispatch.closestTarget));
+    if (!SetSlottedConstants(commands, dispatch.pipeline, dispatch.constants)) {
         Log::Error(LogRenderer, "Renderer HZB constants could not be set; the mip is skipped");
         return;
     }
@@ -3821,16 +3819,12 @@ Result<void> RendererGpu::PrepareHzb(graphics::Device& device, PipelineCache& ca
         return Result<void>::Failure(error);
     }
 
-    ComputePipelineRequest request;
-    request.set = shaders_;
-    request.computeEntry = entry.Value();
-    request.state.drawConstantBytes = sizeof(HzbBuildConstants);
-    request.state.bindings.writableTextures[0] = HzbFurthestTargetName;
-    request.state.bindings.writableTextures[1] = HzbClosestTargetName;
-    auto pipeline = cache.FindOrCreate(request);
+    const char* const writes[] = {HzbFurthestTargetName, HzbClosestTargetName};
+    auto pipeline = OpenSlottedCompute(
+        *shaders_, cache,
+        {HzbBuildComputeType, static_cast<uint32>(format), sizeof(HzbBuildConstants), {}, writes},
+        "HZB");
     if (!pipeline) {
-        Log::Error(LogRenderer, "Renderer HZB pipeline could not be created: {Error}",
-                   ErrorCodeName(pipeline.Error()));
         return Result<void>::Failure(pipeline.Error());
     }
 
@@ -4694,25 +4688,18 @@ Result<uint32> RendererGpu::AddMorphGatherPasses(graphics::Device& device,
             skinRecords[row] = NoSkinRecord;
         }
     };
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     if (shaders_ != nullptr) {
-        if (auto entry =
-                shaders_->FindEntry(MorphGatherComputeType.hash, shader::NoVertexInputType, 0)) {
-            ComputePipelineRequest request;
-            request.set = shaders_;
-            request.computeEntry = entry.Value();
-            request.state.drawConstantBytes = sizeof(MorphGatherConstants);
-            request.state.bindings.bufferViews[MorphGatherOffsetsSlot] = MorphOffsetsName;
-            request.state.bindings.bufferViews[MorphGatherEntriesSlot] = MorphEntriesName;
-            request.state.bindings.bufferViews[MorphGatherWeightsSlot] = MorphWeightsName;
-            request.state.bindings.writableBuffers[MorphGatherDeltasSlot] = MorphDeltasOutName;
-            if (auto created = cache.FindOrCreate(request)) {
-                pipeline = created.Value();
-            }
+        auto opened = OpenSlottedCompute(*shaders_, cache,
+                                         {MorphGatherComputeType, 0, sizeof(MorphGatherConstants),
+                                          MorphGatherReads, MorphGatherWrites},
+                                         morphGatherFailureReported_ ? nullptr : "morph gather");
+        if (opened) {
+            pipeline = opened.Value();
         }
     }
 
-    if (pipeline.IsNull()) {
+    if (pipeline.pipeline.IsNull()) {
         if (!morphGatherFailureReported_) {
             morphGatherFailureReported_ = true;
             Log::Error(LogRenderer, "The morph gather shader is missing from the engine shader set "
@@ -4878,24 +4865,18 @@ Result<uint32> RendererGpu::AddClothDeformPasses(RenderHandleTable& handles, Ren
             }
         }
     };
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     if (shaders_ != nullptr) {
-        if (auto entry =
-                shaders_->FindEntry(ClothDeformComputeType.hash, shader::NoVertexInputType, 0)) {
-            ComputePipelineRequest request;
-            request.set = shaders_;
-            request.computeEntry = entry.Value();
-            request.state.drawConstantBytes = sizeof(ClothDeformConstants);
-            request.state.bindings.bufferViews[ClothDeformMappingsSlot] = ClothMappingsName;
-            request.state.bindings.bufferViews[ClothDeformSimDataSlot] = ClothSimDataName;
-            request.state.bindings.writableBuffers[ClothDeformVerticesSlot] = ClothVerticesOutName;
-            if (auto created = cache.FindOrCreate(request)) {
-                pipeline = created.Value();
-            }
+        auto opened = OpenSlottedCompute(*shaders_, cache,
+                                         {ClothDeformComputeType, 0, sizeof(ClothDeformConstants),
+                                          ClothDeformReads, ClothDeformWrites},
+                                         clothDeformFailureReported_ ? nullptr : "cloth deform");
+        if (opened) {
+            pipeline = opened.Value();
         }
     }
 
-    if (pipeline.IsNull()) {
+    if (pipeline.pipeline.IsNull()) {
         if (!clothDeformFailureReported_) {
             clothDeformFailureReported_ = true;
             Log::Error(LogRenderer, "The cloth deform shader is missing from the engine shader set "
@@ -5125,9 +5106,10 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
 }
 
 Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
-                                                  const graphics::PipelineBindingNames& names,
+                                                  Span<const char* const> outputs,
                                                   uint32 textureCount,
                                                   MaterialPassShaders& out) noexcept {
+    ROCKS_ASSERT(outputs.Size() <= MaterialPassShaders::MaxOutputs);
     const shader::ShaderBindingLayout* stages[] = {set.BindingLayout(entry)};
     if (stages[0] == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -5141,11 +5123,15 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
         return Result<void>::Failure(slotMap.Error());
     }
 
-    // 장면 자원은 메시 pass와 같은 MeshPassParameters다(23.5절). 쓰기 텍스처는 멤버가 아니라
-    // 지도 밖이고 names의 자리다.
-    auto resourceMap =
-        ShaderResourceMap::Build(*allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
-                                 stages, names, &reason, &IsMeshPassExternalResource);
+    if (auto found = FindMaterialOutputSlots(*stages[0], outputs, out.outputSlots); !found) {
+        return found;
+    }
+
+    // 장면 자원은 메시 pass와 같은 MeshPassParameters다(23.5절). 쓰는 자원은 멤버가 아니라 지도
+    // 밖이고 outputSlots의 자리다.
+    auto resourceMap = ShaderResourceMap::BuildCompute(
+        *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages[0], &reason,
+        &IsMeshPassExternalResource);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer material compute resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");

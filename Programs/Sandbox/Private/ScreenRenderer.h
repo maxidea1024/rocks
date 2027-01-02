@@ -435,7 +435,9 @@ private:
     Result<void> PrepareRequests() noexcept;
     // 셰이더 교체 뒤 요청과 UI 파이프라인을 새 집합으로 다시 만든다. 요청 준비가 실패하면 false다
     // (UI 다시 만들기 실패는 Error를 남기고 옛 UI 파이프라인으로 계속 그린다).
-    bool ApplyShaderSwap(render::RenderFrameContext& context) noexcept;
+    // 바뀐 것이 없어도 프레임마다 부른다: 파이프라인 미리 만들기의 설정(prewarm)을 적용하고 청한다.
+    bool ApplyShaderSwap(render::RenderFrameContext& context,
+                         const render::PipelinePrewarmSettings& prewarm) noexcept;
     // packet의 장면이나 텍스처 표시를 더한다. 창이 층을 요구하거나(HDR, 프레임 생성) view 출력이
     // float이면 장면 층을 만들어 그리고 target에 돌려준다. 실패하면 false다.
     bool AddScene(render::RenderFrameContext& context, render::RenderGraph& graph, bool needsLayer,

@@ -19,27 +19,6 @@ TraceScopeName DepthOfFieldPostfilterPassName("Renderer.DepthOfFieldPostfilter")
 constexpr int32 ForegroundLayerIndex = 0;
 constexpr int32 BackgroundLayerIndex = 3;
 
-graphics::PipelineBindingNames BokehLutBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofBokehLutTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames GatherBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofGatherTarget";
-    names.writableTextures[1] = "dofGatherAlphaTarget";
-    names.writableTextures[2] = "dofGatherOcclusionTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames PostfilterBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofPostfilterTarget";
-    names.writableTextures[1] = "dofPostfilterAlphaTarget";
-    return names;
-}
-
 Result<GraphTexture> AddBokehLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                      const DepthOfFieldShaders& opened,
                                      const DepthOfFieldBokehModel& bokeh,
@@ -61,9 +40,9 @@ Result<GraphTexture> AddBokehLutPass(RenderGraph& graph, PipelineCache& cache, S
                           bokeh.squeeze};
     constants.lutBlade = {bokeh.bladeRadius, bokeh.bladeCenterOffset, 0.0f, 0.0f};
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.bokehLut.entry, *opened.bokehLut.map,
-            BokehLutBindingNames(), parameters, &constants, depth_of_field::GroupsOf(size),
-            DepthOfFieldBokehLutPassName, "depth of field bokeh LUT");
+            graph, cache, shaders, opened.bokehLut.entry, *opened.bokehLut.map, parameters,
+            &constants, depth_of_field::GroupsOf(size), DepthOfFieldBokehLutPassName,
+            "depth of field bokeh LUT");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -136,10 +115,9 @@ Result<GatherOutput> AddGatherPass(RenderGraph& graph, PipelineCache& cache, Sha
     constants.gatherPetzvalBox = {petzval.boxRadius, 0.0f, 0.0f, 0.0f};
     const DepthOfFieldShaders::Pass& pass =
         opened.gather[DepthOfFieldGatherPermutation(kind, !bokehLut.IsNull(), plan.alpha)];
-    if (auto added = AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map,
-                                              GatherBindingNames(), parameters, &constants,
-                                              depth_of_field::GroupsOf(plan.gatherSize),
-                                              DepthOfFieldGatherPassName, name);
+    if (auto added = AddComputeParametersPass(
+            graph, cache, shaders, pass.entry, *pass.map, parameters, &constants,
+            depth_of_field::GroupsOf(plan.gatherSize), DepthOfFieldGatherPassName, name);
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -186,10 +164,9 @@ Result<DepthOfFieldLayer> AddPostfilterPass(RenderGraph& graph, PipelineCache& c
     constants.postfilterOptions = {plan.gatherSize.x, plan.gatherSize.y, layerIndex, 0};
     const DepthOfFieldShaders::Pass& pass = opened.postfilter[DepthOfFieldPostfilterPermutation(
         plan.postfilter == DepthOfFieldPostfilter::Maximum, plan.alpha)];
-    if (auto added = AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map,
-                                              PostfilterBindingNames(), parameters, &constants,
-                                              depth_of_field::GroupsOf(plan.gatherSize),
-                                              DepthOfFieldPostfilterPassName, name);
+    if (auto added = AddComputeParametersPass(
+            graph, cache, shaders, pass.entry, *pass.map, parameters, &constants,
+            depth_of_field::GroupsOf(plan.gatherSize), DepthOfFieldPostfilterPassName, name);
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -206,9 +183,9 @@ namespace depth_of_field {
 
 Result<void> OpenGather(Allocator& allocator, ShaderSet& shaders,
                         DepthOfFieldShaders& out) noexcept {
-    auto lut = depth_of_field::OpenPass(
-        allocator, shaders, DepthOfFieldBokehLutComputeType, 0,
-        shader::ShaderParameterLayoutOf<DepthOfFieldBokehLutParameters>(), BokehLutBindingNames());
+    auto lut =
+        depth_of_field::OpenPass(allocator, shaders, DepthOfFieldBokehLutComputeType, 0,
+                                 shader::ShaderParameterLayoutOf<DepthOfFieldBokehLutParameters>());
     if (!lut) {
         return Result<void>::Failure(lut.Error());
     }
@@ -221,7 +198,7 @@ Result<void> OpenGather(Allocator& allocator, ShaderSet& shaders,
 
         auto gather = depth_of_field::OpenPass(
             allocator, shaders, DepthOfFieldGatherComputeType, permutation,
-            shader::ShaderParameterLayoutOf<DepthOfFieldGatherParameters>(), GatherBindingNames());
+            shader::ShaderParameterLayoutOf<DepthOfFieldGatherParameters>());
         if (!gather) {
             return Result<void>::Failure(gather.Error());
         }
@@ -231,8 +208,7 @@ Result<void> OpenGather(Allocator& allocator, ShaderSet& shaders,
 
     return depth_of_field::OpenPasses(
         allocator, shaders, DepthOfFieldPostfilterComputeType,
-        shader::ShaderParameterLayoutOf<DepthOfFieldPostfilterParameters>(),
-        PostfilterBindingNames(), out.postfilter);
+        shader::ShaderParameterLayoutOf<DepthOfFieldPostfilterParameters>(), out.postfilter);
 }
 
 } // namespace depth_of_field

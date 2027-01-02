@@ -215,8 +215,8 @@ Result<void> AddRadiosityTracePasses(const SceneGpuFrame& frame,
                                                     uint64{index} * RadiaLightingArgumentsBytes +
                                                         RadiaLightingArgumentsPerElement};
         if (auto added = engine_compute::AddSharedDispatch(
-                frame.graph, frame.cache, frame.shaders, pass.entry, *pass.map, RadiosityNames(),
-                parameters.Value(), constants, *inputs.bindings,
+                frame.graph, frame.cache, frame.shaders, pass.entry, *pass.map, parameters.Value(),
+                constants, *inputs.bindings,
                 rays ? shaders.radiosityRayTraceSlots : shaders.radiosityTraceSlots,
                 ComputeGroupCount{}, rays ? RadiosityRayTracePassName : RadiosityTracePassName,
                 groups);
@@ -229,35 +229,6 @@ Result<void> AddRadiosityTracePasses(const SceneGpuFrame& frame,
 }
 
 } // namespace
-
-graphics::PipelineBindingNames RadiosityNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaCardsName;
-    names.bufferViews[1] = RadiaMeshCardsName;
-    names.bufferViews[2] = RadiaPagesName;
-    names.bufferViews[3] = RadiaCardPagesName;
-    names.bufferViews[4] = RadiaInstancesName;
-    names.bufferViews[5] = RadiaLightingViewsName;
-    names.bufferViews[6] = RadiaTileListName;
-    names.bufferViews[7] = RadiaPageUpdateListName;
-    names.bufferViews[8] = RadiosityCountsName;
-    names.bufferViews[9] = RadiosityViewTileListName;
-    names.bufferViews[10] = GlobalDistanceFieldClipmapsName;
-    names.bufferViews[11] = GlobalDistanceFieldPageTableName;
-    names.bufferViews[12] = GlobalDistanceFieldPageObjectsName;
-    names.bufferViews[13] = RaySceneName;
-    names.bufferViews[14] = RayGeometriesName;
-    names.bufferViews[15] = RayTrianglesName;
-    names.writableBuffers[0] = RadiosityStateName;
-    names.writableBuffers[1] = RadiosityViewTilesName;
-    names.writableTextures[2] = RadiosityRaysTargetName;
-    names.writableTextures[3] = RadiosityFilteredTargetName;
-    names.writableTextures[4] = RadiosityRedTargetName;
-    names.writableTextures[5] = RadiosityGreenTargetName;
-    names.writableTextures[6] = RadiosityBlueTargetName;
-    names.writableTextures[7] = RadiaIndirectUpdateTargetName;
-    return names;
-}
 
 Result<void> AddRadiosityPasses(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
                                 const RadiaLightingInputs& inputs, const Targets& targets,
@@ -303,10 +274,10 @@ Result<void> AddRadiosityPasses(const SceneGpuFrame& frame, const RadiaLightingS
     const auto dispatch = [&](const PostShaderPass& pass, GraphBuffer arguments, uint64 offset,
                               TraceScopeName& name) noexcept {
         if (added) {
-            added = engine_compute::AddDispatch(
-                frame.graph, frame.cache, frame.shaders, pass.entry, *pass.map, RadiosityNames(),
-                parameters.Value(), constants, GraphTextureView{}, ComputeGroupCount{}, name,
-                engine_compute::IndirectGroups{arguments, offset});
+            added = engine_compute::AddDispatch(frame.graph, frame.cache, frame.shaders, pass.entry,
+                                                *pass.map, parameters.Value(), constants,
+                                                ComputeGroupCount{}, name,
+                                                engine_compute::IndirectGroups{arguments, offset});
         }
     };
     dispatch(shaders.radiosityTiles, buffers.tileArguments, 0, RadiosityTilesPassName);

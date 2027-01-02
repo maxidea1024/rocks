@@ -1,5 +1,7 @@
 #include <Renderer/LightGridGpu.h>
 
+#include "SlottedComputeGpu.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
 #include <RenderBase/ComputeDispatch.h>
@@ -23,12 +25,12 @@ TraceScopeName LightGridFeedbackPassName("Renderer.LightGridFeedback");
 // scan 단계 수 상한이다(그룹 128이면 128^8 원소 — uint32 셀 수를 넘는다).
 constexpr uint32 MaxScanLevels = 8;
 // 한 dispatch가 묶는 읽기·쓰기 버퍼 view 수 상한(파이프라인 이름 slot)이다.
-constexpr uint32 MaxDispatchReads = 3;
-constexpr uint32 MaxDispatchWrites = 2;
+constexpr uint32 MaxDispatchReads = SlottedComputePipeline::MaxReads;
+constexpr uint32 MaxDispatchWrites = SlottedComputePipeline::MaxWrites;
 
 // CS 하나의 dispatch다(pass 람다가 값으로 잡는다).
 struct LightGridDispatch {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     GraphBufferView reads[MaxDispatchReads];
     uint32 readCount = 0;
     GraphBufferView writes[MaxDispatchWrites];
@@ -41,19 +43,19 @@ struct LightGridDispatch {
 
 void ExecuteLightGrid(GraphPassContext& pass, const LightGridDispatch& dispatch) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(dispatch.pipeline);
+    commands.SetPipeline(dispatch.pipeline.pipeline);
     for (uint32 index = 0; index < dispatch.readCount; ++index) {
-        commands.SetBufferView(index, pass.View(dispatch.reads[index]));
+        commands.SetBufferView(dispatch.pipeline.reads[index], pass.View(dispatch.reads[index]));
     }
 
     for (uint32 index = 0; index < dispatch.writeCount; ++index) {
-        commands.SetWritableBufferView(index, pass.View(dispatch.writes[index]));
+        commands.SetWritableBufferView(dispatch.pipeline.writes[index],
+                                       pass.View(dispatch.writes[index]));
     }
 
     const Result<void> set =
-        dispatch.scan
-            ? commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.scanConstants))
-            : commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.grid));
+        dispatch.scan ? SetSlottedConstants(commands, dispatch.pipeline, dispatch.scanConstants)
+                      : SetSlottedConstants(commands, dispatch.pipeline, dispatch.grid);
     if (!set) {
         Log::Error(LogRenderer, "Renderer light grid constants could not be set; the dispatch is "
                                 "skipped");
@@ -139,43 +141,12 @@ Result<GraphBuffer> UploadFloat4Buffer(RenderGraph& graph, Span<const shader::Sh
     return buffer;
 }
 
-Result<graphics::PipelineHandle> CreatePipeline(ShaderSet& shaders, PipelineCache& cache,
-                                                const shader::ShaderTypeName& type,
-                                                uint32 constantBytes, Span<const char* const> reads,
-                                                Span<const char* const> writes,
-                                                const char* writeTexture = nullptr) noexcept {
-    auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, 0);
-    if (!entry) {
-        Log::Error(LogRenderer,
-                   "Renderer light grid shader {Type} is missing from the engine "
-                   "shader set: {Error}",
-                   type.name, ErrorCodeName(entry.Error()));
-        return Result<graphics::PipelineHandle>::Failure(entry.Error());
-    }
-
-    ComputePipelineRequest request;
-    request.set = &shaders;
-    request.computeEntry = entry.Value();
-    request.state.drawConstantBytes = constantBytes;
-    for (usize index = 0; index < reads.Size(); ++index) {
-        request.state.bindings.bufferViews[index] = reads[index];
-    }
-
-    for (usize index = 0; index < writes.Size(); ++index) {
-        request.state.bindings.writableBuffers[index] = writes[index];
-    }
-
-    if (writeTexture != nullptr) {
-        request.state.bindings.writableTextures[0] = writeTexture;
-    }
-
-    auto pipeline = cache.FindOrCreate(request);
-    if (!pipeline) {
-        Log::Error(LogRenderer, "Renderer light grid pipeline {Type} could not be created: {Error}",
-                   type.name, ErrorCodeName(pipeline.Error()));
-    }
-
-    return pipeline;
+Result<SlottedComputePipeline> OpenLightGrid(ShaderSet& shaders, PipelineCache& cache,
+                                             const shader::ShaderTypeName& type,
+                                             usize constantBytes, Span<const char* const> reads,
+                                             Span<const char* const> writes) noexcept {
+    return OpenSlottedCompute(shaders, cache, {type, 0, constantBytes, reads, writes},
+                              "light grid");
 }
 
 } // namespace
@@ -195,19 +166,18 @@ Result<void> PrepareLightGridPipelines(ShaderSet& shaders, PipelineCache& cache,
     const char* const writeReads[] = {LightGridCullingName, LightGridCountsName,
                                       LightGridOffsetsName};
     const char* const writeWrites[] = {LightGridOutName};
-    auto count = CreatePipeline(shaders, cache, LightGridCountComputeType,
-                                sizeof(LightGridConstants), countReads, countWrites);
-    auto scanGroup =
-        CreatePipeline(shaders, cache, LightGridScanGroupComputeType,
-                       sizeof(LightGridScanConstants), scanGroupReads, scanGroupWrites);
-    auto scanAdd = CreatePipeline(shaders, cache, LightGridScanAddComputeType,
-                                  sizeof(LightGridScanConstants), scanAddReads, scanAddWrites);
-    auto write = CreatePipeline(shaders, cache, LightGridWriteComputeType,
-                                sizeof(LightGridConstants), writeReads, writeWrites);
+    auto count = OpenLightGrid(shaders, cache, LightGridCountComputeType,
+                               sizeof(LightGridConstants), countReads, countWrites);
+    auto scanGroup = OpenLightGrid(shaders, cache, LightGridScanGroupComputeType,
+                                   sizeof(LightGridScanConstants), scanGroupReads, scanGroupWrites);
+    auto scanAdd = OpenLightGrid(shaders, cache, LightGridScanAddComputeType,
+                                 sizeof(LightGridScanConstants), scanAddReads, scanAddWrites);
+    auto write = OpenLightGrid(shaders, cache, LightGridWriteComputeType,
+                               sizeof(LightGridConstants), writeReads, writeWrites);
     const char* const feedbackReads[] = {LightGridFeedbackSourceName};
-    auto feedback =
-        CreatePipeline(shaders, cache, LightGridFeedbackComputeType, sizeof(LightGridConstants),
-                       feedbackReads, {}, LightGridFeedbackTargetName);
+    const char* const feedbackWrites[] = {LightGridFeedbackTargetName};
+    auto feedback = OpenLightGrid(shaders, cache, LightGridFeedbackComputeType,
+                                  sizeof(LightGridConstants), feedbackReads, feedbackWrites);
     if (!count || !scanGroup || !scanAdd || !write || !feedback) {
         return Result<void>::Failure(!count       ? count.Error()
                                      : !scanGroup ? scanGroup.Error()
@@ -433,7 +403,7 @@ Result<GraphTexture> AddLightGridFeedbackPass(RenderGraph& graph,
     LightGridConstants constants;
     constants.counts = {grid.localCount, grid.layout.listCapacity, grid.layout.CellCount(),
                         grid.captureCount};
-    const graphics::PipelineHandle pipeline = pipelines.feedback;
+    const SlottedComputePipeline pipeline = pipelines.feedback;
     const GraphTextureView write = target.Value();
     GraphPassAccesses accesses(graph);
     accesses.BufferView(gridView, graphics::ResourceAccess::SrvCompute)
@@ -442,10 +412,10 @@ Result<GraphTexture> AddLightGridFeedbackPass(RenderGraph& graph,
         LightGridFeedbackPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
         [pipeline, gridView, write, constants](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
-            commands.SetPipeline(pipeline);
-            commands.SetBufferView(0, pass.View(gridView));
-            commands.SetWritableTexture(0, pass.View(write));
-            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+            commands.SetPipeline(pipeline.pipeline);
+            commands.SetBufferView(pipeline.reads[0], pass.View(gridView));
+            commands.SetWritableTexture(pipeline.writes[0], pass.View(write));
+            if (!SetSlottedConstants(commands, pipeline, constants)) {
                 Log::Error(LogRenderer, "Renderer light grid feedback constants could not be set; "
                                         "the dispatch is skipped");
                 return;

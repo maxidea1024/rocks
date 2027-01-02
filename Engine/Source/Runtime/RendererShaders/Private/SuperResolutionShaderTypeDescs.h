@@ -123,7 +123,7 @@ inline constexpr shader::ShaderTypeDesc UpdateHistoryComputeDesc =
                 UpdateHistoryDimensions);
 inline constexpr shader::ShaderTypeDesc ResolveHistoryComputeDesc = MakeCompute(
     SuperResolutionResolveHistoryComputeType, ResolveHistorySource, ResolveHistoryLayouts);
-inline constexpr shader::ShaderTypeDesc VisualizeComputeDesc = MakeCompute(
-    SuperResolutionVisualizeComputeType, VisualizeSource, VisualizeLayouts, VisualizeDimensions);
+inline constexpr shader::ShaderTypeDesc VisualizeComputeDesc = shader::CreatedOnUse(MakeCompute(
+    SuperResolutionVisualizeComputeType, VisualizeSource, VisualizeLayouts, VisualizeDimensions));
 
 } // namespace rocks::render::super_resolution

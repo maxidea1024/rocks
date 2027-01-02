@@ -1,6 +1,7 @@
 #include <Renderer/PostChainGpu.h>
 
 #include "PostPassHelpers.h"
+#include "SlottedComputeGpu.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -81,11 +82,11 @@ TraceScopeName PostTranslucencyComposePassName("Renderer.PostTranslucencyCompose
 constexpr float PostSharpenDivisor = 6.0f;
 
 // compute 하나의 dispatch 기록이다(pass 람다가 값으로 잡는다). 읽기 텍스처는 slot 넷까지다.
-// target2는 쓰기 slot 1(null이면 묶지 않는다 — 노출 CS의 평균 지역 노출), localExposure는 상수 블록
-// LocalExposure(blockSlot에 SetConstantData — 51.4.3절 PP1c1, hasBlock일 때만)다.
+// target2는 둘째 쓰기 자원(null이면 묶지 않는다 — 노출 CS의 평균 지역 노출), localExposure는 상수
+// 블록 LocalExposure(blockSlot에 SetConstantData — 51.4.3절 PP1c1, hasBlock일 때만)다.
 template <class Constants>
 struct PostComputeDispatch {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     uint32 readSlots[4] = {0, 0, 0, 0};
     GraphTexture reads[4]{};
     uint32 readCount = 0;
@@ -103,15 +104,15 @@ template <class Constants>
 void ExecutePostCompute(GraphPassContext& pass,
                         const PostComputeDispatch<Constants>& dispatch) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(dispatch.pipeline);
+    commands.SetPipeline(dispatch.pipeline.pipeline);
     for (uint32 index = 0; index < dispatch.readCount; ++index) {
         commands.SetTexture(graphics::ShaderStage::Compute, dispatch.readSlots[index],
                             pass.Texture(dispatch.reads[index]));
     }
 
-    commands.SetWritableTexture(0, pass.View(dispatch.target));
+    commands.SetWritableTexture(dispatch.pipeline.writes[0], pass.View(dispatch.target));
     if (!dispatch.target2.IsNull()) {
-        commands.SetWritableTexture(1, pass.View(dispatch.target2));
+        commands.SetWritableTexture(dispatch.pipeline.writes[1], pass.View(dispatch.target2));
     }
 
     if (dispatch.hasBlock &&
@@ -126,7 +127,7 @@ void ExecutePostCompute(GraphPassContext& pass,
         return;
     }
 
-    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+    if (!SetSlottedConstants(commands, dispatch.pipeline, dispatch.constants)) {
         Log::Error(LogRenderer,
                    "Renderer post {Pass} constants could not be set; the pass is skipped",
                    dispatch.what);
@@ -194,39 +195,22 @@ Result<uint32> FindBlock(ShaderSet& shaders, uint32 entry, const char* name,
     return slot;
 }
 
-// target2는 쓰기 slot 1 이름이다(null이면 slot 0만).
-Result<graphics::PipelineHandle> OpenCompute(ShaderSet& shaders, PipelineCache& cache,
-                                             shader::ShaderTypeName type, const char* target,
-                                             uint32 constantBytes, uint32& entryOut,
-                                             const char* target2 = nullptr,
-                                             uint32 permutation = 0) noexcept {
-    auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
-    if (!entry) {
-        Log::Error(LogRenderer,
-                   "Renderer post chain needs {Type} in the engine shader set (recook the engine "
-                   "shaders): {Error}",
-                   type.name, ErrorCodeName(entry.Error()));
-        return Result<graphics::PipelineHandle>::Failure(entry.Error());
+// 결과의 writes[0]이 target, writes[1]이 target2의 slot이다(target2가 null이면 하나만).
+Result<SlottedComputePipeline> OpenCompute(ShaderSet& shaders, PipelineCache& cache,
+                                           shader::ShaderTypeName type, const char* target,
+                                           usize constantBytes, uint32& entryOut,
+                                           const char* target2 = nullptr,
+                                           uint32 permutation = 0) noexcept {
+    const char* const writes[] = {target, target2};
+    auto opened = OpenSlottedCompute(
+        shaders, cache,
+        {type, permutation, constantBytes, {}, Span<const char* const>(writes, target2 ? 2 : 1)},
+        "post chain");
+    if (opened) {
+        entryOut = opened.Value().entry;
     }
 
-    ComputePipelineRequest request;
-    request.set = &shaders;
-    request.computeEntry = entry.Value();
-    request.state.drawConstantBytes = constantBytes;
-    request.state.bindings.writableTextures[0] = target;
-    if (target2 != nullptr) {
-        request.state.bindings.writableTextures[1] = target2;
-    }
-
-    auto pipeline = cache.FindOrCreate(request);
-    if (!pipeline) {
-        Log::Error(LogRenderer, "Renderer post {Type} pipeline could not be created: {Error}",
-                   type.name, ErrorCodeName(pipeline.Error()));
-        return pipeline;
-    }
-
-    entryOut = entry.Value();
-    return pipeline;
+    return opened;
 }
 
 // 2D 단 텍스처와 쓰기 view를 만든다.
@@ -2627,7 +2611,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         // 상수가 없는 CS다(평균 지역 노출은 텍스처 — 51.4.3절 PP1c1).
-        const graphics::PipelineHandle pipeline = opened.exposureReadback;
+        const SlottedComputePipeline pipeline = opened.exposureReadback;
         const uint32 exposureSlot = opened.exposureReadbackExposureSlot;
         const uint32 localSlot = opened.exposureReadbackLocalSlot;
         const GraphTexture exposureRead = outputs.exposure;
@@ -2637,19 +2621,19 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         accesses.Texture(exposureRead, graphics::ResourceAccess::SrvCompute)
             .Texture(localRead, graphics::ResourceAccess::SrvCompute)
             .TextureView(target, graphics::ResourceAccess::UavCompute);
-        if (auto added = graph.AddPass(PostExposureReadbackPassName, GraphPassKind::Compute,
-                                       GraphPassFlags::None, accesses,
-                                       [=](GraphPassContext& pass) noexcept {
-                                           graphics::CommandContext& commands = pass.Commands();
-                                           commands.SetPipeline(pipeline);
-                                           commands.SetTexture(graphics::ShaderStage::Compute,
-                                                               exposureSlot,
-                                                               pass.Texture(exposureRead));
-                                           commands.SetTexture(graphics::ShaderStage::Compute,
-                                                               localSlot, pass.Texture(localRead));
-                                           commands.SetWritableTexture(0, pass.View(target));
-                                           commands.Dispatch(1, 1, 1);
-                                       });
+        if (auto added = graph.AddPass(
+                PostExposureReadbackPassName, GraphPassKind::Compute, GraphPassFlags::None,
+                accesses,
+                [=](GraphPassContext& pass) noexcept {
+                    graphics::CommandContext& commands = pass.Commands();
+                    commands.SetPipeline(pipeline.pipeline);
+                    commands.SetTexture(graphics::ShaderStage::Compute, exposureSlot,
+                                        pass.Texture(exposureRead));
+                    commands.SetTexture(graphics::ShaderStage::Compute, localSlot,
+                                        pass.Texture(localRead));
+                    commands.SetWritableTexture(pipeline.writes[0], pass.View(target));
+                    commands.Dispatch(1, 1, 1);
+                });
             !added) {
             return Result<PostChainOutputs>::Failure(added.Error());
         }

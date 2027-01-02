@@ -36,25 +36,6 @@ constexpr char BoardLabel[] = "VirtualShadowMeshCounts";
 // 셰이더의 VirtualShadowMeshGroupSize다.
 constexpr uint32 GroupThreads = 64;
 
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VirtualShadowSceneName;
-    names.bufferViews[1] = VirtualShadowInstanceGroupsName;
-    names.bufferViews[2] = VirtualShadowMeshInputsName;
-    names.bufferViews[3] = VirtualShadowMapsName;
-    names.bufferViews[4] = VirtualShadowFlagsName;
-    names.bufferViews[5] = VirtualShadowTableName;
-    names.bufferViews[6] = VirtualShadowOffsetsName;
-    names.writableBuffers[0] = VirtualShadowRecordsName;
-    names.writableBuffers[1] = VirtualShadowMeshStateName;
-    names.writableBuffers[2] = VirtualShadowMeshItemsName;
-    names.writableBuffers[3] = VirtualShadowMeshCountsName;
-    names.writableBuffers[4] = VirtualShadowMeshArgumentsName;
-    names.writableBuffers[5] = VirtualShadowMeshInstancesName;
-    names.writableTextures[6] = VirtualShadowMeshStatsName;
-    return names;
-}
-
 Result<GraphBufferView> UploadInputs(RenderGraph& graph, const VirtualShadowMeshViewInputs& inputs,
                                      const VirtualShadowMeshPlaces& places) noexcept {
     auto words = graph.Arena().TryNewArray<uint32>(places.words);
@@ -126,8 +107,7 @@ Result<void> VirtualShadowMeshGpu::Open(ShaderSet& shaders) noexcept {
     for (const Request& request : requests) {
         auto pass =
             post_pass::OpenPass(*allocator_, shaders, *request.type, 0,
-                                shader::ShaderParameterLayoutOf<VirtualShadowMeshParameters>(),
-                                virtual_shadow_mesh_gpu::BindingNames());
+                                shader::ShaderParameterLayoutOf<VirtualShadowMeshParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }
@@ -319,8 +299,7 @@ VirtualShadowMeshGpu::AddView(const SceneGpuFrame& frame,
                               ComputeGroupCount groups,
                               const engine_compute::IndirectGroups& indirect = {}) noexcept {
         return engine_compute::AddDispatch(graph, frame.cache, frame.shaders, pass.entry, *pass.map,
-                                           BindingNames(), parameters, constants,
-                                           GraphTextureView{}, groups, name, indirect);
+                                           parameters, constants, groups, name, indirect);
     };
     if (auto added = dispatch(shaders_.cull, CullPassName, WrapGroupCount(batches)); !added) {
         return Out::Failure(added.Error());

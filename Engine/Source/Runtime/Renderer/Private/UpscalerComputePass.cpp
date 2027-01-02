@@ -72,7 +72,7 @@ Result<void> UpscalerComputePass::Open(Allocator& allocator, ShaderSet& set,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (layout->rootConstantBytes > info.rootBytes) {
+    if (layout->rootConstantBytes != 0 && layout->rootConstantBytes != info.rootBytes) {
         Log::Error(LogRenderer,
                    "Renderer {Pass} root constants are {Bytes} bytes but the host has {Expected}",
                    info.what, layout->rootConstantBytes, info.rootBytes);
@@ -94,8 +94,7 @@ Result<void> UpscalerComputePass::Open(Allocator& allocator, ShaderSet& set,
         constantMap = map.Value();
     }
 
-    auto resourceMap =
-        ShaderResourceMap::Build(allocator, *info.layout, stages, info.bindings, &reason);
+    auto resourceMap = ShaderResourceMap::BuildCompute(allocator, *info.layout, layout, &reason);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer {Pass} resource map failed: {Reason}", info.what,
                    reason != nullptr ? reason : "no reason");
@@ -110,7 +109,7 @@ Result<void> UpscalerComputePass::Open(Allocator& allocator, ShaderSet& set,
     info_ = info;
     set_ = &set;
     entry_ = entry.Value();
-    rootConstantBytes_ = layout->rootConstantBytes != 0 ? info.rootBytes : 0;
+    rootConstantBytes_ = layout->rootConstantBytes;
     hasConstants_ = hasConstants;
     constantMap_ = constantMap;
     resourceMap_ = Move(owned.Value());
@@ -142,8 +141,6 @@ Result<void> UpscalerComputePass::Add(RenderGraph& graph, PipelineCache& cache,
     ComputePipelineRequest request;
     request.set = set_;
     request.computeEntry = entry_;
-    request.state.drawConstantBytes = rootConstantBytes_;
-    request.state.bindings = info_.bindings;
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer {Pass} pipeline could not be created: {Error}",
@@ -188,8 +185,8 @@ Result<void> UpscalerComputePass::Add(RenderGraph& graph, PipelineCache& cache,
             } else if (record.constantMap != nullptr &&
                        !context.SetConstants(*record.constantMap, record.constants)) {
                 failed = "constants";
-            } else if (record.rootBytes != 0 && !commands.SetDrawConstants(Span<const uint8>(
-                                                    record.root, record.rootBytes))) {
+            } else if (!record.resourceMap->SetDrawConstants(
+                           commands, Span<const uint8>(record.root, record.rootBytes))) {
                 failed = "root constants";
             }
 

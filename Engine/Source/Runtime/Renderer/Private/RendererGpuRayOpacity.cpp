@@ -25,16 +25,8 @@ namespace {
 
 TraceScopeName RayOpacityPassName("Renderer.RayOpacity");
 
-// 메시 pass의 이름 테이블이고, Forward+ 광원 자리 둘과 간접광 볼륨 자리 하나를 정점과 index,
-// 레코드가 쓴다.
-graphics::PipelineBindingNames RayOpacityBindingNames() noexcept {
-    graphics::PipelineBindingNames names = MeshPassBindingNames();
-    names.bufferViews[ForwardLightDataSlot] = RayDeformVerticesName;
-    names.bufferViews[ForwardLightGridSlot] = RayDeformRecordsName;
-    names.bufferViews[RadiaTranslucencySlot] = RayDeformIndicesName;
-    names.writableBuffers[0] = RayOpacityOutputName;
-    return names;
-}
+// 셰이더가 쓰는 버퍼다.
+constexpr const char* RayOpacityOutputs[] = {RayOpacityOutputName};
 
 // dispatch 하나를 실행할 값이다(그래프 arena).
 struct RayOpacityRecord {
@@ -58,7 +50,7 @@ const char* ExecuteRayOpacity(GraphPassContext& pass, const RayOpacityRecord& re
     }
 
     if (failed == nullptr) {
-        commands.SetWritableBufferView(0, pass.View(output));
+        BindMaterialOutput(pass, *record.material.material, 0, output);
         commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
     }
 
@@ -108,8 +100,6 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
     ComputePipelineRequest request;
     request.set = passes->rayOpacity.computeSet;
     request.computeEntry = passes->rayOpacity.computeEntry;
-    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-    request.state.bindings = RayOpacityBindingNames();
     auto pipeline = frame.cache.FindOrCreate(request);
     if (!pipeline) {
         // 캐시가 까닭을 알린다. NotReady는 만드는 중이라는 뜻이다.
@@ -356,7 +346,7 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
 const char* RendererGpu::PrepareRayOpacityPass(const RenderMaterial& material, uint64 meshInput,
                                                uint32 textureCount, MaterialGpu& target) noexcept {
     return PrepareRayMaterialPass(material, RayOpacityComputeType.hash, meshInput,
-                                  RayOpacityBindingNames(), textureCount, target.rayOpacity,
+                                  RayOpacityOutputs, textureCount, target.rayOpacity,
                                   target.hasRayOpacity);
 }
 

@@ -29,17 +29,6 @@ bool WantsSurfaceError(const RayShadowShaders& opened, const RayShadowInputs& in
 
 } // namespace
 
-graphics::PipelineBindingNames RayShadowSurfaceErrorNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = PolyteSceneName;
-    names.bufferViews[1] = PolyteInstanceCustomDataName;
-    names.bufferViews[2] = PolytePagesName;
-    names.bufferViews[3] = PolyteMeshesName;
-    names.bufferViews[4] = PolyteVisibleReadName;
-    names.writableTextures[0] = RayShadowSurfaceErrorOutputName;
-    return names;
-}
-
 Result<GraphTexture> AddRayShadowSurfaceErrorPass(RenderGraph& graph, PipelineCache& cache,
                                                   ShaderSet& shaders,
                                                   const RayShadowShaders& opened,
@@ -73,8 +62,8 @@ Result<GraphTexture> AddRayShadowSurfaceErrorPass(RenderGraph& graph, PipelineCa
 
     const RayShadowStage& stage = opened.surfaceError;
     if (auto added = engine_compute::AddSharedDispatch(
-            graph, cache, shaders, stage.pass.entry, *stage.pass.map, RayShadowSurfaceErrorNames(),
-            parameters, engine_compute::NoConstants{}, *inputs.bindings, stage.slots,
+            graph, cache, shaders, stage.pass.entry, *stage.pass.map, parameters,
+            engine_compute::NoConstants{}, *inputs.bindings, stage.slots,
             post_pass::GroupsOf(inputs.renderSize), RayShadowSurfaceErrorName);
         !added) {
         return Out::Failure(added.Error());
