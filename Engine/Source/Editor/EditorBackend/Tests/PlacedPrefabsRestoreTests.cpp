@@ -44,8 +44,8 @@ public:
     }
 
     Result<void> OnRegister() noexcept override {
-        return g_refuseRegister ? Result<void>::Failure(ErrorCode::NotReady)
-                                : Result<void>::Success();
+        // 컴포넌트의 실패만으로는 그 컴포넌트만 빠진다. Actor를 없애야 인스턴스가 실패한다.
+        return g_refuseRegister ? GetWorld().DestroyActor(GetOwner()) : Result<void>::Success();
     }
 };
 
@@ -276,7 +276,7 @@ TEST(PlacedPrefabRestore_RootsPointAtEachOther) {
     CHECK(!scene.IsAlive(roots[1]));
 }
 
-// 등록 hook이 실패하면 인스턴스는 없는 채로 남고, 다음 undo가 같은 handle로 되살린다.
+// 등록 hook이 Actor를 없애면 인스턴스는 없는 채로 남고, 다음 undo가 같은 handle로 되살린다.
 TEST(PlacedPrefabRestore_RetriesAfterHookFailure) {
     AssetEnv env;
     REQUIRE(env.Ready());
