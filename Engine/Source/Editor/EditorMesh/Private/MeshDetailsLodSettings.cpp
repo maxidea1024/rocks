@@ -10,6 +10,7 @@
 #include "MeshFileImport.h"
 #include "MeshLodSettings.h"
 #include "MeshNotice.h"
+#include "Extensions/MeshEditorExtensions.h"
 
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
@@ -334,6 +335,10 @@ void MeshDetailsLayout::SetLodSettings(ObjectHandle asset) noexcept {
                                                   ObjectHandle{});
                  return set ? Result<bool>::Success(true) : Result<bool>::Failure(set.Error());
              }));
+        return;
+    }
+
+    if (extensions_ != nullptr && !extensions_->BeforeMeshEdit(SetLodSettingsTitle)) {
         return;
     }
 

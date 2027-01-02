@@ -4,6 +4,7 @@
 
 #include "../Private/FindReplace/NameFindState.h"
 #include "../Private/FindReplace/NameReplacer.h"
+#include "MeshEditorExtensionTestSupport.h"
 #include "NameFindTestSupport.h"
 
 #include <Animation/Composition/AnimationComposition.generated.h>
@@ -89,12 +90,13 @@ private:
 };
 
 struct ReplacerRig {
-    ReplacerRig() noexcept
+    explicit ReplacerRig(editor::MeshEditorExtensions* extensions = nullptr) noexcept
         : history(assets.Base().bodyDoc->History()),
           state(assets.Base().allocator, assets.Packages()), parameters(assets.Base(), history),
-          replacer(
-              assets.Base().allocator,
-              {.history = &history, .packages = &assets.Packages(), .parameters = &parameters}) {
+          replacer(assets.Base().allocator, {.history = &history,
+                                             .packages = &assets.Packages(),
+                                             .parameters = &parameters,
+                                             .extensions = extensions}) {
     }
 
     bool Find(StringView find, StringView replace) noexcept {
@@ -416,6 +418,21 @@ TEST(NameReplacer_RefusesWhileBusy) {
     REQUIRE(rig.history.End(begun.Value()));
     rig.replacer.Release();
     CHECK(rig.Run().Error() == ErrorCode::NotReady && !rig.IsOpen(WaveId));
+}
+
+// 메시 도구의 변경을 먼저 적용하지 못하면 아무 에셋도 고치지 않는다.
+TEST(NameReplacer_MeshEditsComeFirst) {
+    SystemAllocator allocator;
+    mesh_editor_extension_test::MeshEditGate gate(allocator);
+    ReplacerRig rig(&gate.extensions);
+    REQUIRE(rig.assets.ready);
+    rig.state.SetMorphTargets(true);
+    REQUIRE(rig.Find("smile", "Grin"));
+    const usize records = rig.history.UndoCount();
+    CHECK(rig.Run().Error() == ErrorCode::NotReady);
+    CHECK(gate.calls == 1u && rig.history.UndoCount() == records && !rig.IsDirty(BodyId));
+    gate.error = ErrorCode::None;
+    CHECK(Is(rig.Run(), 4) && gate.calls == 2u);
 }
 
 } // namespace name_replacer_tests_file

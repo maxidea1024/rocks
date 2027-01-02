@@ -29,6 +29,8 @@
 #include "Collision/ConvexDecompositionTab.h"
 #include "Collision/MeshCollisionTools.h"
 #include "EditorMeshLog.h"
+#include "Extensions/MeshEditorExtensionRegistry.h"
+#include "Extensions/MeshEditorWindowHost.h"
 #include "MeshDetailsLayout.h"
 #include "MeshLodImport.h"
 #include "SkeletalContentImport.h"
@@ -327,7 +329,8 @@ Result<void> RegisterLazyTab(Allocator& allocator, ui::DockManager& area,
 } // namespace
 
 MeshEditorWindow::MeshEditorWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), previewState_(allocator), materialViews_(allocator) {
+    : allocator_(allocator), previewState_(allocator), extensions_(allocator),
+      materialViews_(allocator) {
 }
 
 MeshEditorWindow::~MeshEditorWindow() noexcept {
@@ -359,7 +362,8 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
                                                  .mesh = editor.details.object,
                                                  .assets = editor.details.assets,
                                                  .readers = args.readers,
-                                                 .window = editor.window});
+                                                 .window = editor.window,
+                                                 .extensions = &extensions_});
         !started) {
         return started;
     }
@@ -380,7 +384,8 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
                                                              : IsStaticMeshReductionAvailable(),
                                    .lodImport = lodImport.Value().Get(),
                                    .window = editor.window,
-                                   .preview = &previewState_});
+                                   .preview = &previewState_,
+                                   .extensions = &extensions_});
         !started) {
         return started;
     }
@@ -432,6 +437,10 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
 
     if (built && args.kind == MeshEditorKind::Skeletal) {
         built = StartSkeletalView(args);
+    }
+
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        built = StartExtensions(args);
     }
 
     if (built && args.kind == MeshEditorKind::Skeletal) {
@@ -868,7 +877,8 @@ Result<void> MeshEditorWindow::RegisterNameFind(const MeshEditorWindowArgs& args
                            .kinds = details.kinds}},
          .history = &details.document->History(),
          .parameters = args.materialParameters,
-         .window = args.editor->window});
+         .window = args.editor->window,
+         .extensions = &extensions_});
     if (!started) {
         return started;
     }
@@ -912,6 +922,8 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
                                  .window = editor.window,
                                  .poseSource = SharedPtr<SkeletonPoseSource>(source.Value()),
                                  .posePaused = Move(paused),
+                                 .editsBlocked = Delegate<bool()>::CreateRaw(
+                                     &extensions_, &MeshEditorExtensions::IsToolActive),
                                  .curves = curves_->State(),
                                  .curveEdits = curves_->Edits()});
         !started) {
@@ -959,6 +971,7 @@ Result<void> MeshEditorWindow::RegisterMorphTargets(const MeshEditorWindowArgs& 
                                  .readers = args.readers,
                                  .window = editor.window,
                                  .shaper = editor.details.shaper,
+                                 .extensions = &extensions_,
                                  .requestRedraw = Delegate<void()>::CreateLambda([this]() noexcept {
                                      // Realtime이 꺼져도 새 가중치를 그린다.
                                      preview_->Viewport()->View().RequestRedraw();
@@ -1056,7 +1069,8 @@ Result<void> MeshEditorWindow::StartSkeletalView(const MeshEditorWindowArgs& arg
                                  .source = UniquePtr<SkeletonPoseSource>(Move(source.Value())),
                                  .preview = &previewState_,
                                  .paint = paintTool_.Get(),
-                                 .socketCommands = skeleton_->Commands()});
+                                 .socketCommands = skeleton_->Commands(),
+                                 .extensions = &extensions_});
         !started) {
         return started;
     }
@@ -1068,6 +1082,79 @@ Result<void> MeshEditorWindow::StartSkeletalView(const MeshEditorWindowArgs& arg
     preview_->SetElementFocus(
         MeshPreview::ElementFocus::CreateLambda([tool]() noexcept { return tool->Focus(); }));
     return Result<void>::Success();
+}
+
+Result<void> MeshEditorWindow::StartExtensions(const MeshEditorWindowArgs& args) noexcept {
+    if (args.meshExtensions == nullptr || args.meshExtensions->Entries().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    auto question = SharedPtr<MeshEditCloseQuestion>::TryMake(
+        allocator_, allocator_, extensions_, editor.details.assets, mesh_, editor.details.shaper);
+    if (!question) {
+        return Result<void>::Failure(question.Error());
+    }
+
+    closeQuestion_ = Move(question.Value());
+    for (const auto& entry : args.meshExtensions->Entries()) {
+        auto host = UniquePtr<MeshEditorWindowHost>::TryMake(
+            allocator_, MeshEditorWindowHost::Args{.document = editor.details.document,
+                                                   .commands = editor.details.commands,
+                                                   .mesh = mesh_,
+                                                   .assets = editor.details.assets,
+                                                   .docks = docks_.Get(),
+                                                   .shaper = editor.details.shaper,
+                                                   .window = editor.window,
+                                                   .settings = editor.preview.settings,
+                                                   .bindings = editor.bindings,
+                                                   .shellCommands = editor.preview.commands,
+                                                   .lease = entry->lease,
+                                                   .preview = preview_.Get(),
+                                                   .previewState = &previewState_,
+                                                   .skeleton = skeleton_->State(),
+                                                   .viewTool = skeletalViewTool_.Get()});
+        if (!host) {
+            return Result<void>::Failure(host.Error());
+        }
+
+        auto made = entry->make.Execute(allocator_, *host.Value());
+        Result<void> added = made ? extensions_.Add(entry->handle, entry->lease,
+                                                    UniquePtr<MeshEditorHost>(Move(host.Value())),
+                                                    Move(made.Value()), docks_.Get())
+                                  : Result<void>::Failure(made.Error());
+        if (!added) {
+            Log::Warning(LogEditorMesh,
+                         "The mesh editor extension {Name} could not start; the window opens "
+                         "without it ({Error})",
+                         entry->name.View(), ErrorCodeName(added.Error()));
+        }
+    }
+
+    previewState_.SetLodHeld(
+        Delegate<bool()>::CreateRaw(&extensions_, &MeshEditorExtensions::IsToolActive));
+    preview_->SetSkeletalFrame(
+        MeshPreview::SkeletalFrame::CreateLambda([this](double seconds) noexcept {
+            extensions_.Tick(seconds);
+            if (extensions_.NeedsTick()) {
+                preview_->Viewport()->View().RequestRedraw();
+            }
+        }));
+    return Result<void>::Success();
+}
+
+void MeshEditorWindow::RemoveExtension(uint64 handle) noexcept {
+    if (!released_) {
+        extensions_.Remove(handle, docks_.Get());
+    }
+}
+
+Result<void> MeshEditorWindow::PrepareSave() noexcept {
+    return extensions_.BeforeSave();
+}
+
+void MeshEditorWindow::FinishSave() noexcept {
+    extensions_.AfterSave();
 }
 
 Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args) noexcept {
@@ -1229,6 +1316,11 @@ void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
         return;
     }
 
+    // 칠하는 동안에는 확장의 도구가 입력을 받지 못한다.
+    if (active && !extensions_.BeforeMeshEdit("Cloth Paint")) {
+        return;
+    }
+
     if (active) {
         // 닫힌 탭을 열면 내용이 칠하기를 끄므로 탭이 먼저다.
         if (auto shown = docks_->InvokeTab(SkeletalMeshEditorClothingTab); !shown) {
@@ -1267,7 +1359,7 @@ void MeshEditorWindow::FindCurveUses(Name curve) noexcept {
 }
 
 bool MeshEditorWindow::HasUnapplied() const noexcept {
-    return layout_ && layout_->HasUnapplied();
+    return (layout_ && layout_->HasUnapplied()) || extensions_.HasUnapplied();
 }
 
 Result<void> MeshEditorWindow::AskBeforeClose(AssetEditorCloseReply&& reply) noexcept {
@@ -1275,7 +1367,34 @@ Result<void> MeshEditorWindow::AskBeforeClose(AssetEditorCloseReply&& reply) noe
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return layout_->AskBeforeClose(*docks_, Move(reply));
+    if (!closeQuestion_ || !extensions_.HasUnapplied()) {
+        return layout_->AskBeforeClose(*docks_, Move(reply));
+    }
+
+    // LOD 설정의 물음이 먼저다. "적용"이면 확장의 것도 이미 적용됐을 수 있고, 그러면 다시 묻지
+    // 않는다.
+    auto next = AssetEditorCloseReply::TryCreateLambda(
+        allocator_, [question = closeQuestion_, docks = docks_,
+                     reply = Move(reply)](bool close) mutable noexcept {
+            if (!close) {
+                reply.Execute(false);
+                return;
+            }
+
+            // 물음이 열리지 않으면 답이 오지 않으므로 닫지 않는다고 답한다.
+            if (auto asked = question->Ask(*docks, Move(reply)); !asked) {
+                Log::Warning(LogEditorMesh,
+                             "The mesh edits could not be asked about, so the window stays open "
+                             "({Error})",
+                             ErrorCodeName(asked.Error()));
+                reply.ExecuteIfBound(false);
+            }
+        });
+    if (!next) {
+        return Result<void>::Failure(next.Error());
+    }
+
+    return layout_->AskBeforeClose(*docks_, Move(next.Value()));
 }
 
 bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept {
@@ -1702,6 +1821,17 @@ void MeshEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    // 확장은 창의 모든 부품을 빌린다.
+    if (preview_) {
+        preview_->SetSkeletalFrame({});
+    }
+
+    if (const SharedPtr<MeshEditCloseQuestion> question = Move(closeQuestion_)) {
+        question->Release();
+    }
+
+    extensions_.Release();
+    previewState_.SetLodHeld({});
     if (const SharedPtr<RelatedAssetBar> related = Move(relatedAssets_)) {
         related->Release();
     }

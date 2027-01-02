@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "MorphTargetImport.h"
+#include "../Extensions/MeshEditorExtensions.h"
 
 #include "../EditorMeshLog.h"
 #include "../MeshFileImport.h"
@@ -105,6 +106,7 @@ Result<void> MorphTargetImport::Start(StartArgs&& args) noexcept {
     assets_ = args.assets;
     readers_ = args.readers;
     window_ = args.window;
+    extensions_ = args.extensions;
     target_.Set(MeshEditorKind::Skeletal, *args.document, *args.commands, args.mesh);
     return Result<void>::Success();
 }
@@ -130,6 +132,7 @@ void MorphTargetImport::SetOnImported(ImportedCallback&& imported) noexcept {
 void MorphTargetImport::Release() noexcept {
     // 떠 있는 물음은 그 task가 대화상자를 쥔 채 끝낸다. 결과는 문서가 없으므로 버린다.
     target_.Reset();
+    extensions_ = nullptr;
     document_ = nullptr;
     state_.Reset();
     assets_ = nullptr;
@@ -336,6 +339,11 @@ void MorphTargetImport::Run(Name target, StringView path) noexcept {
     if (!history.CheckIdle() || !history.CheckCommandEntry()) {
         Log::Warning(LogEditorMesh, "A morph target was not imported because another edit is open");
         AddFailure(target, ImportEditOpenReasonText());
+        return;
+    }
+
+    if (extensions_ != nullptr && !extensions_->BeforeMeshEdit(ImportTitle)) {
+        AddFailure(target, ImportMeshEditsReasonText());
         return;
     }
 

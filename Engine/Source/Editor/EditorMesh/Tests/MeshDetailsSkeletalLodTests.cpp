@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "MeshDetailsSkeletalLodTestSupport.h"
+#include "MeshEditorExtensionTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
@@ -476,6 +477,36 @@ TEST(MeshDetailsSkeletalLods_SectionsFollowTheBase) {
     REQUIRE(details.Undo());
     REQUIRE(details.Undo());
     CHECK(details.OwnEntries(2) == 0u && !casts(2, 0) && casts(2, 1));
+}
+
+// 메시 도구의 변경을 먼저 적용하지 못하면 LOD를 지우지도 설정을 적용하지도 않는다. 적용하면 그대로
+// 이어진다(Docs/Design/MeshModeling 3.4절).
+TEST(MeshDetailsSkeletalLods_MeshEditsComeFirst) {
+    SystemAllocator allocator;
+    mesh_editor_extension_test::MeshEditGate gate(allocator);
+    Scene scene;
+    REQUIRE(scene.ready);
+    SkeletalLods details(scene, true, &gate.extensions);
+    REQUIRE(details.ready);
+    RemoveQuestion question(details);
+    const uint64 revision = scene.bodyDoc->Revision();
+    details.layout->RemoveLod(1);
+    details.layout->RemoveLodGeometry(1);
+    CHECK(question.asked == 0u && gate.calls == 2u);
+    REQUIRE(details.StagePercent(1, 0.25f));
+    SharedPtr<ui::Element> top = details.Cell(details.SettingsKey("ApplyChanges"));
+    REQUIRE(FindButton(top, "Apply Changes") != nullptr);
+    Press(*FindButton(top, "Apply Changes"));
+    CHECK(gate.calls == 3u && details.layout->IsReductionStaged(1) &&
+          scene.bodyDoc->Revision() == revision);
+
+    gate.error = ErrorCode::None;
+    Press(*FindButton(top, "Apply Changes"));
+    CHECK(gate.calls == 4u && !details.layout->IsReductionStaged(1) &&
+          details.Stored(1).percentTriangles == 0.25f);
+    details.layout->RemoveLod(1);
+    question.Answer(true);
+    CHECK(gate.calls == 5u && details.LodsInMesh() == 2u);
 }
 
 } // namespace mesh_details_skeletal_lod_tests_file
