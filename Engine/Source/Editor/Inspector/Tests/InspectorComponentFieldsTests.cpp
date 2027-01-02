@@ -175,6 +175,32 @@ TEST(InspectorComponentFields_MergeIntoActorCategories) {
     CHECK(source.FindKey("PointLight/Transform/pointLightComponent/absoluteLocation") == 0u);
 }
 
+// 범주의 차례는 UE Details와 같다(29장 ST6d33): 빛은 Light와 Rendering이 보통 범주보다 앞이고,
+// Actor 범주는 보통 범주 뒤다.
+TEST(InspectorComponentFields_CategoryOrderFollowsTheLayouts) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto light = fixture.world->SpawnActor<PointLight>();
+    REQUIRE(light.IsOk());
+
+    InspectorClassLayouts layouts(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultClassLayouts(layouts).IsOk());
+    InspectorSource source(fixture.allocator);
+    source.SetClassLayouts(&layouts);
+    const ObjectHandle targets[] = {light.Value()};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+
+    const uint32 transform = RootIndexOf(source, "Transform");
+    const uint32 lightRoot = RootIndexOf(source, "Light");
+    const uint32 rendering = RootIndexOf(source, "Rendering");
+    const uint32 actorRoot = RootIndexOf(source, "Actor");
+    REQUIRE(actorRoot < source.RootCount());
+    CHECK(transform == 0u);
+    CHECK(lightRoot == 1u);
+    CHECK(rendering == 2u);
+    CHECK(actorRoot == source.RootCount() - 1u);
+}
+
 TEST(InspectorComponentFields_WritesGoToTheComponent) {
     Fixture fixture;
     REQUIRE(fixture.Start());

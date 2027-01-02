@@ -13,8 +13,13 @@
 #include <World/Actor.generated.h>
 #include <World/ChildActorComponent.generated.h>
 #include <World/Component.generated.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/SkyLight.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldSettings.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 
 namespace rocks::editor {
 
@@ -32,6 +37,60 @@ constexpr StringView SceneComponentAbsoluteFields[] = {"absoluteLocation", "abso
 // Actor의 루트 구성 요소 필드와 SceneComponent 상대 Transform 필드 도구 이름이다.
 constexpr StringView ActorRootComponentField = "rootComponent";
 constexpr StringView ActorRelativeTransformField = "relativeTransform";
+
+// 범주 하나의 자리다.
+struct CategoryPlace {
+    StringView category{};
+    InspectorCategoryPriority priority = InspectorCategoryPriority::Default;
+};
+
+// Actor 범주는 다른 범주 뒤에 온다(UE FActorDetails::AddActorCategory).
+constexpr CategoryPlace ActorCategoryPlaces[] = {{"Actor", InspectorCategoryPriority::Uncommon}};
+// UE FLightComponentDetails와 같다(하늘광은 그 파생이 아니라 Actor에 등록한다 — UE도 "SkyLight").
+// 빛은 Visible을 자주 바꾸므로 Rendering이 Light 바로 아래다.
+constexpr CategoryPlace LightCategoryPlaces[] = {
+    {"Light", InspectorCategoryPriority::TypeSpecific},
+    {"Rendering", InspectorCategoryPriority::TypeSpecific}};
+// UE FStaticMeshComponentDetails와 같다.
+constexpr CategoryPlace StaticMeshCategoryPlaces[] = {
+    {"Static Mesh", InspectorCategoryPriority::Important}};
+// UE FSkinnedMeshComponentDetails와 같다.
+constexpr CategoryPlace SkinnedMeshCategoryPlaces[] = {
+    {"Mesh", InspectorCategoryPriority::Important},
+    {"Physics", InspectorCategoryPriority::TypeSpecific}};
+// UE FSkeletalMeshComponentDetails와 같다.
+constexpr CategoryPlace SkeletalMeshCategoryPlaces[] = {
+    {"Skeletal Mesh", InspectorCategoryPriority::TypeSpecific},
+    {"Physics", InspectorCategoryPriority::TypeSpecific},
+    {"Animation", InspectorCategoryPriority::Important}};
+
+// 범주들의 우선순위만 정한다. 표시 이름은 필드가 가진 것을 그대로 쓴다.
+Result<void> PlaceCategories(InspectorLayoutBuilder& layout,
+                             Span<const CategoryPlace> places) noexcept {
+    for (const CategoryPlace& place : places) {
+        if (auto placed = layout.EditCategory(place.category, place.priority); !placed) {
+            return placed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> LayoutLightComponent(InspectorLayoutBuilder& layout) noexcept {
+    return PlaceCategories(layout, LightCategoryPlaces);
+}
+
+Result<void> LayoutStaticMeshComponent(InspectorLayoutBuilder& layout) noexcept {
+    return PlaceCategories(layout, StaticMeshCategoryPlaces);
+}
+
+Result<void> LayoutSkinnedMeshComponent(InspectorLayoutBuilder& layout) noexcept {
+    return PlaceCategories(layout, SkinnedMeshCategoryPlaces);
+}
+
+Result<void> LayoutSkeletalMeshComponent(InspectorLayoutBuilder& layout) noexcept {
+    return PlaceCategories(layout, SkeletalMeshCategoryPlaces);
+}
 
 // 행 이름은 UE FComponentTransformDetails와 같다(Location·Rotation·Scale 순서).
 constexpr InspectorSectionRow ActorTransformRows[] = {
@@ -156,6 +215,10 @@ Result<void> LayoutActorComponents(InspectorLayoutBuilder& layout) noexcept {
 Result<void> LayoutActor(InspectorLayoutBuilder& layout) noexcept {
     if (auto transform = LayoutActorTransform(layout); !transform) {
         return transform;
+    }
+
+    if (auto placed = PlaceCategories(layout, ActorCategoryPlaces); !placed) {
+        return placed;
     }
 
     // 폴더는 Outliner가 보이고 고친다(46.3절 — UE도 Details에 없다).
@@ -291,32 +354,31 @@ Result<void> LayoutChildActorComponent(InspectorLayoutBuilder& layout) noexcept 
 } // namespace
 
 Result<void> RegisterDefaultClassLayouts(InspectorClassLayouts& layouts) noexcept {
-    if (auto actor = layouts.Register(GeneratedType<Actor>::Id(), InspectorDefaultLayoutsOwner,
-                                      &LayoutActor);
-        !actor) {
-        return actor;
+    struct DefaultLayout {
+        TypeId type{};
+        InspectorClassLayoutFunction function = nullptr;
+    };
+
+    const DefaultLayout defaults[] = {
+        {GeneratedType<Actor>::Id(), &LayoutActor},
+        {GeneratedType<Component>::Id(), &LayoutComponent},
+        {GeneratedType<SceneComponent>::Id(), &LayoutSceneComponent},
+        {GeneratedType<ChildActorComponent>::Id(), &LayoutChildActorComponent},
+        {GeneratedType<LightComponent>::Id(), &LayoutLightComponent},
+        {GeneratedType<SkyLight>::Id(), &LayoutLightComponent},
+        {GeneratedType<StaticMeshComponent>::Id(), &LayoutStaticMeshComponent},
+        {GeneratedType<SkinnedMeshComponent>::Id(), &LayoutSkinnedMeshComponent},
+        {GeneratedType<SkeletalMeshComponent>::Id(), &LayoutSkeletalMeshComponent},
+        {GeneratedType<WorldSettings>::Id(), &LayoutWorldSettings},
+    };
+    for (const DefaultLayout& entry : defaults) {
+        if (auto added = layouts.Register(entry.type, InspectorDefaultLayoutsOwner, entry.function);
+            !added) {
+            return added;
+        }
     }
 
-    if (auto component = layouts.Register(GeneratedType<Component>::Id(),
-                                          InspectorDefaultLayoutsOwner, &LayoutComponent);
-        !component) {
-        return component;
-    }
-
-    if (auto scene = layouts.Register(GeneratedType<SceneComponent>::Id(),
-                                      InspectorDefaultLayoutsOwner, &LayoutSceneComponent);
-        !scene) {
-        return scene;
-    }
-
-    if (auto child = layouts.Register(GeneratedType<ChildActorComponent>::Id(),
-                                      InspectorDefaultLayoutsOwner, &LayoutChildActorComponent);
-        !child) {
-        return child;
-    }
-
-    return layouts.Register(GeneratedType<WorldSettings>::Id(), InspectorDefaultLayoutsOwner,
-                            &LayoutWorldSettings);
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor
