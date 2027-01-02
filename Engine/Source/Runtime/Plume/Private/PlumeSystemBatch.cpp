@@ -1382,6 +1382,8 @@ void PlumeSystemBatch::TickFrameBody(const PlumeBatchTickArgs& args) noexcept {
         return;
     }
 
+    CollectPortSpawns();
+
     if (args.deltaTime >= EmitterTickMinDeltaTime) {
         TickEmitters(args);
     }
@@ -1691,8 +1693,12 @@ void PlumeSystemBatch::TickEmitters(const PlumeBatchTickArgs& args) noexcept {
 
             hasTickingEmitters = true;
             bounds.emitterFixed = &instance.emitterRuntimeFixedBounds_[index];
+            // 포트 생성 실행 알림은 이 tick 동안만 둔다(12.15.7절).
+            PortSpawnSink sink(*this, instance, slot);
+            emitter.portSpawnSink_ = emitter.portSpawns_.IsEmpty() ? nullptr : &sink;
             emitter.Tick(args.deltaTime, emitters, sources, instance.emitterFrames_[index],
                          args.vmOptions, args.scheduler, bounds);
+            emitter.portSpawnSink_ = nullptr;
         }
 
         if (hasTickingEmitters) {

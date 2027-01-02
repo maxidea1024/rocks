@@ -21,6 +21,7 @@
 #include <Plume/PlumePortDeferredCalls.h>
 #include <Plume/PlumePortInstanceContext.h>
 #include <Plume/PlumePortRuntimeFlags.h>
+#include <Plume/PlumePortSpawnSink.h>
 #include <Plume/PlumePortTickGroups.h>
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeUserPortChange.h>
@@ -258,6 +259,10 @@ private:
                          const PlumeParameterColumns& parameters, bool hasParameters,
                          int32 inputOffset, int32 rowCount, uint32 run) noexcept;
     void TransferResults() noexcept;
+    // 포트 생성 항목을 이미터마다 모은다(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.15-Pu11c1ChannelPorts.ko.md 12.15.7절 — 결과 옮기기 뒤, 이미터 tick 앞, step마다). 먼저 모든
+    // 이미터의 목록을 비운다. 한 이미터의 모으기가 실패하면 그 목록을 비우고 Error 한 줄이다.
+    void CollectPortSpawns() noexcept;
     void TickEmitters(const PlumeBatchTickArgs& args) noexcept;
     Result<void> CompleteInstances() noexcept;
     static bool InstanceFinished(const PlumeSystemInstance& instance) noexcept;
@@ -357,6 +362,25 @@ private:
     // 차례로 부른다(지운 인스턴스·포트 데이터가 없는 인스턴스는 건너뛴다).
     void RunPortFrameEnd() noexcept;
     void FrameEndInstancePorts(PlumeSystemInstance& instance) noexcept;
+    // 이미터 하나의 포트 생성 실행을 그 항목을 낸 근원에 알리는 곳이다(12.15.7절). TickEmitters가
+    // 이미터 tick 동안만 둔다.
+    class PortSpawnSink final : public PlumePortSpawnSink {
+    public:
+        PortSpawnSink(const PlumeSystemBatch& batch, PlumeSystemInstance& instance,
+                      int32 emitter) noexcept
+            : batch_(&batch), instance_(&instance), emitter_(emitter) {
+        }
+
+        void BeginPortSpawnRun(const PlumePortSpawnEntry* entry) noexcept override;
+
+    private:
+        const PlumeSystemBatch* batch_;
+        PlumeSystemInstance* instance_;
+        int32 emitter_;
+        // 실행 중인 항목의 근원이다(−1이면 없음 — 끝 알림을 같은 근원에 준다).
+        int64 source_ = -1;
+    };
+
     // 실행마다 인스턴스별 포트 함수 서술의 행 표를 둔다.
     void SetPortCallRows(bool spawn, int32 firstRow) noexcept;
     // 시스템 스크립트 인스턴스별 포트 함수 감싸기다(UE PerInsFn — 행마다 그 인스턴스 결합으로
@@ -509,6 +533,7 @@ private:
     bool portPreTick_ = false;
     bool portPostTick_ = false;
     bool portFrameEnd_ = false;
+    bool portSpawnSources_ = false;
     Array<PlumeVmBoundExternal> spawnExternals_;
     Array<PlumeVmBoundExternal> updateExternals_;
     Array<PortCall> spawnPortCalls_;

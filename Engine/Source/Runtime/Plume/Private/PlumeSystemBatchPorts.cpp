@@ -112,6 +112,8 @@ Result<void> PlumeSystemBatch::InitializePorts(Span<const PlumePortRuntime* cons
                         HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::PostTick);
         portFrameEnd_ = portFrameEnd_ ||
                         HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::FrameEnd);
+        portSpawnSources_ = portSpawnSources_ || HasPlumePortRuntimeFlag(source.runtime,
+                                                             PlumePortRuntimeFlags::SpawnRequests);
         (void)ports_.TryPushBack(ports[index]); // 위에서 자리를 잡았다
         (void)portSources_.TryPushBack(source); // 위에서 자리를 잡았다
     }
@@ -558,6 +560,67 @@ bool PlumeSystemBatch::TickInstancePorts(PlumeSystemInstance& instance, float de
     }
 
     return !rebind || BindInstancePorts(instance);
+}
+
+void PlumeSystemBatch::CollectPortSpawns() noexcept {
+    for (PlumeSystemInstance* instance : running_) {
+        for (const UniquePtr<PlumeEmitterInstance>& emitter : instance->emitters_) {
+            emitter->portSpawns_.Clear();
+        }
+    }
+
+    if (!portSpawnSources_) {
+        return;
+    }
+
+    for (PlumeSystemInstance* instance : running_) {
+        if (!instance->portsReady_ || instance->actual_ == PlumeExecutionState::Complete ||
+            instance->actual_ == PlumeExecutionState::Disabled) {
+            continue;
+        }
+
+        for (usize slot = 0; slot < instance->emitters_.Size(); ++slot) {
+            PlumeEmitterInstance& emitter = *instance->emitters_[slot];
+            if (emitter.IsComplete()) {
+                continue;
+            }
+
+            for (uint32 source = 0; source < portSources_.Size(); ++source) {
+                if (!HasPlumePortRuntimeFlag(portSources_[source].runtime,
+                                             PlumePortRuntimeFlags::SpawnRequests) ||
+                    instance->portLive_[source] == 0) {
+                    continue;
+                }
+
+                const PlumePortRuntime* runtime = PortRuntime(source, *instance);
+                auto appended =
+                    runtime->AppendSpawns(PortData(*instance, source), PortContext(*instance, source),
+                                          static_cast<int32>(slot), emitter.portSpawns_);
+                if (!appended) {
+                    emitter.portSpawns_.Clear();
+                    Log::Error(LogPlume,
+                               "Plume system {System} dropped the port spawns of emitter {Emitter} "
+                               "this step ({Error})",
+                               name_.View(), static_cast<int32>(slot),
+                               StringView(ErrorCodeName(appended.Error())));
+                    break;
+                }
+            }
+        }
+    }
+}
+
+void PlumeSystemBatch::PortSpawnSink::BeginPortSpawnRun(const PlumePortSpawnEntry* entry) noexcept {
+    const int64 source = entry != nullptr ? static_cast<int64>(entry->source) : source_;
+    source_ = entry != nullptr ? source : -1;
+    if (source < 0 || static_cast<usize>(source) >= batch_->portSources_.Size() ||
+        instance_->portLive_[static_cast<usize>(source)] == 0) {
+        return;
+    }
+
+    const uint32 index = static_cast<uint32>(source);
+    const PlumePortRuntime* runtime = batch_->PortRuntime(index, *instance_);
+    runtime->BeginSpawnRun(batch_->PortData(*instance_, index), emitter_, entry);
 }
 
 void PlumeSystemBatch::FrameEndInstancePorts(PlumeSystemInstance& instance) noexcept {
