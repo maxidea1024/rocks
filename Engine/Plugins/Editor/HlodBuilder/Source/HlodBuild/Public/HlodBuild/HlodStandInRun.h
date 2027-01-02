@@ -5,10 +5,12 @@
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <HlodBuild/HlodPartialProblem.h>
 #include <HlodBuild/HlodStandInFailure.h>
 #include <HlodBuild/HlodStandInOutcome.h>
 #include <HlodBuild/HlodStandInResult.h>
 #include <HlodBuild/HlodStandInRunInputs.h>
+#include <HlodBuild/HlodStandInScope.h>
 #include <HlodBuildInterface/HlodSource.h>
 #include <Object/AssetId.h>
 
@@ -41,6 +43,10 @@ public:
 
     // 일의 결과 파일을 읽는다. 더는 계획에 없는 것은 지운다. 오류: HlodJobFolder의 오류, 할당 실패.
     Result<void> Begin() noexcept;
+
+    // 이을 대신을 앞 HLOD 레벨에서 찾고 그것이 쓰는 에셋을 읽어 본다. Begin 뒤, Step 앞에 한 번
+    // 부른다. None이 아니면 일부만 구울 수 없다. 오류: 할당 실패.
+    Result<HlodPartialProblem> CheckKept() noexcept;
 
     uint32 Count() const noexcept;
 
@@ -77,6 +83,11 @@ private:
     Result<void> Put(const HlodActorRecord& record, bool castShadow,
                      const Array<HlodOutputComponent>& components) noexcept;
     Result<bool> WriteContent(HlodActorRecord& record, HlodStandInFailure& failure) noexcept;
+    HlodStandInScope ScopeOf(uint32 index) const noexcept;
+    // 소스를 이번에 다시 구웠는지다.
+    bool HasNewSource(uint32 index) const noexcept;
+    // 앞 결과의 기록을 그대로 옮긴다.
+    Result<HlodStandInOutcome> Keep(uint32 index) noexcept;
     bool HasAsset(const AssetId& asset) const noexcept;
 
     Allocator& allocator_;
@@ -87,6 +98,8 @@ private:
     // 대신의 entity에서 resumed_의 번호다.
     HashMap<Guid, uint32> resumedByEntity_;
     Array<HlodStandInOutcome> outcomes_;
+    // 대신마다 지금 내용의 해시다. 이은 대신은 기록의 content가 옛 값일 수 있어 따로 둔다.
+    Array<ContentHash> contents_;
     bool castShadow_ = true;
     bool isIncomplete_ = false;
     bool isLastEmpty_ = false;

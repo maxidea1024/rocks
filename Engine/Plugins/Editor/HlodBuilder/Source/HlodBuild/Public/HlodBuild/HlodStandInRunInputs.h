@@ -10,6 +10,7 @@ class HlodSourceTable;
 class HlodStandInBaker;
 struct HlodCollectedSources;
 struct HlodDataValues;
+struct HlodPartialPlan;
 struct HlodStandInPlan;
 
 // HlodStandInRun이 쓰는 것이다. 모두 그 객체보다 오래 산다.
@@ -29,6 +30,8 @@ struct HlodStandInRunInputs {
     const HlodSourceTable& sources;
     // Open이 New나 Resumed를 준 것이다. null이면 굽지 않고 게시된 것이 그대로 맞는지만 본다.
     HlodJobFolder* job = nullptr;
+    // 고른 것만 구울 때 대신마다 할 일이다. null이면 모두 굽는다.
+    const HlodPartialPlan* partial = nullptr;
 };
 
 } // namespace rocks

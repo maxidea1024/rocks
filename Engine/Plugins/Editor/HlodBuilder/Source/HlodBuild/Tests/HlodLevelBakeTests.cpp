@@ -121,6 +121,7 @@ struct BakePass {
             return;
         }
 
+        level = opened.Value().level;
         auto made = UniquePtr<HlodLevelBake>::TryMake(
             owner.GetAllocator(), owner.GetAllocator(),
             HlodLevelBakeDesc{service, owner.scene.project.files, world.Get(), opened.Value().level,
@@ -156,7 +157,12 @@ struct BakePass {
 
     // 모두 expected로 마치고 확정한다.
     bool Finish(HlodStandInOutcome expected) noexcept {
-        const HlodJobChoice choice(owner.GetAllocator());
+        return Finish(HlodJobChoice(owner.GetAllocator()), expected, expected);
+    }
+
+    // 고른 대신은 chosen으로, 나머지는 rest로 마치고 확정한다.
+    bool Finish(const HlodJobChoice& choice, HlodStandInOutcome chosen,
+                HlodStandInOutcome rest) noexcept {
         auto refusal = bake->Collect();
         if (!refusal || refusal.Value() != HlodBakeRefusal::None) {
             return false;
@@ -170,7 +176,10 @@ struct BakePass {
         for (uint32 index = 0; index < bake->Run().Count(); ++index) {
             HlodStandInFailure failure(owner.GetAllocator());
             auto outcome = bake->Run().Step(index, failure);
-            if (!outcome || outcome.Value() != expected) {
+            const HlodDataValues& data = bake->Plan().data;
+            const bool isChosen = choice.Includes(data.actors[index].stage, CellName(index),
+                                                  data.actors[index].layer.asset);
+            if (!outcome || outcome.Value() != (isChosen ? chosen : rest)) {
                 return false;
             }
         }
@@ -179,9 +188,41 @@ struct BakePass {
         return bake->Publish(owner.scene.lock, undeleted) && undeleted.IsEmpty();
     }
 
+    // 가까운 셀에 의자를 하나 더하고 레벨을 저장한다.
+    bool AddChair() noexcept {
+        World& edited = world.Get();
+        auto actor =
+            edited.SpawnActor<StaticMeshActor>(SpawnParams::At(At(600.0, 500.0, 0.0), level));
+        if (!actor) {
+            return false;
+        }
+
+        auto set = edited.With<StaticMeshComponent>(
+            RootOf(edited, actor.Value()), [&](StaticMeshComponent& value) noexcept {
+                return value.SetStaticMesh(MeshRef(owner.GetAllocator(), ChairMesh));
+            });
+        return set && edited.Settle() &&
+               SaveLevel(owner.GetAllocator(), service.Packages(), owner.scene.lock, edited, level,
+                         FixedId(LevelId))
+                   .IsOk();
+    }
+
+    // index번째 대신이 대신하는 셀의 이름이다.
+    StringView CellName(uint32 index) const noexcept {
+        const HlodDataValues& data = bake->Plan().data;
+        for (const HlodCellRecord& cell : data.cells) {
+            if (cell.cell == data.actors[index].sourceCell) {
+                return cell.name.View();
+            }
+        }
+
+        return StringView();
+    }
+
     BakeScene& owner;
     AssetService service;
     EditorLevelWorld world;
+    ObjectHandle level;
     UniquePtr<HlodLevelBake> bake;
     bool ready = false;
 };
@@ -302,6 +343,75 @@ TEST(HlodLevelBake_PublishesWithoutStandIns) {
     REQUIRE(pass.bake->Collect());
     REQUIRE(pass.bake->OpenCheck());
     CHECK(pass.bake->IsUpToDate());
+}
+
+// 고른 셀만 굽는다. 나머지는 기록까지 그대로이고, 낡은 채라는 것이 셀의 행에 남는다.
+TEST(HlodLevelBake_BakesOnlyTheChosenCell) {
+    BakeScene scene("hlod-level-bake-partial");
+    REQUIRE((scene.ready && scene.SaveLevelWithChairs(true)));
+    Allocator& allocator = scene.GetAllocator();
+    HlodJobChoice choice(allocator);
+    HlodDataValues before(allocator);
+    uint32 moved = 0;
+    {
+        BakePass pass(scene);
+        REQUIRE((pass.ready && pass.Finish(HlodStandInOutcome::Baked)));
+        REQUIRE(ReadHlodData(allocator, pass.service.Packages(), pass.bake->Target(), before));
+        REQUIRE(before.actors.Size() == 2);
+        moved = before.actors[0].boundsMin.x < before.actors[1].boundsMin.x ? 0 : 1;
+        // 먼 셀을 고른다. 고치는 것은 가까운 셀이다.
+        REQUIRE(choice.TryAddCell(pass.CellName(1 - moved)));
+    }
+
+    {
+        BakePass pass(scene);
+        REQUIRE((pass.ready && pass.AddChair()));
+    }
+
+    {
+        BakePass pass(scene);
+        REQUIRE(pass.ready);
+        REQUIRE(pass.Finish(choice, HlodStandInOutcome::Reused, HlodStandInOutcome::Kept));
+        const HlodDataValues& after = pass.bake->Plan().data;
+        REQUIRE(after.actors.Size() == 2);
+        CHECK(after.actors[moved].key == before.actors[moved].key);
+        CHECK(after.actors[moved].boundsMin == before.actors[moved].boundsMin);
+    }
+
+    BakePass pass(scene);
+    REQUIRE((pass.ready && pass.bake->Collect() && pass.bake->OpenCheck()));
+    for (uint32 index = 0; index < pass.bake->Run().Count(); ++index) {
+        HlodStandInFailure failure(allocator);
+        auto outcome = pass.bake->Run().Step(index, failure);
+        REQUIRE(outcome);
+        CHECK(outcome.Value() ==
+              (index == moved ? HlodStandInOutcome::Stale : HlodStandInOutcome::Reused));
+    }
+
+    CHECK(!pass.bake->IsUpToDate());
+}
+
+TEST(HlodLevelBake_RefusesAPartWithoutAResult) {
+    BakeScene scene("hlod-level-bake-partial-refused");
+    REQUIRE((scene.ready && scene.SaveLevelWithChairs(true)));
+    HlodJobChoice choice(scene.GetAllocator());
+    REQUIRE(choice.TryAddLayer(FixedId(BakeLayer)));
+    const auto refuse = [&](HlodPartialProblem expected) noexcept {
+        BakePass pass(scene);
+        REQUIRE((pass.ready && pass.bake->Collect()));
+        auto refusal = pass.bake->Open(scene.scene.lock, choice, false);
+        REQUIRE(refusal);
+        CHECK(refusal.Value() == HlodBakeRefusal::PartialRefused);
+        CHECK(pass.bake->Partial().problem == expected);
+    };
+    refuse(HlodPartialProblem::NoResult);
+    {
+        BakePass pass(scene);
+        REQUIRE((pass.ready && pass.Finish(HlodStandInOutcome::Baked)));
+    }
+
+    REQUIRE(choice.TryAddCell("NoSuchCell"));
+    refuse(HlodPartialProblem::NothingChosen);
 }
 
 TEST(HlodLevelBake_RefusesWithoutCells) {

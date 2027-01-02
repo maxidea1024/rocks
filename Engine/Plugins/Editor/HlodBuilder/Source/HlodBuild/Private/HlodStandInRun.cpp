@@ -10,6 +10,7 @@
 #include <HlodBuild/HlodDataValues.h>
 #include <HlodBuild/HlodJobFolder.h>
 #include <HlodBuild/HlodLevelDraft.h>
+#include <HlodBuild/HlodPartialPlan.h>
 #include <HlodBuild/HlodPreparedStandIn.h>
 #include <HlodBuild/HlodStandInBaker.h>
 #include <HlodBuild/HlodStandInPlan.h>
@@ -23,7 +24,7 @@ namespace {
 // 결과를 그대로 쓸 수 있는지다.
 bool IsUsable(HlodStandInOutcome outcome) noexcept {
     return outcome == HlodStandInOutcome::Reused || outcome == HlodStandInOutcome::Resumed ||
-           outcome == HlodStandInOutcome::Baked;
+           outcome == HlodStandInOutcome::Baked || outcome == HlodStandInOutcome::Kept;
 }
 
 Result<bool> FailMissing(const HlodMissingSource& missing, HlodStandInFailure& failure) noexcept {
@@ -69,7 +70,7 @@ Result<void> KeepAssets(const HlodStandInResult& source, HlodActorRecord& out) n
 
 HlodStandInRun::HlodStandInRun(Allocator& allocator, const HlodStandInRunInputs& inputs) noexcept
     : allocator_(allocator), inputs_(inputs), previous_(allocator), resumed_(allocator),
-      resumedByEntity_(allocator), outcomes_(allocator) {
+      resumedByEntity_(allocator), outcomes_(allocator), contents_(allocator) {
 }
 
 uint32 HlodStandInRun::Count() const noexcept {
@@ -79,6 +80,10 @@ uint32 HlodStandInRun::Count() const noexcept {
 Result<void> HlodStandInRun::Begin() noexcept {
     // 셀의 소스를 하나도 읽지 못하면 그 셀은 계획에 없다. 그대로 게시하면 있던 대신이 지워진다.
     isIncomplete_ = !inputs_.collected.missing.IsEmpty();
+    if (auto sized = contents_.TryResize(Count()); !sized) {
+        return sized;
+    }
+
     const Array<HlodActorRecord>& before = inputs_.previous.actors;
     for (usize index = 0; index < before.Size(); ++index) {
         if (auto added = previous_.Insert(before[index].entity, static_cast<uint32>(index));
@@ -126,6 +131,40 @@ Result<void> HlodStandInRun::Begin() noexcept {
     return outcomes_.TryReserve(Count());
 }
 
+Result<HlodPartialProblem> HlodStandInRun::CheckKept() noexcept {
+    using Out = Result<HlodPartialProblem>;
+    for (uint32 index = 0; index < Count(); ++index) {
+        if (ScopeOf(index) != HlodStandInScope::Kept) {
+            continue;
+        }
+
+        const Guid& entity = inputs_.plan.data.actors[index].entity;
+        const uint32* at = previous_.Find(entity);
+        const ObjectHandle actor = inputs_.draft.Find(entity);
+        if (at == nullptr || actor.IsNull()) {
+            return Out::Success(HlodPartialProblem::ResultLost);
+        }
+
+        for (const SoftObjectRef<Object>& asset : inputs_.previous.actors[*at].assets) {
+            if (!HasAsset(asset.asset)) {
+                return Out::Success(HlodPartialProblem::AssetLost);
+            }
+        }
+
+        auto content =
+            HashHlodActor(allocator_, inputs_.draft.GetWorld(), actor, inputs_.baker.Hashes());
+        if (!content) {
+            return content.Error() == ErrorCode::OutOfMemory
+                       ? Out::Failure(content.Error())
+                       : Out::Success(HlodPartialProblem::AssetLost);
+        }
+
+        contents_[index] = content.Value();
+    }
+
+    return Out::Success(HlodPartialProblem::None);
+}
+
 Result<void> HlodStandInRun::ListKeptAssets(Array<AssetId>& out) const noexcept {
     for (const HlodStandInResult& result : resumed_) {
         for (const HlodPublishedAsset& asset : result.assets) {
@@ -160,6 +199,10 @@ Result<HlodStandInOutcome> HlodStandInRun::Run(uint32 index, HlodStandInFailure&
     auto checked = CheckSources(index);
     if (!checked || !IsUsable(checked.Value())) {
         return checked;
+    }
+
+    if (ScopeOf(index) == HlodStandInScope::Kept && !HasNewSource(index)) {
+        return Keep(index);
     }
 
     Array<HlodSource> sources(allocator_);
@@ -200,6 +243,7 @@ Result<HlodStandInOutcome> HlodStandInRun::Run(uint32 index, HlodStandInFailure&
 
     if (done && done.Value()) {
         done = WriteContent(record, failure);
+        contents_[index] = record.content;
     }
 
     if (!done || !done.Value()) {
@@ -207,6 +251,56 @@ Result<HlodStandInOutcome> HlodStandInRun::Run(uint32 index, HlodStandInFailure&
     }
 
     return Out::Success(outcome);
+}
+
+HlodStandInScope HlodStandInRun::ScopeOf(uint32 index) const noexcept {
+    return inputs_.partial != nullptr && index < inputs_.partial->scopes.Size()
+               ? inputs_.partial->scopes[index]
+               : HlodStandInScope::Chosen;
+}
+
+bool HlodStandInRun::HasNewSource(uint32 index) const noexcept {
+    for (const uint32 source : inputs_.plan.standIns[index].sources) {
+        if (outcomes_[source] == HlodStandInOutcome::Baked ||
+            outcomes_[source] == HlodStandInOutcome::Resumed) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<HlodStandInOutcome> HlodStandInRun::Keep(uint32 index) noexcept {
+    using Out = Result<HlodStandInOutcome>;
+    HlodActorRecord& record = inputs_.plan.data.actors[index];
+    const uint32* at = previous_.Find(record.entity);
+    if (at == nullptr) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const HlodActorRecord& before = inputs_.previous.actors[*at];
+    record.boundsMin = before.boundsMin;
+    record.boundsMax = before.boundsMax;
+    record.key = before.key;
+    record.content = before.content;
+    if (auto copied = KeepAssets(before, record); !copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    // 셀의 대신을 모두 확인하지 않았으면 옛 행을 남긴다. 그래야 나머지가 낡았다고 알린다.
+    for (HlodCellRecord& cell : inputs_.plan.data.cells) {
+        if (cell.cell != record.sourceCell) {
+            continue;
+        }
+
+        for (const HlodCellRecord& old : inputs_.previous.cells) {
+            if (old.cell == cell.cell) {
+                cell.rows = old.rows;
+            }
+        }
+    }
+
+    return Out::Success(HlodStandInOutcome::Kept);
 }
 
 Result<HlodStandInOutcome> HlodStandInRun::CheckSources(uint32 index) const noexcept {
@@ -253,7 +347,7 @@ Result<bool> HlodStandInRun::CollectSources(uint32 index, Array<HlodSource>& sou
         const ObjectHandle actor = inputs_.draft.Find(below.entity);
         auto added =
             actor.IsNull() ? Result<void>::Failure(ErrorCode::NotFound) : actors.TryPushBack(actor);
-        added = added ? contents.TryPushBack(below.content) : Move(added);
+        added = added ? contents.TryPushBack(contents_[source]) : Move(added);
         if (!added) {
             return Result<bool>::Failure(added.Error());
         }
@@ -272,7 +366,11 @@ Result<bool> HlodStandInRun::CollectSources(uint32 index, Array<HlodSource>& sou
 
 Result<bool> HlodStandInRun::TryReuse(HlodActorRecord& record) noexcept {
     const uint32* at = previous_.Find(record.entity);
-    if (at == nullptr || (inputs_.job != nullptr && inputs_.job->IsForced())) {
+    // 강제로 굽는 것은 고른 것뿐이다.
+    const bool isForced =
+        inputs_.job != nullptr && inputs_.job->IsForced() &&
+        ScopeOf(static_cast<uint32>(outcomes_.Size())) == HlodStandInScope::Chosen;
+    if (at == nullptr || isForced) {
         return Result<bool>::Success(false);
     }
 

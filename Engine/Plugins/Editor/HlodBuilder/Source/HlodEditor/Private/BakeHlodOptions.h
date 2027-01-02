@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Progress/CommandProgress.h>
 
@@ -13,9 +15,12 @@ struct BakeHlodOptions {
     static constexpr uint32 DefaultWaitMilliseconds = 10'000;
     static constexpr StringView Usage =
         "usage: --run=bake-hlod --level=<level> [--force] [--discard]\n"
+        "                       [--cell=<cell>]... [--layer=<layer>]...\n"
         "                       [--check | --delete] [--wait=<seconds>]\n"
         "                       [--progress=console|jsonl | --no-progress] [--parent-control]\n"
         "  --force    bake everything again, even what has not changed\n"
+        "  --cell     bake only this streaming cell and keep the rest as it is\n"
+        "  --layer    bake only the results of this HLOD layer asset\n"
         "  --discard  throw away an unfinished bake instead of continuing it\n"
         "  --check    bake nothing; list what a bake would change and exit with 5 if anything\n"
         "  --delete   remove the saved HLOD of the level instead of baking it\n"
@@ -24,6 +29,9 @@ struct BakeHlodOptions {
     StringView level;
     uint32 waitMilliseconds = DefaultWaitMilliseconds;
     CommandProgressOptions progress;
+    // 받은 인자다. 여러 번 줄 수 있는 --cell과 --layer는 ListBakeHlodValues로 읽는다.
+    Span<const StringView> arguments;
+    bool isPartial = false;
     bool isForced = false;
     bool isDiscarding = false;
     bool isChecking = false;
@@ -38,5 +46,9 @@ struct BakeHlodOptions {
 //   if (!ReadBakeHlodOptions(args, options, problem)) { ... 사용법을 알린다 ... }
 bool ReadBakeHlodOptions(Span<const StringView> args, BakeHlodOptions& out,
                          StringView& problem) noexcept;
+
+// options에서 name(예: "--cell")으로 준 값을 받은 차례대로 out 뒤에 더한다. 오류: 할당 실패.
+Result<void> ListBakeHlodValues(const BakeHlodOptions& options, StringView name,
+                                Array<StringView>& out) noexcept;
 
 } // namespace rocks

@@ -18,7 +18,9 @@ enum class HlodBakeRefusal : uint8 {
     // 굽기 결과(LevelHlodData)를 읽지 못했을 수 있다(Target의 unreadFiles — HlodDataUnreadable).
     DataUnreadable,
     // 선택이 다른 하던 일이 남아 있다(Job의 PendingChoice — HlodJobPending).
-    JobPending
+    JobPending,
+    // 고른 것만 구울 수 없다(HlodLevelBake::Partial의 problem — HlodPartialRefused).
+    PartialRefused
 };
 
 } // namespace rocks

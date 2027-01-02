@@ -19,7 +19,9 @@ enum class HlodStandInOutcome : uint8 {
     // 확인만 할 때(HlodLevelBake::OpenCheck) 쓴다. 지금 구우면 새로 굽는다.
     Stale,
     // 확인만 할 때 쓴다. 소스인 앞 단계의 대신이 Stale이라 그것을 굽기 전에는 알 수 없다.
-    MayBeStale
+    MayBeStale,
+    // 일부만 구울 때 고르지 않아 key를 보지 않고 앞 결과를 이었다.
+    Kept
 };
 
 } // namespace rocks

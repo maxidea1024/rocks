@@ -11,15 +11,18 @@
 #include <HlodBuild/HlodLayerSet.h>
 #include <HlodBuild/HlodLevelBakeDesc.h>
 #include <HlodBuild/HlodLevelDraft.h>
+#include <HlodBuild/HlodPartialPlan.h>
 #include <HlodBuild/HlodPublishTarget.h>
 #include <HlodBuild/HlodStandInBaker.h>
 #include <HlodBuild/HlodStandInPlan.h>
 #include <HlodBuild/HlodStandInRun.h>
 #include <HlodBuild/HlodUndeletedAsset.h>
+#include <LevelAssetsEditor/LevelStreamingOwners.h>
 
 namespace rocks {
 
 class AssetDatabaseLock;
+struct HlodPartialChoice;
 
 // 레벨 하나의 HLOD를 처음부터 확정까지 굽는다(Docs/Design/Hlod 3.2–3.6절). 쓰기 잠금은 Open과
 // Publish에만 준다. 굽는 동안에는 다른 프로세스가 에셋을 저장할 수 있다. 같은 레벨의 굽기 둘을 막는
@@ -48,7 +51,8 @@ public:
     Result<HlodBakeRefusal> Collect() noexcept;
 
     // 자료의 자리를 만들고 일을 연다. Collect가 None을 준 뒤에 부른다. 잠금이 Busy면 다시 부를 수
-    // 있다. 이때 레벨 파일의 연결 한 칸이 바뀔 수 있다. discard면 하던 일을 버린다. 오류: 저장과
+    // 있다. 이때 레벨 파일의 연결 한 칸이 바뀔 수 있다. discard면 하던 일을 버린다.
+    // choice가 일부만 고르면 나머지는 앞 결과를 잇는다(3.7.1절). 오류: 저장과
     // 파일의 오류, 할당 실패.
     Result<HlodBakeRefusal> Open(const AssetDatabaseLock& lock, const HlodJobChoice& choice,
                                  bool discard) noexcept;
@@ -85,6 +89,11 @@ public:
         return plan_;
     }
 
+    // 일부만 구울 때 대신마다 한 일과 구울 수 없는 까닭이다.
+    const HlodPartialPlan& Partial() const noexcept {
+        return partial_;
+    }
+
     const HlodPublishTarget& Target() const noexcept {
         return target_;
     }
@@ -94,6 +103,10 @@ public:
     }
 
 private:
+    // 대신을 정해 plan_에 둔다. partial이 null이면 모두 굽는 것이다.
+    Result<HlodBakeRefusal> PlanStandIns(const HlodPartialChoice* partial) noexcept;
+    // 고른 것과 이을 것을 가른다.
+    Result<HlodBakeRefusal> PlanPartial(const HlodJobChoice& choice) noexcept;
     // 게시된 결과를 읽는다.
     Result<HlodBakeRefusal> ReadPublished() noexcept;
     // 게시된 결과가 Open 때 읽은 것 그대로인지 본다.
@@ -105,9 +118,11 @@ private:
 
     Allocator& allocator_;
     HlodLevelBakeDesc desc_;
+    LevelStreamingOwners owners_;
     HlodCollectedSources collected_;
     HlodLayerSet layers_;
     HlodStandInPlan plan_;
+    HlodPartialPlan partial_;
     HlodPublishTarget target_;
     HlodDataValues previous_;
     HlodJobFolder job_;

@@ -35,6 +35,19 @@ Result<void> HlodJobChoice::TryAddLayer(const AssetId& layer) noexcept {
     return layers.TryInsert(layer, at);
 }
 
+bool HlodJobChoice::Includes(uint8 stage, StringView cell, const AssetId& layer) const noexcept {
+    if (!layers.IsEmpty() && !layers.Contains(layer)) {
+        return false;
+    }
+
+    bool isIncluded = cells.IsEmpty();
+    for (usize index = 0; stage == 0 && !isIncluded && index < cells.Size(); ++index) {
+        isIncluded = cells[index].View() == cell;
+    }
+
+    return isIncluded;
+}
+
 Result<void> HlodJobChoice::TryCopyFrom(const HlodJobChoice& other) noexcept {
     HlodJobChoice copy(cells.GetAllocator());
     for (const String& cell : other.cells) {

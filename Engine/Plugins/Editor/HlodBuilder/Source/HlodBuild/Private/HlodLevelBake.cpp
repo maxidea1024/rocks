@@ -9,12 +9,13 @@
 #include <HlodBuild/CollectHlodSources.h>
 #include <HlodBuild/DeleteHlodStaleAssets.h>
 #include <HlodBuild/HlodLevelInstances.h>
+#include <HlodBuild/HlodPartialChoice.h>
 #include <HlodBuild/IsSameHlodData.h>
 #include <HlodBuild/PlanHlodStandIns.h>
+#include <HlodBuild/PlanPartialHlod.h>
 #include <HlodBuild/PublishHlodData.h>
 #include <HlodBuild/ReadHlodLayers.h>
 #include <HlodBuildInterface/HlodSourceContext.h>
-#include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -22,8 +23,9 @@
 namespace rocks {
 
 HlodLevelBake::HlodLevelBake(Allocator& allocator, const HlodLevelBakeDesc& desc) noexcept
-    : allocator_(allocator), desc_(desc), collected_(allocator), layers_(allocator),
-      plan_(allocator), target_(allocator), previous_(allocator), job_(allocator, desc.jobFiles),
+    : allocator_(allocator), desc_(desc), owners_(allocator), collected_(allocator),
+      layers_(allocator), plan_(allocator), partial_(allocator), target_(allocator),
+      previous_(allocator), job_(allocator, desc.jobFiles),
       baker_(allocator, desc.assets.Packages(), desc.files, desc.assets.Index(), desc.builders,
              desc.profile) {
 }
@@ -31,21 +33,21 @@ HlodLevelBake::HlodLevelBake(Allocator& allocator, const HlodLevelBakeDesc& desc
 Result<HlodBakeRefusal> HlodLevelBake::Collect() noexcept {
     using Out = Result<HlodBakeRefusal>;
     EditorPackageSet& packages = desc_.assets.Packages();
-    LevelStreamingOwners owners(allocator_);
+    owners_ = LevelStreamingOwners(allocator_);
     if (auto listed = ListLevelStreamingOwners(allocator_, desc_.world, desc_.level, packages,
-                                               LevelStreamingRowSource::SavedLevel, owners);
+                                               LevelStreamingRowSource::SavedLevel, owners_);
         !listed) {
         return Out::Failure(listed.Error());
     }
 
-    if (owners.cells.IsEmpty()) {
+    if (owners_.cells.IsEmpty()) {
         return Out::Success(HlodBakeRefusal::NoCells);
     }
 
     const HlodSourceContext context{allocator_, desc_.world, packages};
     Array<HlodLevelScope> scopes(allocator_);
     auto done = OpenHlodLevelInstances(context, desc_.level, desc_.levelAsset, scopes);
-    done = done ? CollectHlodSources(context, scopes.View(), owners, desc_.sources, collected_)
+    done = done ? CollectHlodSources(context, scopes.View(), owners_, desc_.sources, collected_)
                 : Move(done);
     if (!done) {
         return Out::Failure(done.Error());
@@ -61,9 +63,14 @@ Result<HlodBakeRefusal> HlodLevelBake::Collect() noexcept {
                                                              : HlodBakeRefusal::LayerUnreadable);
     }
 
-    done = desc_.world.WithWorldSettings<WorldSettings>([&](WorldSettings& settings) noexcept {
-        return PlanHlodStandIns(settings.streaming, *desc_.draft.names, owners, collected_,
-                                layers_.layers.View(), plan_);
+    return PlanStandIns(nullptr);
+}
+
+Result<HlodBakeRefusal> HlodLevelBake::PlanStandIns(const HlodPartialChoice* partial) noexcept {
+    using Out = Result<HlodBakeRefusal>;
+    auto done = desc_.world.WithWorldSettings<WorldSettings>([&](WorldSettings& settings) noexcept {
+        return PlanHlodStandIns(settings.streaming, *desc_.draft.names, owners_, collected_,
+                                layers_.layers.View(), plan_, partial);
     });
     if (!done) {
         return Out::Failure(done.Error());
@@ -71,6 +78,32 @@ Result<HlodBakeRefusal> HlodLevelBake::Collect() noexcept {
 
     return Out::Success(plan_.problem == HlodGridProblem::None ? HlodBakeRefusal::None
                                                                : HlodBakeRefusal::GridInvalid);
+}
+
+Result<HlodBakeRefusal> HlodLevelBake::PlanPartial(const HlodJobChoice& choice) noexcept {
+    using Out = Result<HlodBakeRefusal>;
+    partial_ = HlodPartialPlan(allocator_);
+    if (!choice.IsPartial()) {
+        return Out::Success(HlodBakeRefusal::None);
+    }
+
+    const HlodPartialChoice partial{choice, previous_};
+    auto planned = PlanStandIns(&partial);
+    if (!planned || planned.Value() != HlodBakeRefusal::None) {
+        return planned;
+    }
+
+    auto done = desc_.world.WithWorldSettings<WorldSettings>([&](WorldSettings& settings) noexcept {
+        return PlanPartialHlod(settings.streaming, *desc_.draft.names, owners_, plan_, partial,
+                               partial_);
+    });
+    if (!done) {
+        return Out::Failure(done.Error());
+    }
+
+    return Out::Success(partial_.problem == HlodPartialProblem::None
+                            ? HlodBakeRefusal::None
+                            : HlodBakeRefusal::PartialRefused);
 }
 
 Result<HlodBakeRefusal> HlodLevelBake::ReadPublished() noexcept {
@@ -104,7 +137,7 @@ Result<void> HlodLevelBake::StartRun(HlodJobFolder* job) noexcept {
     auto run = UniquePtr<HlodStandInRun>::TryMake(
         allocator_, allocator_,
         HlodStandInRunInputs{desc_.assets.Packages(), desc_.assets.Index(), plan_, collected_,
-                             previous_, *draft_, baker_, desc_.sources, job});
+                             previous_, *draft_, baker_, desc_.sources, job, &partial_});
     if (!run) {
         return Result<void>::Failure(run.Error());
     }
@@ -132,13 +165,8 @@ bool HlodLevelBake::IsUpToDate() const noexcept {
 Result<HlodBakeRefusal> HlodLevelBake::Open(const AssetDatabaseLock& lock,
                                             const HlodJobChoice& choice, bool discard) noexcept {
     using Out = Result<HlodBakeRefusal>;
-    // 일부만 굽는 것(3.7.1절)은 이어 쓸 기록을 따로 정해야 한다. 아직 없으므로 전체로 바꿔 굽지
-    // 않고 거절한다.
-    if (!choice.cells.IsEmpty() || !choice.layers.IsEmpty()) {
-        return Out::Failure(ErrorCode::Unsupported);
-    }
-
     auto read = ReadPublished();
+    read = read && read.Value() == HlodBakeRefusal::None ? PlanPartial(choice) : Move(read);
     if (!read || read.Value() != HlodBakeRefusal::None) {
         return read;
     }
@@ -155,8 +183,22 @@ Result<HlodBakeRefusal> HlodLevelBake::Open(const AssetDatabaseLock& lock,
 
     auto done = LinkHlodData(allocator_, desc_.assets.Packages(), lock, target_);
     done = done ? StartRun(&job_) : Move(done);
+    if (!done) {
+        return Out::Failure(done.Error());
+    }
+
+    auto problem = run_->CheckKept();
+    if (!problem) {
+        return Out::Failure(problem.Error());
+    }
+
+    partial_.problem = problem.Value();
+    if (partial_.problem != HlodPartialProblem::None) {
+        return Out::Success(HlodBakeRefusal::PartialRefused);
+    }
+
     Array<AssetId> kept(allocator_);
-    done = done ? run_->ListKeptAssets(kept) : Move(done);
+    done = run_->ListKeptAssets(kept);
     // 여기서 지우지 못한 것은 확정한 뒤에 다시 지우고 그때 알린다.
     Array<HlodUndeletedAsset> undeleted(allocator_);
     done = done ? DeleteStale(lock, kept.View(), undeleted) : Move(done);

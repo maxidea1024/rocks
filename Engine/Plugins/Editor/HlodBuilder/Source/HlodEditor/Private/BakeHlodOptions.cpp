@@ -30,6 +30,7 @@ bool ReadBakeHlodWait(StringView value, uint32& milliseconds) noexcept {
 
 bool ReadBakeHlodOptions(Span<const StringView> args, BakeHlodOptions& out,
                          StringView& problem) noexcept {
+    out.arguments = args;
     bool hasWait = false;
     for (const StringView argument : args) {
         problem = argument;
@@ -58,6 +59,9 @@ bool ReadBakeHlodOptions(Span<const StringView> args, BakeHlodOptions& out,
             if (name == "--level") {
                 isValid = out.level.IsEmpty() && !value.IsEmpty();
                 out.level = value;
+            } else if (name == "--cell" || name == "--layer") {
+                isValid = !value.IsEmpty();
+                out.isPartial = true;
             } else if (name == "--wait") {
                 isValid =
                     ReadBakeHlodFlag(hasWait) && ReadBakeHlodWait(value, out.waitMilliseconds);
@@ -70,13 +74,28 @@ bool ReadBakeHlodOptions(Span<const StringView> args, BakeHlodOptions& out,
     }
 
     problem = out.level.IsEmpty() ? StringView("--level is missing") : StringView();
-    if ((out.isDeleting || out.isChecking) && (out.isForced || out.isDiscarding)) {
-        problem = "--check and --delete cannot be used with --force or --discard";
+    if ((out.isDeleting || out.isChecking) && (out.isForced || out.isDiscarding || out.isPartial)) {
+        problem = "--check and --delete cannot be used with --force, --discard, --cell or --layer";
     } else if (out.isDeleting && out.isChecking) {
         problem = "--check cannot be used with --delete";
     }
 
     return problem.IsEmpty();
+}
+
+Result<void> ListBakeHlodValues(const BakeHlodOptions& options, StringView name,
+                                Array<StringView>& out) noexcept {
+    for (const StringView argument : options.arguments) {
+        StringView given;
+        StringView value;
+        if (argument.Split("=", given, value, StringComparison::CaseSensitive) && given == name) {
+            if (auto added = out.TryPushBack(value); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

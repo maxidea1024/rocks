@@ -21,6 +21,14 @@ struct ROCKS_HLODBUILD_API HlodJobChoice {
     Result<void> TryAddLayer(const AssetId& layer) noexcept;
     Result<void> TryCopyFrom(const HlodJobChoice& other) noexcept;
 
+    // 일부만 고른 것인지다.
+    bool IsPartial() const noexcept {
+        return !cells.IsEmpty() || !layers.IsEmpty();
+    }
+
+    // 이 대신을 골랐는지다. cell은 대신하는 셀의 이름이다. cells는 단계 0의 대신만 고른다.
+    bool Includes(uint8 stage, StringView cell, const AssetId& layer) const noexcept;
+
     friend ROCKS_HLODBUILD_API bool operator==(const HlodJobChoice& left,
                                                const HlodJobChoice& right) noexcept;
 

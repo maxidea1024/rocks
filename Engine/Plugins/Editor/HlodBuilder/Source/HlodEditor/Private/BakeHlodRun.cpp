@@ -16,11 +16,14 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <EditorFramework/Shell/ShellCommandletLevel.h>
+#include <Hlod/HlodLayerAsset.generated.h>
+#include <Hlod/HlodLayerAsset.h>
 #include <Hlod/HlodLayerProblem.h>
 #include <HlodBuild/DeleteLevelHlod.h>
 #include <HlodBuild/HlodJobChoice.h>
 #include <HlodBuild/HlodLevelBake.h>
 #include <HlodBuild/HlodLevelBakeDesc.h>
+#include <HlodBuild/HlodPartialProblem.h>
 #include <HlodBuild/HlodStandInFailure.h>
 #include <HlodBuild/HlodUndeletedAsset.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -77,6 +80,27 @@ StringView GridProblemText(HlodGridProblem problem) noexcept {
     return problem == HlodGridProblem::TwoStages
                ? StringView("its HLOD grid is used by two stages; give each stage its own grid")
                : StringView("the cells of its HLOD grid are too large; set a smaller grid");
+}
+
+StringView PartialProblemText(HlodPartialProblem problem) noexcept {
+    switch (problem) {
+    case HlodPartialProblem::None:
+        break;
+    case HlodPartialProblem::NothingChosen:
+        return "nothing matches --cell and --layer";
+    case HlodPartialProblem::NoResult:
+        return "the level has no saved HLOD yet";
+    case HlodPartialProblem::GridsChanged:
+        return "the streaming grids changed since the last bake";
+    case HlodPartialProblem::CellsChanged:
+        return "the streaming cells changed since the last bake";
+    case HlodPartialProblem::ResultLost:
+        return "the saved HLOD level cannot be read";
+    case HlodPartialProblem::AssetLost:
+        return "the saved HLOD uses an asset that cannot be read";
+    }
+
+    return "the last result cannot be kept";
 }
 
 // 진단의 이름과 까닭이다(Docs/Design/Hlod 3.8절).
@@ -463,9 +487,40 @@ Result<int32> BakeHlodRun::RefuseSetup(const HlodLevelBake& bake) noexcept {
                PathOf(bake.Plan().problemLayer), GridProblemText(bake.Plan().problem));
 }
 
+Result<int32> BakeHlodRun::ReadChoice(HlodJobChoice& choice) noexcept {
+    choice.force = options_.isForced;
+    Array<StringView> cells(allocator_);
+    Array<StringView> layers(allocator_);
+    auto done = ListBakeHlodValues(options_, "--cell", cells);
+    done = done ? ListBakeHlodValues(options_, "--layer", layers) : Move(done);
+    for (usize index = 0; done && index < cells.Size(); ++index) {
+        done = choice.TryAddCell(cells[index]);
+    }
+
+    for (usize index = 0; done && index < layers.Size(); ++index) {
+        auto path = context_.assets.Layout().ParsePath(layers[index], nullptr);
+        if (!path && path.Error() == ErrorCode::OutOfMemory) {
+            return Result<int32>::Failure(path.Error());
+        }
+
+        auto entry = path ? context_.assets.Service().Index().FindByPath(path.Value())
+                          : Result<const AssetIndexEntry*>::Failure(path.Error());
+        if (!entry || entry.Value()->type != GeneratedType<HlodLayerAsset>::Id()) {
+            return End(BakeHlodRefused, "the HLOD layer {} was not found", layers[index]);
+        }
+
+        done = choice.TryAddLayer(entry.Value()->id);
+    }
+
+    return done ? Result<int32>::Success(0) : Result<int32>::Failure(done.Error());
+}
+
 Result<int32> BakeHlodRun::Open(HlodLevelBake& bake) noexcept {
     HlodJobChoice choice(allocator_);
-    choice.force = options_.isForced;
+    if (auto read = ReadChoice(choice); !read || read.Value() != 0) {
+        return read;
+    }
+
     auto refusal = bake.Collect();
     const bool isCollected = refusal && refusal.Value() == HlodBakeRefusal::None;
     if (isCollected) {
@@ -531,11 +586,21 @@ Result<int32> BakeHlodRun::Open(HlodLevelBake& bake) noexcept {
                    "the saved HLOD of {} may be in a file that cannot be read; restore or repair "
                    "the files above first",
                    options_.level);
+    case HlodBakeRefusal::PartialRefused:
+        return End(
+            BakeHlodRefused,
+            bake.Partial().problem == HlodPartialProblem::NothingChosen
+                ? StringView("HlodPartialRefused: {} was not baked: {}")
+                : StringView("HlodPartialRefused: cannot bake only a part of {}: {}; bake it "
+                             "without --cell and --layer"),
+            options_.level, PartialProblemText(bake.Partial().problem));
     case HlodBakeRefusal::JobPending:
         return End(BakeHlodRefused,
-                   "HlodJobPending: an unfinished bake of {} {}; finish it with the same options "
-                   "or throw it away with --discard",
+                   "HlodJobPending: an unfinished bake of {} covered {} and {}; finish it with the "
+                   "same options or throw it away with --discard",
                    options_.level,
+                   bake.Job().PendingChoice().IsPartial() ? StringView("only some cells or layers")
+                                                          : StringView("the whole level"),
                    bake.Job().PendingChoice().force ? StringView("used --force")
                                                     : StringView("did not use --force"));
     }
@@ -605,7 +670,7 @@ Result<void> BakeHlodRun::ReportFailure(const HlodLevelBake& bake, uint32 index,
 
 Result<int32> BakeHlodRun::BakeStandIns(HlodLevelBake& bake) noexcept {
     HlodStandInRun& run = bake.Run();
-    uint32 counts[5] = {};
+    uint32 counts[static_cast<uint32>(HlodStandInOutcome::Kept) + 1] = {};
     ProgressScope scope(static_cast<double>(run.Count()));
     for (uint32 index = 0; index < run.Count(); ++index) {
         if (IsStopped()) {
@@ -652,9 +717,9 @@ Result<int32> BakeHlodRun::BakeStandIns(HlodLevelBake& bake) noexcept {
                    count(HlodStandInOutcome::Blocked), bake.Collected().missing.Size());
     }
 
-    return End(0, "{} stand-ins: {} baked, {} continued, {} unchanged", run.Count(),
+    return End(0, "{} stand-ins: {} baked, {} continued, {} unchanged, {} not chosen", run.Count(),
                count(HlodStandInOutcome::Baked), count(HlodStandInOutcome::Resumed),
-               count(HlodStandInOutcome::Reused));
+               count(HlodStandInOutcome::Reused), count(HlodStandInOutcome::Kept));
 }
 
 Result<int32> BakeHlodRun::CheckStandIns(HlodLevelBake& bake) noexcept {
@@ -700,6 +765,7 @@ Result<int32> BakeHlodRun::CheckStandIns(HlodLevelBake& bake) noexcept {
         case HlodStandInOutcome::Reused:
         case HlodStandInOutcome::Resumed:
         case HlodStandInOutcome::Baked:
+        case HlodStandInOutcome::Kept:
             break;
         }
 

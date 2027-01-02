@@ -1,8 +1,11 @@
 #include <HlodBuild/PlanHlodStandIns.h>
 
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Text/NamePool.h>
 #include <HlodBuild/HlodCollectedSources.h>
+#include <HlodBuild/HlodJobChoice.h>
+#include <HlodBuild/HlodPartialChoice.h>
 #include <LevelAssets/LevelHlodData.h>
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <World/Streaming/HlodStages.h>
@@ -32,13 +35,19 @@ class StandInPlanner {
 public:
     StandInPlanner(const WorldStreamingSettings& settings, NamePool& names,
                    const LevelStreamingOwners& owners, const HlodCollectedSources& collected,
-                   Span<const HlodLayerParent> layers, HlodStandInPlan& out) noexcept
+                   Span<const HlodLayerParent> layers, HlodStandInPlan& out,
+                   const HlodPartialChoice* partial) noexcept
         : settings_(settings), names_(names), owners_(owners), collected_(collected),
-          layers_(layers), out_(out), allocator_(out.standIns.GetAllocator()), cellIds_(allocator_),
-          uses_(allocator_), sourceGrids_(allocator_), stage_(allocator_), cells_(allocator_) {
+          layers_(layers), out_(out), partial_(partial), allocator_(out.standIns.GetAllocator()),
+          cellIds_(allocator_), uses_(allocator_), sourceGrids_(allocator_), stage_(allocator_),
+          cells_(allocator_), previous_(allocator_) {
     }
 
     Result<void> Plan() noexcept {
+        if (auto read = ReadPrevious(); !read) {
+            return read;
+        }
+
         if (auto started = StartFromCells(); !started) {
             return started;
         }
@@ -65,6 +74,30 @@ public:
     }
 
 private:
+    Result<void> ReadPrevious() noexcept {
+        if (partial_ == nullptr) {
+            return Result<void>::Success();
+        }
+
+        for (const HlodActorRecord& record : partial_->previous.actors) {
+            if (auto added = previous_.Insert(record.entity, &record); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 잇는 대신이면 앞 결과의 기록이다. 굽거나 앞 결과가 없으면 null이다.
+    const HlodActorRecord* FindKept(const LevelStreamingCell& cell, AssetId layer) const noexcept {
+        if (partial_ == nullptr || partial_->choice.Includes(0, cell.name.View(), layer)) {
+            return nullptr;
+        }
+
+        const HlodActorRecord* const* record = previous_.Find(HlodActorEntityId(layer, cell.id));
+        return record != nullptr ? *record : nullptr;
+    }
+
     // 단계 0의 소스는 보통 셀이다. 대신을 만들지 않는 셀도 적는다.
     Result<void> StartFromCells() noexcept {
         for (const LevelStreamingCell& cell : owners_.cells) {
@@ -97,6 +130,10 @@ private:
             standIn.sourceGrid = cell.grid;
             for (const HlodSource& source : sources.sources) {
                 standIn.bounds = standIn.bounds.Union(source.bounds);
+            }
+
+            if (const HlodActorRecord* kept = FindKept(cell, sources.layer)) {
+                standIn.bounds = Box<double>(kept->boundsMin, kept->boundsMax);
             }
 
             if (auto added = AddStandIn(Move(standIn), cell.layers.View()); !added) {
@@ -326,6 +363,7 @@ private:
     const HlodCollectedSources& collected_;
     Span<const HlodLayerParent> layers_;
     HlodStandInPlan& out_;
+    const HlodPartialChoice* partial_;
     Allocator& allocator_;
     // 보통 셀의 id다. 셀 번호 순이다.
     Array<Guid> cellIds_;
@@ -335,6 +373,8 @@ private:
     // 지금 단계의 대신이다.
     Array<StageStandIn> stage_;
     HlodCellPlanSet cells_;
+    // 앞 결과의 기록이다. partial_이 있을 때만 찬다.
+    HashMap<Guid, const HlodActorRecord*> previous_;
 };
 
 } // namespace
@@ -342,9 +382,10 @@ private:
 Result<void> PlanHlodStandIns(const WorldStreamingSettings& settings, NamePool& names,
                               const LevelStreamingOwners& owners,
                               const HlodCollectedSources& collected,
-                              Span<const HlodLayerParent> layers, HlodStandInPlan& out) noexcept {
+                              Span<const HlodLayerParent> layers, HlodStandInPlan& out,
+                              const HlodPartialChoice* partial) noexcept {
     out = HlodStandInPlan(out.standIns.GetAllocator());
-    StandInPlanner planner(settings, names, owners, collected, layers, out);
+    StandInPlanner planner(settings, names, owners, collected, layers, out, partial);
     return planner.Plan();
 }
 

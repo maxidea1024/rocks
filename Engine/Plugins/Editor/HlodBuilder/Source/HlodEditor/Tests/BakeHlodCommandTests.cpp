@@ -1,6 +1,7 @@
 // bake-hlod 명령의 시험이다(Docs/Design/Hlod 3.7절): 인자, 굽지 못할 레벨, 멈춤. 굽기 자체는
 // HlodLevelBakeTests가 본다.
 #include <Core/Commandlet/Commandlet.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <EditorFramework/Shell/ShellCommandletContext.h>
@@ -98,6 +99,9 @@ TEST(BakeHlodCommand_ReadsOptions) {
     CHECK((Reads(options, LevelArgument, "--check") && options.isChecking));
     CHECK(!Reads(options, LevelArgument, "--check", "--force"));
     CHECK(!Reads(options, LevelArgument, "--check", "--delete"));
+    CHECK(!Reads(options, LevelArgument, "--check", "--cell=Main_1_2"));
+    REQUIRE((Reads(options, LevelArgument, "--force") && !options.isPartial));
+    REQUIRE((Reads(options, LevelArgument, "--cell=", QuietArgument) == false));
     CHECK(!Reads(options, "--force"));
     CHECK(!Reads(options, "--level="));
     CHECK(!Reads(options, LevelArgument, LevelArgument));
@@ -106,6 +110,21 @@ TEST(BakeHlodCommand_ReadsOptions) {
     CHECK(!Reads(options, LevelArgument, "--wait=1", "--wait=2"));
     CHECK(!Reads(options, LevelArgument, "--progress=maybe"));
     CHECK(!Reads(options, LevelArgument, "--unknown"));
+}
+
+TEST(BakeHlodCommand_ReadsWhatToBake) {
+    const StringView given[] = {LevelArgument, "--cell=B", "--layer=/Game/Hlod/Near", "--cell=A"};
+    BakeHlodOptions options;
+    StringView problem;
+    REQUIRE((ReadBakeHlodOptions(Span<const StringView>(given), options, problem)));
+    CHECK(options.isPartial);
+    SystemAllocator allocator;
+    Array<StringView> cells(allocator);
+    Array<StringView> layers(allocator);
+    REQUIRE(ListBakeHlodValues(options, "--cell", cells));
+    REQUIRE(ListBakeHlodValues(options, "--layer", layers));
+    CHECK((cells.Size() == 2 && cells[0] == "B" && cells[1] == "A"));
+    CHECK((layers.Size() == 1 && layers[0] == "/Game/Hlod/Near"));
 }
 
 TEST(BakeHlodCommand_RefusesWhatCannotBeBaked) {

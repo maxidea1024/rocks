@@ -19,6 +19,7 @@ namespace rocks {
 class AssetDatabaseLock;
 class HlodLevelBake;
 struct BakeHlodInputs;
+struct HlodJobChoice;
 struct HlodStandInFailure;
 struct HlodUndeletedAsset;
 
@@ -49,6 +50,8 @@ private:
     Result<int32> FinishPendingEdits() noexcept;
     Result<int32> Bake() noexcept;
     Result<int32> Open(HlodLevelBake& bake) noexcept;
+    // 인자가 고른 것을 읽는다. 없는 층이면 까닭을 쓰고 BakeHlodRefused다.
+    Result<int32> ReadChoice(HlodJobChoice& choice) noexcept;
     Result<int32> BakeStandIns(HlodLevelBake& bake) noexcept;
     // 달라질 것을 적는다. 없으면 0, 있으면 BakeHlodOutOfDate다.
     Result<int32> CheckStandIns(HlodLevelBake& bake) noexcept;
