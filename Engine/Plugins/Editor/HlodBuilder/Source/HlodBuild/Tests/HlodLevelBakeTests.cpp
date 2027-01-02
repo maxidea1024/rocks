@@ -29,6 +29,8 @@ namespace {
 
 constexpr uint64 AuthorSalt = 99;
 constexpr uint64 BakeLayer = 6001;
+// 프로젝트에 없는 메시다.
+constexpr uint64 BakeLostMesh = 6002;
 constexpr ContextId BakeServiceContext{0x484c4f44ull, 41};
 constexpr ContextId BakeWorldContext{0x484c4f44ull, 42};
 constexpr ContextId BakeDraftContext{0x484c4f44ull, 43};
@@ -76,22 +78,22 @@ struct BakeScene : MeshBatchScene {
                scene.set->Save(FixedId(id), scene.lock, EditorSaveOptions{}).IsOk();
     }
 
-    // 멀리 떨어진 의자 둘이 있는 레벨을 저장한다.
-    bool SaveLevelWithChairs(bool streams) noexcept {
+    // 멀리 떨어진 의자 둘이 있는 레벨을 저장한다. 먼 쪽은 farMesh다.
+    bool SaveLevelWithChairs(bool streams, uint64 farMesh = ChairMesh,
+                             AssetId layer = FixedId(BakeLayer)) noexcept {
         LevelAuthor author(scene, LevelId, LevelPath, AuthorSalt);
         if (!author.ready) {
             return false;
         }
 
         author.Mesh(ChairMesh, At(500.0, 500.0, 0.0));
-        author.Mesh(ChairMesh, At(FarX, 500.0, 0.0));
+        author.Mesh(farMesh, At(FarX, 500.0, 0.0));
         auto set = author.GetWorld().WithWorldSettings<WorldSettings>(
             [&](WorldSettings& settings) noexcept {
                 settings.streaming.enabled = streams;
                 settings.streaming.mainGrid.cellSize = BakeCellSize;
                 settings.streaming.mainGrid.loadingRange = BakeRange;
-                return settings.streaming.defaultHlodLayer.TryAssign(FixedId(BakeLayer),
-                                                                     StringView());
+                return settings.streaming.defaultHlodLayer.TryAssign(layer, StringView());
             });
         return set && author.Save();
     }
@@ -270,6 +272,36 @@ TEST(HlodLevelBake_DeletesWhatItPublished) {
     HlodDataValues left(allocator);
     REQUIRE(ReadHlodData(allocator, service.Packages(), target, left));
     CHECK((left.hlodLevel.IsNull() && left.actors.IsEmpty() && left.cells.IsEmpty()));
+}
+
+// 셀의 소스를 하나도 읽지 못하면 그 셀은 계획에 없다. 나머지를 다 구워도 게시하지 않는다.
+TEST(HlodLevelBake_LostSourcesStopThePublish) {
+    BakeScene scene("hlod-level-bake-lost");
+    REQUIRE((scene.ready && scene.SaveLevelWithChairs(true, BakeLostMesh)));
+    BakePass pass(scene);
+    REQUIRE(pass.ready);
+    CHECK(!pass.Finish(HlodStandInOutcome::Baked));
+    CHECK(pass.bake->Collected().missing.Size() == 1);
+    CHECK(pass.bake->Run().Count() == 1);
+    CHECK(!pass.bake->Run().IsComplete());
+}
+
+// 셀은 있지만 층이 없어 대신이 하나도 없다. 그것도 구운 결과다.
+TEST(HlodLevelBake_PublishesWithoutStandIns) {
+    BakeScene scene("hlod-level-bake-none");
+    REQUIRE((scene.ready && scene.SaveLevelWithChairs(true, ChairMesh, AssetId{})));
+    {
+        BakePass pass(scene);
+        REQUIRE((pass.ready && pass.Finish(HlodStandInOutcome::Baked)));
+        CHECK((pass.bake->Run().Count() == 0 && pass.bake->Plan().data.hlodLevel.IsNull()));
+        CHECK(pass.bake->Collected().withoutLayer == 2);
+    }
+
+    BakePass pass(scene);
+    REQUIRE(pass.ready);
+    REQUIRE(pass.bake->Collect());
+    REQUIRE(pass.bake->OpenCheck());
+    CHECK(pass.bake->IsUpToDate());
 }
 
 TEST(HlodLevelBake_RefusesWithoutCells) {

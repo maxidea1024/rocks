@@ -19,6 +19,9 @@ struct JobRecord {
     Guid base;
     Guid publishId;
     HlodJobChoice choice;
+    // 게시된 결과를 실제로 재사용하지 않는지다. choice.force여도 거짓일 수 있다
+    // (HlodJobFolder::IsForced).
+    bool isForced = false;
 };
 
 // 오류: 할당 실패.

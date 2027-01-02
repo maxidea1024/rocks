@@ -163,13 +163,34 @@ Result<HlodBakeRefusal> HlodLevelBake::Open(const AssetDatabaseLock& lock,
     return done ? Out::Success(HlodBakeRefusal::None) : Out::Failure(done.Error());
 }
 
+Result<void> HlodLevelBake::CheckPublished() noexcept {
+    HlodDataValues now(allocator_);
+    if (auto read = ReadHlodData(allocator_, desc_.assets.Packages(), target_, now); !read) {
+        return read;
+    }
+
+    if (now.publishId == previous_.publishId) {
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogHlodBuild,
+               "The saved HLOD of {Level} changed during the bake, so the new one was not saved",
+               target_.levelPath.View());
+    return Result<void>::Failure(ErrorCode::AlreadyExists);
+}
+
 Result<void> HlodLevelBake::Publish(const AssetDatabaseLock& lock,
                                     Array<HlodUndeletedAsset>& undeleted) noexcept {
     if (!run_ || !run_->IsComplete()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (savedLevel_.IsNull()) {
+    if (auto same = CheckPublished(); !same) {
+        return same;
+    }
+
+    // 대신이 없으면 담을 레벨도 없다.
+    if (savedLevel_.IsNull() && !plan_.data.actors.IsEmpty()) {
         Array<Guid> entities(allocator_);
         for (const HlodActorRecord& record : plan_.data.actors) {
             if (auto added = entities.TryPushBack(record.entity); !added) {

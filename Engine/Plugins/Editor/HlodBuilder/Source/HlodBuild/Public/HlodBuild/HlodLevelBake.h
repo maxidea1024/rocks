@@ -67,7 +67,8 @@ public:
     }
 
     // HLOD 레벨을 저장하고 자료를 확정한 뒤 옛 에셋을 지운다. Run().IsComplete()일 때만 부른다.
-    // 지우지 못한 것은 undeleted에 담고 성공이다. 오류면 게시된 것은 그대로다. Busy면 다시 부를 수
+    // 지우지 못한 것은 undeleted에 담고 성공이다. 오류면 게시된 것은 그대로다. 굽는 동안 다른
+    // 곳에서 자료를 바꿨으면 AlreadyExists다. Busy면 다시 부를 수
     // 있다.
     Result<void> Publish(const AssetDatabaseLock& lock,
                          Array<HlodUndeletedAsset>& undeleted) noexcept;
@@ -95,6 +96,8 @@ public:
 private:
     // 게시된 결과를 읽는다.
     Result<HlodBakeRefusal> ReadPublished() noexcept;
+    // 게시된 결과가 Open 때 읽은 것 그대로인지 본다.
+    Result<void> CheckPublished() noexcept;
     // draft_와 run_을 만든다. job이 null이면 확인만 한다.
     Result<void> StartRun(HlodJobFolder* job) noexcept;
     Result<void> DeleteStale(const AssetDatabaseLock& lock, Span<const AssetId> kept,

@@ -12,7 +12,7 @@ namespace {
 // 파일이 되어 그 일을 버린다.
 constexpr uint32 JobMagic = 0x4a4f4c48;    // "HLOJ"
 constexpr uint32 ResultMagic = 0x524f4c48; // "HLOR"
-constexpr uint32 FileVersion = 1;
+constexpr uint32 FileVersion = 2;
 
 void WriteGuid(ByteWriter& writer, const Guid& value) noexcept {
     writer.WriteU64LE(value.high);
@@ -174,6 +174,7 @@ Result<Array<uint8>> WriteJob(Allocator& allocator, const JobRecord& job) noexce
     WriteGuid(writer, job.base);
     WriteGuid(writer, job.publishId);
     writer.WriteU8(job.choice.force ? 1 : 0);
+    writer.WriteU8(job.isForced ? 1 : 0);
     writer.WriteU64LE(job.choice.cells.Size());
     for (const String& cell : job.choice.cells) {
         WriteText(writer, cell.View());
@@ -194,6 +195,7 @@ Result<JobRecord> ReadJob(Allocator& allocator, Span<const uint8> bytes) noexcep
     job.base = ReadGuid(reader);
     job.publishId = ReadGuid(reader);
     job.choice.force = reader.ReadU8() != 0;
+    job.isForced = reader.ReadU8() != 0;
     const usize cells = ReadCount(reader, sizeof(uint64));
     for (usize index = 0; index < cells && !reader.Failed(); ++index) {
         const Span<const uint8> text = reader.Take(ReadCount(reader, 1));

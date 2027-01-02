@@ -77,6 +77,8 @@ uint32 HlodStandInRun::Count() const noexcept {
 }
 
 Result<void> HlodStandInRun::Begin() noexcept {
+    // 셀의 소스를 하나도 읽지 못하면 그 셀은 계획에 없다. 그대로 게시하면 있던 대신이 지워진다.
+    isIncomplete_ = !inputs_.collected.missing.IsEmpty();
     const Array<HlodActorRecord>& before = inputs_.previous.actors;
     for (usize index = 0; index < before.Size(); ++index) {
         if (auto added = previous_.Insert(before[index].entity, static_cast<uint32>(index));

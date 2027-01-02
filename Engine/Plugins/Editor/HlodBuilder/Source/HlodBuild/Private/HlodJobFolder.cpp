@@ -123,6 +123,7 @@ Result<HlodJobStart> HlodJobFolder::Examine(StringView folder, const Guid& publi
 
     if (isSameChoice) {
         publishId_ = job.Value().publishId;
+        isForced_ = job.Value().isForced;
         return Out::Success(HlodJobStart::Resumed);
     }
 
@@ -149,6 +150,7 @@ Result<void> HlodJobFolder::Start(StringView root, const Guid& published,
 
     job.base = published;
     job.publishId = id.Value();
+    job.isForced = isForced_;
     if (auto copied = job.choice.TryCopyFrom(choice); !copied) {
         return copied;
     }

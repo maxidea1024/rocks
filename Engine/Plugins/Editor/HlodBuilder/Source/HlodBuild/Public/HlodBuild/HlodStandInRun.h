@@ -52,7 +52,8 @@ public:
     // 차례가 아님 InvalidArgument, 일의 파일 오류, World의 오류, 할당 실패.
     Result<HlodStandInOutcome> Step(uint32 index, HlodStandInFailure& failure) noexcept;
 
-    // 모두 구웠거나 이어 쓰기로 했는지다. 참일 때만 게시한다. 확인만 할 때는 모두 그대로 맞는지다.
+    // 모두 구웠거나 이어 쓰기로 했고, 읽지 못한 소스가 없는지다. 참일 때만 게시한다. 확인만 할 때는
+    // 모두 그대로 맞는지다.
     bool IsComplete() const noexcept {
         return outcomes_.Size() == Count() && !isIncomplete_;
     }

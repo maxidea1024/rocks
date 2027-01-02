@@ -372,10 +372,13 @@ Result<int32> BakeHlodRun::FinishPendingEdits() noexcept {
         isSame = before[index] == after[index];
     }
 
-    return isSame ? Result<int32>::Success(0)
-                  : End(BakeHlodRefused,
-                        "opening {} changed its actors; open and save it in the editor first",
-                        options_.level);
+    // 저장된 레벨을 굽는다. 여는 동안 고쳐진 레벨은 저장된 것과 다르고, 연결을 저장할 수도 없다.
+    const EditorPackageInfo* package = context_.assets.Packages().Find(level_);
+    isSame = isSame && (package == nullptr || !package->dirty);
+    return isSame
+               ? Result<int32>::Success(0)
+               : End(BakeHlodRefused, "opening {} changed it; open and save it in the editor first",
+                     options_.level);
 }
 
 Result<int32> BakeHlodRun::Bake() noexcept {
@@ -557,14 +560,25 @@ Result<void> BakeHlodRun::ReportSkipped(const HlodLevelBake& bake) noexcept {
         unsupported += type.components;
     }
 
-    if (unsupported == 0 && collected.movable == 0) {
+    for (const HlodMissingSource& missing : collected.missing) {
+        if (auto printed = Line(CommandletStream::Error,
+                                "HlodSourceMissing: the mesh {} '{}' of component {} of actor {} "
+                                "cannot be read ({})",
+                                missing.mesh.value, PathOf(missing.mesh), missing.component.View(),
+                                missing.actor, ErrorCodeName(missing.error));
+            !printed) {
+            return printed;
+        }
+    }
+
+    if (unsupported == 0 && collected.movable == 0 && collected.withoutLayer == 0) {
         return Result<void>::Success();
     }
 
     return Line(Notes(),
-                "HlodSourceSkipped: left out {} movable components and {} components of types "
-                "without HLOD",
-                collected.movable, unsupported);
+                "HlodSourceSkipped: left out {} movable components, {} components of types without "
+                "HLOD and {} components without an HLOD layer",
+                collected.movable, unsupported, collected.withoutLayer);
 }
 
 StringView BakeHlodRun::CellOf(const HlodLevelBake& bake, uint32 index) noexcept {
@@ -632,10 +646,10 @@ Result<int32> BakeHlodRun::BakeStandIns(HlodLevelBake& bake) noexcept {
     };
     if (!run.IsComplete()) {
         return End(BakeHlodBakeFailed,
-                   "{} of {} stand-ins of {} failed and {} were not started, so nothing was "
-                   "published; fix the problems above and bake again",
+                   "{} of {} stand-ins of {} failed, {} were not started and {} sources could not "
+                   "be read, so nothing was published; fix the problems above and bake again",
                    count(HlodStandInOutcome::Failed), run.Count(), options_.level,
-                   count(HlodStandInOutcome::Blocked));
+                   count(HlodStandInOutcome::Blocked), bake.Collected().missing.Size());
     }
 
     return End(0, "{} stand-ins: {} baked, {} continued, {} unchanged", run.Count(),
@@ -694,10 +708,12 @@ Result<int32> BakeHlodRun::CheckStandIns(HlodLevelBake& bake) noexcept {
         }
     }
 
-    if (failed != 0) {
+    const usize missing = bake.Collected().missing.Size();
+    if (failed != 0 || missing != 0) {
         return End(BakeHlodBakeFailed,
-                   "{} of {} stand-ins of {} cannot be baked; fix the problems above", failed,
-                   run.Count(), options_.level);
+                   "{} of {} stand-ins of {} cannot be baked and {} sources cannot be read; fix "
+                   "the problems above",
+                   failed, run.Count(), options_.level, missing);
     }
 
     if (bake.IsUpToDate()) {

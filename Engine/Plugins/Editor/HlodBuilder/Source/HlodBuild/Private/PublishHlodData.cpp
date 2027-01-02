@@ -116,14 +116,15 @@ Result<void> WriteValues(ObjectRegistry& registry, const ObjectAccessContext& ac
 }
 
 Result<void> ReadData(const LevelHlodData& data, HlodDataValues& out) noexcept {
-    if (auto valid = data.Validate(); !valid) {
-        return valid;
-    }
-
     out.publishId = data.publishId;
-    // 형식이 다르면 이어 쓸 수 있는 것이 없다. publishId는 하던 일을 가리는 데 쓰므로 남긴다.
+    // 검사는 지금 형식의 규칙이라 먼저 가른다. 형식이 다르면 이어 쓸 수 있는 것이 없다. publishId는
+    // 하던 일을 가리는 데 쓰므로 남긴다.
     if (data.formatVersion != LevelHlodDataFormatVersion) {
         return Result<void>::Success();
+    }
+
+    if (auto valid = data.Validate(); !valid) {
+        return valid;
     }
 
     out.hlodLevel = data.hlodLevel.asset;

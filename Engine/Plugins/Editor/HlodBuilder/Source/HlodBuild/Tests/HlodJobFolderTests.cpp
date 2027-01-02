@@ -111,6 +111,9 @@ TEST(HlodJobFolder_CommittedForceIsNotRepeated) {
     REQUIRE(scene.Open(committed) == HlodJobStart::New);
     CHECK(!scene.job.IsForced() && scene.Count() == 0);
     CHECK(scene.FolderCount() == 1);
+    // 다시 멈췄다 이어도 방금 확정한 것을 또 굽지 않는다.
+    REQUIRE(scene.Open(committed) == HlodJobStart::Resumed);
+    CHECK(!scene.job.IsForced());
 }
 
 TEST(HlodJobFolder_OtherDataDropsTheJob) {
