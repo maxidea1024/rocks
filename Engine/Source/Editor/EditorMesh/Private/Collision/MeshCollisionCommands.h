@@ -34,7 +34,8 @@ Result<void> MapMeshCollisionCommands(ui::CommandList& list, const SharedPtr<ui:
 void FillMeshCollisionMenu(ui::MenuBuilder& menu, const ui::CommandList& commands,
                            bool toolRows) noexcept;
 
-// Collision 메뉴를 만들고 메뉴 막대의 Asset 뒤와 툴바에 건다. 메뉴는 열 때마다 windows에서 그 창을
+// Collision 메뉴를 만들고 메뉴 막대의 Asset 뒤와 툴바에 건다. Asset 메뉴에는 Find Source를 더한다.
+// 메뉴는 열 때마다 windows에서 그 창을
 // 찾아 채운다(windows는 토큰보다 오래 산다). 오류: 메뉴 등록부의 오류.
 Result<void> RegisterMeshCollisionMenus(MenuRegistry& menus, const MenuOwnerToken& owner,
                                         const MeshEditorRegistration& windows) noexcept;

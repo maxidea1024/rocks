@@ -323,6 +323,11 @@ Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const Mod
         added = RegisterMeshCollisionMenus(menus, owner.Value(), windows);
     }
 
+    // Collision이 지은 Command 묶음에 더한다.
+    if (added) {
+        added = RegisterStaticMeshUvMenu(menus, owner.Value(), windows);
+    }
+
     if (added) {
         added = RegisterMeshSocketMenus(menus, owner.Value());
     }

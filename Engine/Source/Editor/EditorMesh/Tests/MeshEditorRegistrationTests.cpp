@@ -185,16 +185,18 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     for (const ToolBarRow& row : toolBars) {
         Array<editor::MenuOutlineItem> outline(allocator);
         REQUIRE(shell.menus.Outline(row.toolBar, outline));
-        // 스킨 메시에는 천 칠하기 토글이(14.6절 1), 정적 메시에는 Command 묶음의 충돌 메뉴가 뒤에
-        // 있다(16.4절 3).
+        // 스킨 메시에는 천 칠하기 토글이(14.6절 1), 정적 메시에는 Command 묶음의 충돌 메뉴와 UV
+        // 메뉴가 뒤에 있다(16.4절 3, 16.6절 8).
         const bool skeletal = row.toolBar == editor::SkeletalMeshEditorToolBarName;
-        REQUIRE(outline.Size() == (skeletal ? 4 : 5));
+        REQUIRE(outline.Size() == (skeletal ? 4 : 6));
         CHECK(!skeletal || (outline[3].entry == editor::MenuEntryKind::Command &&
                             outline[3].name == StringView("ClothPaint")));
         CHECK(skeletal || (outline[3].kind == editor::MenuOutlineKind::Section &&
                            outline[3].name == editor::MeshEditorToolBarCommandSection &&
                            outline[4].entry == editor::MenuEntryKind::SubMenu &&
-                           outline[4].subMenu == editor::StaticMeshEditorCollisionMenuName));
+                           outline[4].subMenu == editor::StaticMeshEditorCollisionMenuName &&
+                           outline[5].entry == editor::MenuEntryKind::SubMenu &&
+                           outline[5].subMenu == editor::StaticMeshEditorUvMenuName));
         CHECK(outline[0].kind == editor::MenuOutlineKind::Section &&
               outline[0].name == editor::MeshEditorToolBarSection);
         CHECK(outline[1].entry == editor::MenuEntryKind::Command &&
@@ -230,6 +232,14 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           collision[1].kind == editor::MenuOutlineKind::DynamicFill &&
           collision[2].name == editor::MeshEditorCollisionToolsSection &&
           collision[3].kind == editor::MenuOutlineKind::DynamicFill);
+
+    // Asset 메뉴는 셸이 등록하고, 여기에는 Find Source를 더한다(16.4절 3).
+    REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::StaticMeshEditorAssetMenuName));
+    Array<editor::MenuOutlineItem> asset(allocator);
+    REQUIRE(shell.menus.Outline(editor::StaticMeshEditorAssetMenuName, asset));
+    REQUIRE(asset.Size() == 2);
+    CHECK(asset[0].name == editor::AssetEditorAssetSection &&
+          asset[1].name == editor::MeshEditorFindSourceEntry);
 
     // Edit 메뉴는 셸이 창마다 등록하고, 여기에는 소켓 묶음을 더한다(16.5절 8).
     CHECK(!shell.menus.IsRegistered(editor::StaticMeshEditorEditMenuName));

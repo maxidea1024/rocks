@@ -10,6 +10,7 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
 #include <EditorFramework/Menus/MenuSectionFill.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <Localization/Loc.h>
@@ -308,6 +309,14 @@ Result<void> RegisterMeshCollisionMenus(MenuRegistry& menus, const MenuOwnerToke
              .label = Text(CollisionMenuText),
              .action = {.icon = CollisionIcon, .toolTip = Text(CollisionToolBarToolTip)},
              .subMenu = StaticMeshEditorCollisionMenuName});
+    }
+
+    // Find Source는 Asset 메뉴에도 있다(UE FStaticMeshEditor::ExtendMenu).
+    if (added) {
+        added = menus.AddEntry(owner, StaticMeshEditorAssetMenuName, AssetEditorAssetSection,
+                               {.kind = MenuEntryKind::Command,
+                                .name = MeshEditorFindSourceEntry,
+                                .command = StaticMeshFindSourceCommand});
     }
 
     return added;

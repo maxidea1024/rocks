@@ -4,6 +4,7 @@
 
 #include "StaticMeshViewCommands.h"
 
+#include "../MeshEditorRegistration.h"
 #include "../MeshEditorWindow.h"
 #include "StaticMeshUvRemoval.h"
 #include "StaticMeshViewState.h"
@@ -12,9 +13,13 @@
 
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
+#include <EditorFramework/Menus/MenuEntryDesc.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Menus/MenuSectionDesc.h>
+#include <EditorFramework/Menus/MenuSectionFill.h>
+#include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <Input/InputTypes.h>
-#include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/KeyChord.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Application/Commands.h>
@@ -167,28 +172,6 @@ void AddUvRemoveEntry(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& we
                    .toolTip = Text(UvRemoveToolTipOf(removal.State()))});
 }
 
-Result<void> FillUvMenu(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& weak) noexcept {
-    const SharedPtr<MeshEditorWindow> window = weak.Lock();
-    const StaticMeshViewTool* const tool = ToolOf(window);
-    if (tool == nullptr) {
-        return Result<void>::Success();
-    }
-
-    AddUvEntry(menu, weak, {}, Text(UvNoneText), Text(UvNoneToolTip));
-    menu.AddSeparator();
-    for (uint32 channel = 0; channel < tool->UvChannelCount(); ++channel) {
-        AddUvEntry(menu, weak, channel, UvChannelText.Format({{"Channel", channel}}),
-                   UvChannelToolTip.Format({{"Channel", channel}}));
-    }
-
-    if (window->UvRemoval()) {
-        menu.AddSeparator();
-        AddUvRemoveEntry(menu, weak, *window->UvRemoval());
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace
 
 } // namespace static_mesh_view_commands_file
@@ -265,13 +248,55 @@ void FillStaticMeshShowMenu(ui::MenuBuilder& menu, const ui::CommandList& comman
     }
 }
 
-void AddStaticMeshUvCombo(ui::ToolBarBuilder& bar,
-                          const SharedPtr<MeshEditorWindow>& window) noexcept {
-    bar.AddComboButton(Text(UvText), UvIcon,
-                       ui::MenuFill::CreateLambda(
-                           [weak = WeakPtr<MeshEditorWindow>(window)](
-                               ui::MenuBuilder& menu) noexcept { return FillUvMenu(menu, weak); }),
-                       Text(UvToolTip));
+Result<void> FillStaticMeshUvMenu(ui::MenuBuilder& menu,
+                                  const WeakPtr<MeshEditorWindow>& weak) noexcept {
+    const SharedPtr<MeshEditorWindow> window = weak.Lock();
+    const StaticMeshViewTool* const tool = ToolOf(window);
+    if (tool == nullptr) {
+        return Result<void>::Success();
+    }
+
+    AddUvEntry(menu, weak, {}, Text(UvNoneText), Text(UvNoneToolTip));
+    menu.AddSeparator();
+    for (uint32 channel = 0; channel < tool->UvChannelCount(); ++channel) {
+        AddUvEntry(menu, weak, channel, UvChannelText.Format({{"Channel", channel}}),
+                   UvChannelToolTip.Format({{"Channel", channel}}));
+    }
+
+    if (window->UvRemoval()) {
+        menu.AddSeparator();
+        AddUvRemoveEntry(menu, weak, *window->UvRemoval());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RegisterStaticMeshUvMenu(MenuRegistry& menus, const MenuOwnerToken& owner,
+                                      const MeshEditorRegistration& windows) noexcept {
+    const MeshEditorRegistration* finder = &windows;
+    Result<void> added = menus.RegisterMenu(owner, StaticMeshEditorUvMenuName);
+    if (added) {
+        added = menus.AddDynamicSection(
+            owner, StaticMeshEditorUvMenuName, {.name = MeshEditorUvSection},
+            {.menu = MenuDynamicFill::CreateLambda(
+                 [finder](ui::MenuBuilder& menu, const MenuFillContext& context) noexcept {
+                     const auto* editor = context.Find<AssetEditorMenuContext>();
+                     return FillStaticMeshUvMenu(menu,
+                                                 WeakPtr<MeshEditorWindow>(finder->FindWindow(
+                                                     editor != nullptr ? editor->docks : nullptr)));
+                 })});
+    }
+
+    if (added) {
+        added = menus.AddEntry(owner, StaticMeshEditorToolBarName, MeshEditorToolBarCommandSection,
+                               {.kind = MenuEntryKind::SubMenu,
+                                .name = MeshEditorUvEntry,
+                                .label = Text(UvText),
+                                .action = {.icon = UvIcon, .toolTip = Text(UvToolTip)},
+                                .subMenu = StaticMeshEditorUvMenuName});
+    }
+
+    return added;
 }
 
 } // namespace rocks::editor

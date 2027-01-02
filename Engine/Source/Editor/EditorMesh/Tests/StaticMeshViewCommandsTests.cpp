@@ -7,16 +7,13 @@
 
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorViewportToolbar.h>
-#include <ToolElements/ToolBars/ToolBar.h>
-#include <ToolElements/ToolBars/ToolBarBlock.h>
-#include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Text/PlainLabel.h>
 
-// 정적 메시 viewport의 보기 명령, Show 메뉴와 UV 콤보의 시험이다(Docs/Design/MeshEditor 16.6절
+// 정적 메시 viewport의 보기 명령, Show 메뉴와 UV 메뉴의 시험이다(Docs/Design/MeshEditor 16.6절
 // 1·8).
 namespace static_mesh_view_commands_tests_file {
 
@@ -119,21 +116,15 @@ TEST(StaticMeshViewCommands_ShowMenu) {
     CHECK(bench.Own().Views().IsShown(StaticMeshView::Normals) && menu.Row(3)->IsChecked());
 }
 
-// UV 콤보는 열 때 그리는 LOD의 채널마다 한 줄이고, 고른 채널에 표시가 있다.
-TEST(StaticMeshViewCommands_UvCombo) {
+// UV 메뉴는 열 때 그리는 LOD의 채널마다 한 줄이고, 고른 채널에 표시가 있다.
+TEST(StaticMeshViewCommands_UvMenu) {
     CommandBench bench;
     REQUIRE(bench.ready);
-    ui::ToolBarBuilder builder(bench.scene.allocator, bench.scene.shaper, {},
-                               ui::ToolBarKind::Slim);
-    editor::AddStaticMeshUvCombo(builder, bench.Window());
-    auto bar = builder.MakeToolBar();
-    REQUIRE(bar && bar.Value()->BlockCount() == 1u);
-    const ui::ToolBarBlock* combo = bar.Value()->BlockAt(0);
-    REQUIRE(combo != nullptr && combo->kind == ui::ToolBarBlockKind::ComboButton && combo->fill &&
-            combo->fill->IsBound());
-    CHECK(ViewBench::TextIs(combo->label, "UV"));
+    const auto fill = ui::MenuFill::CreateLambda(
+        [window = WeakPtr<editor::MeshEditorWindow>(bench.Window())](
+            ui::MenuBuilder& menu) noexcept { return editor::FillStaticMeshUvMenu(menu, window); });
     {
-        FilledMenu menu(bench, *combo->fill);
+        FilledMenu menu(bench, fill);
         const StringView labels[] = {"None", "UV Channel 0", "UV Channel 1"};
         for (usize index = 0; index < 3; ++index) {
             ui::MenuRow* row = menu.Row(index);
@@ -157,13 +148,13 @@ TEST(StaticMeshViewCommands_UvCombo) {
     // 그리는 메시가 없으면 None과 지우기만 있고, 내용을 놓은 창에는 아무것도 없다.
     bench.mesh.info = {};
     {
-        FilledMenu menu(bench, *combo->fill);
+        FilledMenu menu(bench, fill);
         REQUIRE(menu.Row(0) != nullptr && menu.Row(1) != nullptr && menu.Row(2) == nullptr);
         CHECK(menu.Row(1)->LabelText() == "Remove Selected" && !menu.Row(1)->IsEnabled());
     }
 
     bench.Window()->Release();
-    FilledMenu menu(bench, *combo->fill);
+    FilledMenu menu(bench, fill);
     CHECK(menu.Row(0) == nullptr);
 }
 

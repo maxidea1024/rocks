@@ -149,8 +149,16 @@ inline constexpr StringView StaticMeshEditorCollisionMenuName =
     "AssetEditor.StaticMeshEditor.MainMenu.Collision";
 inline constexpr StringView MeshEditorCollisionEntry = "Collision";
 inline constexpr StringView MeshEditorToolBarCommandSection = "Command";
+// 툴바의 Command 묶음에서 Collision 뒤에 서는 UV 메뉴와 그 묶음이다(16.6절 8 — UE "UVToolbar").
+inline constexpr StringView StaticMeshEditorUvMenuName = "AssetEditor.StaticMeshEditor.ToolBar.UV";
+inline constexpr StringView MeshEditorUvEntry = "UVToolbar";
+inline constexpr StringView MeshEditorUvSection = "UVDisplayOptions";
 inline constexpr StringView MeshEditorCollisionEditSection = "CollisionEdit";
 inline constexpr StringView MeshEditorCollisionToolsSection = "CollisionTools";
+// 정적 메시의 Asset 메뉴와 그 안의 Find Source다(16.4절 3). 셸의 Asset 묶음에 잇는다.
+inline constexpr StringView StaticMeshEditorAssetMenuName =
+    "AssetEditor.StaticMeshEditor.MainMenu.Asset";
+inline constexpr StringView MeshEditorFindSourceEntry = "FindSource";
 // 정적 메시의 Edit 메뉴와 소켓 묶음이다(16.5절 8).
 inline constexpr StringView StaticMeshEditorEditMenuName =
     "AssetEditor.StaticMeshEditor.MainMenu.Edit";

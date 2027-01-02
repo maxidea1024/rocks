@@ -13,9 +13,6 @@
 #include <MeshTools/Import/MeshLodImport.h>
 #include <MeshTools/MeshUvEditing.h>
 #include <TestSupport/NFailAllocator.h>
-#include <ToolElements/ToolBars/ToolBar.h>
-#include <ToolElements/ToolBars/ToolBarBlock.h>
-#include <ToolElements/ToolBars/ToolBarBuilder.h>
 
 // 정적 메시 viewport의 UV 채널 지우기 시험이다(Docs/Design/MeshEditor 16.8절).
 namespace static_mesh_uv_removal_tests_file {
@@ -513,7 +510,7 @@ TEST(StaticMeshUvRemoval_CookedLodNumber) {
     }));
 }
 
-// 창의 UV 콤보에서 지운다. 진짜 대화상자가 열리고, 창을 놓으면 닫힌다.
+// 창의 UV 메뉴에서 지운다. 진짜 대화상자가 열리고, 창을 놓으면 닫힌다.
 TEST(StaticMeshUvRemoval_MenuOpensDialog) {
     RemovalBench bench;
     REQUIRE(bench.ready);
@@ -521,15 +518,11 @@ TEST(StaticMeshUvRemoval_MenuOpensDialog) {
     auto modals = SharedPtr<CountingModals>::TryMake(bench.scene.allocator, dialogApp);
     REQUIRE(modals && bench.screen->app.SetModalWindowService(modals.Value()) &&
             dialogApp.SetModalWindowService(modals.Value()));
-    ui::ToolBarBuilder builder(bench.scene.allocator, bench.scene.shaper, {},
-                               ui::ToolBarKind::Slim);
-    editor::AddStaticMeshUvCombo(builder, bench.Window());
-    auto bar = builder.MakeToolBar();
-    REQUIRE(bar && bar.Value()->BlockAt(0) != nullptr);
-    const ui::ToolBarBlock* combo = bar.Value()->BlockAt(0);
-    REQUIRE(combo->fill && combo->fill->IsBound());
+    const auto fill = ui::MenuFill::CreateLambda(
+        [window = WeakPtr<editor::MeshEditorWindow>(bench.Window())](
+            ui::MenuBuilder& menu) noexcept { return editor::FillStaticMeshUvMenu(menu, window); });
     bench.Show(2);
-    FilledMenu menu(bench, *combo->fill);
+    FilledMenu menu(bench, fill);
     ui::MenuRow* const remove = menu.Row(Channels + 1);
     REQUIRE(remove != nullptr && menu.Row(Channels + 2) == nullptr);
     CHECK(remove->LabelText() == "Remove Selected");

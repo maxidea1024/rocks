@@ -83,7 +83,7 @@ UE 근거는 `StaticMeshEditor.cpp` 640–760행(메뉴)·1172–1757행(고른 
 
 1. **고른 것**(`CollisionViewState`). 창이 하나를 갖는다. 고른 형상 참조의 목록(끝이 마지막에 고른 것)과 단순 충돌 보기의 켬이다. 형상을 고르면 보기가 켜지고, 보기를 끄면 고른 것이 비워진다(UE와 같다). 문서가 바뀔 때마다 없어진 형상을 뺀다. 그리기와 클릭으로 고르기는 MX8e다.
 2. **옮길 형상**(MeshTools `CollisionClip`). 형상 묶음과 convex마다의 점을 함께 담은 메모리 값이다. 더하기·복사·붙여넣기·다른 메시에서 복사·나누기의 결과가 모두 이것을 거친다. convex의 점은 고치기 전에 패키지의 저장 전 bulk로 옮기고, 고치기가 실패하면 뗀다.
-3. **메뉴 자리.** 메뉴 막대의 Asset 뒤에 "Collision"을 둔다. 툴바의 `Command` 묶음에 있는 Collision 콤보도 같은 메뉴를 연다.
+3. **메뉴 자리.** 메뉴 막대의 Asset 뒤에 "Collision"을 둔다. 툴바의 `Command` 묶음에 있는 Collision 콤보도 같은 메뉴를 연다. Find Source는 Asset 메뉴(셸의 `AssetEditorActions` 묶음)에도 있다.
 4. **항목 순서.** Add Sphere·Capsule·Box, Add 10DOP-X·Y·Z·18DOP·26DOP Simplified Collision, Convert Boxes to Convex, Remove Collision, Delete·Duplicate·Copy Selected Collision, Paste Copied Collision, 구분선, Auto Convex Collision, Copy Collision from Selected Static Mesh, Find Source다. 글과 도움말은 UE와 같다. UE 도움말의 오타 "coppied"는 고치고, "Content Browser"는 "Asset Browser"로 쓴다. 앞 묶음의 머리글은 "Edit Collision"이다. UE는 Delete·Duplicate·Copy·Paste를 공용 편집 명령으로 내어 Delete, Ctrl+D, Ctrl+C, Ctrl+V가 붙는다. Rocks는 그 키를 창 전체에 걸지 않고 초점이 있는 소켓 목록(16.5절 7)과 viewport(16.6절)가 받게 한다. 메뉴 항목에는 단축키를 적지 않는다. 모두 정적 메시 편집기 명령 셋에 있다.
 5. **켜짐.** 형상이나 선택이 있어야 하는 명령은 없으면 꺼진다. 읽기 전용 문서에서는 Copy·Auto Convex·Find Source만 켜진다. 클립보드, 에셋 창의 고름, 소스 파일의 유무는 메뉴를 열 때 한 번 본다.
 6. **더하기.** 새 형상을 고르고 보기를 켠다. 구·캡슐·상자는 겹치지 않을 때까지 (10, 10, 10)씩 밀고, k-DOP은 밀지 않는다. 더하기와 밀기가 실행 취소 하나다(UE는 미는 것을 기록하지 않는다). 만들지 못하면 "Could not create geometry."를 알린다.
@@ -197,7 +197,7 @@ UE 근거는 `StaticMeshEditorViewportClient.cpp`(그리기 505–720행, 글 75
    - 섹션이나 슬롯을 Isolate로 하나만 보이고 있으면 "Mesh Sections Hidden"
    - UE의 Estimated Compressed Disk Size는 추정할 압축 자료가 없어 두지 않는다.
    - 소켓을 보이면 소켓 자리에 이름을 (255, 196, 196)으로 쓴다. 눈 뒤의 소켓은 쓰지 않는다.
-8. **UV 콤보.** 툴바의 LOD 다음에 "UV" 콤보를 둔다. "None", 구분선, 채널마다 "UV Channel {0}"이다. 메뉴는 열 때 그리는 LOD의 채널 수를 본다.
+8. **UV 콤보.** 편집기 툴바의 `Command` 묶음에서 Collision 콤보 다음에 "UV" 콤보를 둔다(UE `ExtendToolBar`). "None", 구분선, 채널마다 "UV Channel {0}"이다. 메뉴는 열 때 그리는 LOD의 채널 수를 본다.
    - 고르면 화면 글 아래에 "Showing UV channel {0} for LOD {1}"과 정사각형 상자를 그린다. 상자는 남는 자리의 짧은 변만큼 크고 바탕은 검정 40%다. UV (0, 0)이 왼쪽 위다.
    - 변은 흰색, 고른 변이 있으면 회색(0.4), 0–1을 벗어난 끝이 있으면 빨강(0.6, 0, 0)이다. 고른 변은 그 위에 노란색 2픽셀이다.
    - 채널이 없는 LOD면 글만 보인다. 상자에 그리는 변은 20만 개까지이고 넘으면 상자 대신 같은 까닭을 글로 보인다. 삼각형이 그만큼 많으면 변을 모으지도 않는다. 고른 변이 바뀌면 고른 변만 다시 만든다.
