@@ -303,7 +303,7 @@ void NavigationWorldSubsystem::UpdateEditorNavMeshes(double seconds) noexcept {
         return;
     }
 
-    if (!ProcessPendingInstances(false) || fullRebuildRequested_) {
+    if (!ProcessPendingInstances() || fullRebuildRequested_) {
         return;
     }
 
@@ -329,7 +329,7 @@ void NavigationWorldSubsystem::QueueEditedTiles() noexcept {
 
     ProjectPendingLinks();
     ProcessPendingRelevant();
-    if (!ProcessPendingInstances(false) || fullRebuildRequested_) {
+    if (!ProcessPendingInstances() || fullRebuildRequested_) {
         return;
     }
 

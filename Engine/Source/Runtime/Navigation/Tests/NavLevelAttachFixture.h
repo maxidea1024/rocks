@@ -97,6 +97,10 @@ inline constexpr const char* ModifiersOnlyLayer =
 // 셀 tile을 편입하고 내릴 때 한 번에 붙이고 뗀다. AttachFixture가 엔진 층으로 깔고, 나눠 붙이는
 // 시험(NavStreamedAttachTests.cpp)은 자기 층으로 덮는다.
 inline constexpr const char* AtOnceLayer = R"({ "Navigation": { "maxStreamedTilesPerTick": 0 } })";
+// 저장할 데이터를 짓는 World의 엔진 층이다. 표면을 함께 만든다.
+inline constexpr const char* SavingLayer = R"({
+  "Navigation": { "maxStreamedTilesPerTick": 0, "runtimeGeneration": "DynamicModifiersOnly" }
+})";
 // 활성 tile 모드(invoker 둘레만 짓기)의 ModifiersOnly다(레벨 데이터를 붙이지 않는다).
 inline constexpr const char* InvokerModifiersOnlyLayer = R"({
   "Navigation": { "runtimeGeneration": "DynamicModifiersOnly", "generateOnlyAroundInvokers": true }
@@ -263,7 +267,8 @@ struct AttachFixture {
 
     // scheduler가 있으면 World scheduler(tile job)다(fixture보다 오래 산다).
     explicit AttachFixture(StringView layer = {}, WorldKind kind = WorldKind::Game,
-                           WorkerScheduler* scheduler = nullptr) noexcept
+                           WorkerScheduler* scheduler = nullptr,
+                           StringView engineLayer = StringView(AtOnceLayer)) noexcept
         : types(allocator), modules(types, allocator) {
         rocks::config::ConfigContext& context = settings.Context();
         registered =
@@ -274,7 +279,7 @@ struct AttachFixture {
             navigation::RegisterNavDebugConfig(context).IsOk() &&
             context
                 .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
-                              "<engine>", StringView(AtOnceLayer))
+                              "<engine>", engineLayer)
                 .IsOk() &&
             (layer.IsEmpty() || context
                                     .AddLayerText(rocks::config::ConfigLayer::Project,
@@ -654,11 +659,12 @@ inline bool SetProxyLinks(AttachFixture& fixture, ObjectHandle proxy,
 }
 
 // build가 장면을 놓은 Game World를 짓고, agent 0 navmesh에서 그 경계 상자의 레벨 데이터를 쓴다.
+// layer가 갱신 방식을 정하지 않으면 표면도 담는다.
 template <class Build>
 Array<uint8> LevelData(const Box<double>& box, Build&& build, StringView layer = {},
                        StringView agentName = {}) noexcept {
     Array<uint8> none(NavigationAllocator());
-    AttachFixture source(layer);
+    AttachFixture source(layer, WorldKind::Game, nullptr, StringView(SavingLayer));
     if (!source.ready || !build(source) || !source.world->BeginPlay()) {
         return none;
     }

@@ -145,4 +145,34 @@ Result<void> FindMissingLevelAgents(Span<const uint8> data,
     return Result<void>::Success();
 }
 
+Result<void> FindSurfacelessLevelAgents(Span<const uint8> data, Span<const String> mapAgents,
+                                        Array<String>& out) noexcept {
+    Result<NavLevelData> opened = NavLevelData::Open(data);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    for (const NavLevelAgent& agent : opened.Value().Agents()) {
+        bool wanted = mapAgents.IsEmpty();
+        for (const String& name : mapAgents) {
+            wanted = wanted || SameText(name.View(), agent.name);
+        }
+
+        if (!wanted || agent.hasSurfaces || agent.tiles.IsEmpty()) {
+            continue;
+        }
+
+        String name(out.GetAllocator());
+        if (Result<void> assigned = name.TryAssign(agent.name); !assigned) {
+            return assigned;
+        }
+
+        if (!out.TryPushBack(Move(name))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks

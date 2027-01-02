@@ -115,6 +115,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Navigation/Tests/NavDebugDrawInputsTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavDebugDrawTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavDebugLabelsTests.cpp",
+        "Engine/Source/Runtime/Navigation/Tests/NavSurfaceRebuildTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavTileRasterTests.cpp",
         "Engine/Source/Runtime/TextLayoutBackend/Tests/CaseMappingIcuTests.cpp"
     ];

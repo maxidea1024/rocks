@@ -161,9 +161,11 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 - 형상으로 지은 World에서 켠 agent는 그때의 World 형상으로 짓고 표면을 쥔다. 지금은 고정한 형상이 있으면 그것을 쓰므로 계속 켜져 있던 agent와 바닥이 같다. 앞으로는 그 사이에 바뀐 형상만큼 다를 수 있다.
 - 데이터만 쓰는 World에서 데이터에 없던 agent는 지금처럼 navmesh가 없다.
 
-**채우기를 막는 volume**(11.3절 `maskFillCollisionUnderneath`). rasterize 단계의 값이라 표면에 이미 반영됐다. `DynamicModifiersOnly`에서 실행 중에 바꾸면 tile에 반영되지 않는다. 처음 한 번 Info를 남긴다. UE도 layer에서 다시 지을 때 이 값을 보지 않는다.
+**채우기를 막는 volume**(11.3절 `maskFillCollisionUnderneath`). rasterize 단계의 값이라 표면에 이미 반영됐다. `DynamicModifiersOnly`에서 실행 중에 바꾸면 tile에 반영되지 않는다. 형상의 바뀜을 따르지 않는 것과 같은 규칙이라 로그는 남기지 않는다. UE도 layer에서 다시 지을 때 이 값을 보지 않는다.
 
-**실패.** 표면을 풀 메모리가 없으면 그 좌표를 대기에 남겨 다음 Tick에 다시 한다.
+**실패.** 표면을 풀 메모리가 없으면 그 좌표를 대기에 남겨 다음 Tick에 다시 한다. 표면이 손상됐으면 그 항목에서 표면만 버리고 레벨마다 한 번 Warning을 남긴 뒤 좌표를 다시 대기에 넣는다. 다음에는 표면 없는 항목의 규칙을 따르므로 저장한 tile이 남는다.
+
+**코드.** 다시 지을 좌표마다 쌓기의 표면을 위에서부터 `NavTileLayers`에 모은다(`ListTileLayers`). 짓기는 동기와 job이 같은 `BuildTopLayer`를 쓰고, 처음으로 비지 않은 결과와 그 항목 번호를 낸다. `CommitLayerTiles`가 보이는 항목을 바꾸며 tile을 넣는다. 에디터 World는 늘 `Dynamic`이라 이 길을 쓰지 않는다.
 
 **달라지는 동작.** 지금과 비교해 셋이 더 바뀐다.
 
@@ -223,7 +225,7 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 | NV14-0 | 빈 아래 항목을 떼는 결함(14.5절 "쌓기와 빈 tile"). 지금 코드의 고침이라 따로 push할 수 있다. 코드와 시험(`NavLevelRestoreTests.cpp`)을 썼고 빌드 전이다 | 없음 |
 | NV14a | 재현 시험, `BuildTile` 나누기, 표면 담기와 풀기, byte 비교 시험. 코드와 시험을 썼다(빌드 전) | NV13이 트렁크에 듦 |
 | NV14b | 데이터 형식 판 3, 셀 나누기, `ExportLevelData`, 저장본 되살리기. 코드와 시험을 썼다(빌드 전). 쿠킹 Warning은 NV14c에서 실행 Warning과 함께 넣는다 | NV14a |
-| NV14c | 실행 중 다시 짓기, 활성 tile 모드, 형상 고정 지우기, 5·8·13장 고치기 | NV14b |
+| NV14c | 실행 중 다시 짓기, 활성 tile 모드, 형상 고정 지우기, 실행과 쿠킹 Warning, 5·8·13장 고치기. 코드와 시험을 썼다(빌드 전) | NV14b |
 | NV14d | 재기 | NV14c |
 | NV14e | 한꺼번에 다시 짓는 명령(14.12절) | NV14b, NV15a |
 

@@ -51,11 +51,6 @@ void NavigationWorldSubsystem::OnLevelAdopted(ObjectHandle level) noexcept {
 
     // 편입 창을 닫는다(5.5절 NV5d — 그 뒤 BeginPlay·게임 갱신의 바뀜은 실행 중 바뀜이다).
     if (dynamic_) {
-        // 고정할 인스턴스 메시는 BeginPlay가 바꾸기 전의 형상을 쓴다(13.3절).
-        if (dynamic_->index.IsActive()) {
-            (void)ProcessPendingInstances(true);
-        }
-
         (void)dynamic_->adoptingLevels.Erase(level);
     }
 
@@ -94,9 +89,10 @@ bool NavigationWorldSubsystem::TileLive(usize agent, NavTileCoord coord) const n
     const navigation::NavAgentLevelState& agentState = levelData_->agents[agent];
     const uint64 key = navigation::TileKeyOf(coord);
     if (const Array<navigation::NavTileLayer>* layers = agentState.stacks.Find(key)) {
-        // 내려가는 셀의 형상은 이미 빠졌으므로, 곧 뗄 tile을 다시 지으면 떼기 전에 구멍이 난다.
+        // 내려가는 셀의 modifier는 이미 빠졌으므로, 곧 뗄 tile을 다시 지으면 막힌 곳이 잠깐 열린다.
         // 기록이 없는 주인은 떼기만 남은 셀이다(8.6.1절).
-        const ObjectHandle owner = (*layers)[layers->Size() - 1].owner;
+        const usize shown = navigation::ShownLayerOf(*layers);
+        const ObjectHandle owner = (*layers)[math::Min(shown, layers->Size() - 1)].owner;
         return owner.IsNull() || levelData_->levels.Contains(owner);
     }
 
@@ -206,7 +202,7 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
 #endif
 
         // 색인으로 고르기 전에 대기 중인 인스턴스 메시를 넣는다(13.3절).
-        if (!ProcessPendingInstances(false)) {
+        if (!ProcessPendingInstances()) {
             return Result<uint32>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -519,11 +515,6 @@ void NavigationWorldSubsystem::AttachAdoptedLevel(ObjectHandle level, Span<const
 void NavigationWorldSubsystem::OnLevelRemoving(ObjectHandle level) noexcept {
     // 떼기는 Tick 밖에서 navmesh를 바꾸므로 비동기 경로 작업을 먼저 멈춘다(6.5절 ND31).
     StopAsyncQueries();
-    // 내리는 레벨의 고정 형상은 바로 뺀다(5.5절 NV5d — Unregistered를 기다리지 않는다).
-    if (dynamic_) {
-        DropFrozenLevel(level);
-    }
-
     if (levelData_) {
         DetachRecordedLevel(level);
     }
@@ -713,8 +704,17 @@ bool NavigationWorldSubsystem::AttachMatchedAgent(ObjectHandle level, NavLevelDa
     part.order = order;
     // 짓는 중 job 결과가 붙일 tile을 덮지 않게 한다(5.5절 NV5d 붙이기 세대).
     BumpAttachStamp(agent);
-    return AttachLevelAgent(level, kind, data, agent, part) &&
-           record.parts.TryPushBack(Move(part)).IsOk();
+    if (!AttachLevelAgent(level, kind, data, agent, part) ||
+        !record.parts.TryPushBack(Move(part))) {
+        return false;
+    }
+
+    if (!data.hasSurfaces) {
+        record.surfacelessAgents |= uint32{1} << agent;
+        WarnLacksSurfaces(record);
+    }
+
+    return true;
 }
 
 bool NavigationWorldSubsystem::MatchLevelAgents(ObjectHandle level, Span<const NavLevelAgent> data,
@@ -1115,7 +1115,8 @@ bool NavigationWorldSubsystem::DetachLevelTiles(ObjectHandle level, bool cell,
         }
 
         const NavTileCoord coord = navigation::TileOfKey(key);
-        if (cell && (*layers)[at].shown) {
+        // 짓는 중인 결과는 이 레벨의 표면에서 나왔거나, 떼면 번호가 바뀌는 항목을 가리킨다.
+        if (cell) {
             DiscardTileJob(part.agent, coord);
         }
 

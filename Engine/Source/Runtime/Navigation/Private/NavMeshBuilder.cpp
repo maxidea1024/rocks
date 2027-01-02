@@ -1796,6 +1796,86 @@ NavMeshBuilder::TileSurface(const NavMesh& navMesh, NavTileCoord tile) noexcept 
     return found != nullptr ? *found : SharedPtr<const navigation::NavTileSurface>();
 }
 
+Result<void> NavMeshBuilder::AppendSurfaceGround(const NavMesh& navMesh, NavTileCoord tile,
+                                                 const navigation::NavTileSurface& surface,
+                                                 NavGeometry& geometry) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!CheckTileCoord(state->plan, tile)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    navigation::EnsureRecastRuntime();
+    rcConfig config = state->plan.config;
+    TileRecastBounds(tile.x, tile.y, state->plan, config.bmin, config.bmax);
+    config.bmin[1] = surface.minHeight;
+    config.bmax[1] = surface.maxHeight;
+    NavTileWork work;
+    work.compact = rcAllocCompactHeightfield();
+    if (work.compact == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const rcCompactHeightfield& compact = *work.compact;
+    navigation::NavTileSurfaceBuffers buffers;
+    if (const ErrorCode loaded =
+            navigation::LoadTileSurface(surface, config, buffers, *work.compact);
+        loaded != ErrorCode::None) {
+        return Result<void>::Failure(loaded);
+    }
+
+    // (x, z) 칸에 높이 y인 걸을 수 있는 span이 있는지다.
+    const auto hasGround = [&](int x, int z, uint16 y) noexcept {
+        const rcCompactCell& cell = compact.cells[x + z * compact.width];
+        for (uint32 i = cell.index; i < cell.index + cell.count; ++i) {
+            if (compact.spans[i].y == y && compact.areas[i] != RC_NULL_AREA) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    const int first = config.borderSize;
+    const int endX = compact.width - config.borderSize;
+    const int endZ = compact.height - config.borderSize;
+    for (int z = first; z < endZ; ++z) {
+        for (int x = first; x < endX; ++x) {
+            const rcCompactCell& cell = compact.cells[x + z * compact.width];
+            for (uint32 i = cell.index; i < cell.index + cell.count; ++i) {
+                const uint16 y = compact.spans[i].y;
+                if (compact.areas[i] == RC_NULL_AREA || (x > first && hasGround(x - 1, z, y))) {
+                    continue;
+                }
+
+                int end = x + 1;
+                while (end < endX && hasGround(end, z, y)) {
+                    ++end;
+                }
+
+                const float height = config.bmin[1] + static_cast<float>(y) * config.ch;
+                const float low[] = {config.bmin[0] + static_cast<float>(x) * config.cs, height,
+                                     config.bmin[2] + static_cast<float>(z) * config.cs};
+                const float high[] = {config.bmin[0] + static_cast<float>(end) * config.cs, height,
+                                      low[2] + config.cs};
+                const float alongX[] = {high[0], height, low[2]};
+                const float alongZ[] = {low[0], height, high[2]};
+                const Vec3d a = navigation::FromRecastPoint(low, state->origin);
+                const Vec3d b = navigation::FromRecastPoint(alongX, state->origin);
+                const Vec3d c = navigation::FromRecastPoint(high, state->origin);
+                const Vec3d d = navigation::FromRecastPoint(alongZ, state->origin);
+                if (!geometry.AddTriangle(a, b, c) || !geometry.AddTriangle(a, c, d)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<NavMesh> NavMeshBuilder::BuildSubset(const NavMesh& navMesh, Span<const NavTileCoord> tiles,
                                             const NavGeometry& geometry,
                                             WorkerScheduler* scheduler) noexcept {

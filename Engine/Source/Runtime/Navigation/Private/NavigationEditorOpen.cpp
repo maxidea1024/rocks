@@ -364,7 +364,8 @@ Result<void> NavigationWorldSubsystem::FillEditorIndex() noexcept {
                 }
 
                 const NavKind kind = navigation::ClassifyElement(primitive);
-                primitive.SetNavigationTrackTag(navigation::TrackTagOf(runtimeGeneration_, kind));
+                primitive.SetNavigationTrackTag(
+                    navigation::TrackTagOf(runtimeGeneration_, kind, activeTiles_));
                 // link는 바닥이 다 온 뒤에 투영한다(CloseOpening).
                 if (kind == NavKind::None || kind == NavKind::Link) {
                     return;
@@ -424,7 +425,7 @@ bool NavigationWorldSubsystem::UpdateOpening() noexcept {
     // 못했으면 전체 짓기를 기다린다.
     if (dynamic_->index.IsActive() && !fullRebuildRequested_) {
         ProcessPendingRelevant();
-        (void)ProcessPendingInstances(false);
+        (void)ProcessPendingInstances();
     }
 
     if (editor.adoptedWaiting != 0) {

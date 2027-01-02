@@ -118,6 +118,14 @@ public:
     static SharedPtr<const navigation::NavTileSurface> TileSurface(const NavMesh& navMesh,
                                                                    NavTileCoord tile) noexcept;
 
+    // 표면의 걸을 수 있는 바닥을 삼각형으로 geometry 뒤에 더한다(월드 cm — 디버그 표시용). 가장자리
+    // 여유는 빼고, 높이가 같은 이웃 칸은 X 방향으로 합친다. 실패: NotReady(빈 navmesh),
+    // InvalidArgument(좌표가 한도 밖), CorruptData(손상된 표면), OutOfMemory(geometry는 더하던 중일
+    // 수 있다).
+    static Result<void> AppendSurfaceGround(const NavMesh& navMesh, NavTileCoord tile,
+                                            const navigation::NavTileSurface& surface,
+                                            NavGeometry& geometry) noexcept;
+
     // navMesh의 빌드 문맥(원점·높이 범위·경계·설정)으로 tiles만 geometry에서 지은 새
     // navmesh다(8.8절 NV9d — 다른 입력으로 지은 tile을 navMesh와 견주거나 대신 저장할 때).
     // navMesh는 읽기만 한다. tile 데이터는 BuildTile이 같은 입력으로 지은 것과 같다. 경계 tile 범위

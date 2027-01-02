@@ -1000,7 +1000,7 @@ const Vec3d FlatShift(4.0 * DefaultTileWidth, -2.0 * DefaultTileWidth, 0.0);
 constexpr double DataLinkEndX = 250.0;
 constexpr double DataLinkY = 200.0;
 constexpr double DataLinkZ = 10.0;
-// 같은 레벨을 올리고 내리는 횟수다(고정 형상 compaction — 3번째부터 compaction 없이 넘는다).
+// 같은 레벨을 올리고 내리는 횟수다.
 constexpr int StreamingCycles = 5;
 
 // ModifiersOnly World에 BeginPlay 전 데이터 레벨(data)과 그 레벨 장면(넓은 다리 바닥)을 붙이고
@@ -1048,44 +1048,9 @@ struct ModifiersWorld {
 
 } // namespace
 
-TEST(NavLevelAttach_FrozenHeightfieldsCompact) {
-    // 고정한 heightfield는 레벨을 내리면 빠지고, 버린 것이 산 것보다 많아지면 거둔다(11.2절).
-    const Array<uint8> home = BridgeData(WideBridge);
-    REQUIRE(!home.IsEmpty());
-    ModifiersWorld modifiers(home.View());
-    REQUIRE(modifiers.ready);
-    AttachFixture& fixture = modifiers.fixture;
-    NavigationWorldSubsystem& navigation = modifiers.Navigation();
-    REQUIRE(fixture.RegisterFields());
-    // 빌드 높이 범위 아래라 경로에는 영향이 없다.
-    const Vec3d below(0.0, 0.0, -5000.0);
-    REQUIRE(fixture.AddField(nav_heightfield::MakeFlat(), below));
-    REQUIRE(!fixture.AddHole(Vec3d::Zero()).IsNull());
-    REQUIRE(fixture.Tick());
-    REQUIRE(navigation.GeometryFreezeCount() == 1u);
-    REQUIRE(navigation.FrozenHeightfieldCount() == 1u);
-    const usize indices = navigation.FrozenIndexCount();
-
-    // 첫 레벨이 남긴 하나는 산 것보다 많지 않아 두고, 둘째에서 거둔다.
-    const usize stored[] = {2u, 1u};
-    for (const usize expected : stored) {
-        const ObjectHandle level = fixture.AdoptLevel(home.View());
-        REQUIRE(!level.IsNull());
-        REQUIRE(fixture.AddField(nav_heightfield::MakeHills(), below, level));
-        fixture.FinishAdoption(level);
-        CHECK(navigation.FrozenHeightfieldCount() == 2u);
-        REQUIRE(fixture.Tick());
-        REQUIRE(fixture.world->DestroyLevel(level));
-        CHECK(navigation.FrozenHeightfieldCount() == 1u);
-        CHECK(navigation.FrozenStoredHeightfieldCount() == expected);
-        CHECK(navigation.FrozenIndexCount() == indices);
-        REQUIRE(fixture.Tick());
-    }
-}
-
 TEST(NavLevelAttach_ModifiersOnlyRebuildsDataTiles) {
-    // 5.5절 NV5d: ModifiersOnly도 데이터가 시작 빌드를 대신하고(형상 수집·고정 없음), modifier
-    // 바뀜은 데이터 tile을 다시 짓는다(형상은 처음 다시 지을 때 한 번 고정).
+    // 5.5절 NV5d: ModifiersOnly도 데이터가 시작 빌드를 대신하고(형상 수집 없음), modifier
+    // 바뀜은 데이터 tile을 저장한 표면에서 다시 짓는다(14.5절).
     const Array<uint8> wide = BridgeData(WideBridge);
     REQUIRE(!wide.IsEmpty());
     AttachFixture reference;
@@ -1101,29 +1066,24 @@ TEST(NavLevelAttach_ModifiersOnlyRebuildsDataTiles) {
     CHECK(SameBytes(TileBytes(navigation.AgentNavMesh(0)),
                     TileBytes(reference.Navigation().AgentNavMesh(0))));
     REQUIRE(modifiers.fixture.Tick());
-    CHECK(navigation.GeometryFreezeCount() == 0u);
-    CHECK(navigation.FrozenIndexCount() == 0u);
     CHECK(navigation.TileRebuildCount() == 0u);
     CHECK(Crosses(modifiers.Queries()));
 
-    // 다리 위 구멍은 데이터 tile을 다시 짓고, 치우면 고정한 바닥으로 다시 짓는다.
+    // 다리 위 구멍은 데이터 tile을 다시 짓고, 치우면 저장한 바닥으로 다시 짓는다.
     const ObjectHandle hole = modifiers.fixture.AddHole(Vec3d::Zero());
     REQUIRE(!hole.IsNull());
     REQUIRE(modifiers.fixture.Tick());
-    CHECK(navigation.GeometryFreezeCount() == 1u);
-    CHECK(navigation.FrozenIndexCount() > 0u);
     CHECK(navigation.TileRebuildCount() > 0u);
     CHECK(!Crosses(modifiers.Queries()));
     REQUIRE(modifiers.fixture.world->DestroyActor(hole));
     REQUIRE(modifiers.fixture.TickAfterDestroy());
     CHECK(Crosses(modifiers.Queries()));
-    CHECK(navigation.GeometryFreezeCount() == 1u);
     CHECK(navigation.BuildCount() == 0u);
     CHECK(navigation.PendingTileCount() == 0u);
 }
 
 TEST(NavLevelAttach_ModifiersOnlyLinkRebuildsDataTiles) {
-    // 6.3.2절 NV6a2: ModifiersOnly 데이터 tile에 link를 놓으면 그 tile을 고정 형상으로 다시 짓고
+    // 6.3.2절 NV6a2: ModifiersOnly 데이터 tile에 link를 놓으면 그 tile을 저장한 표면으로 다시 짓고
     // link가 든다(좁은 다리 데이터 — link로만 건넌다).
     const Array<uint8> narrow = BridgeData(NarrowBridge);
     REQUIRE(!narrow.IsEmpty());
@@ -1151,7 +1111,6 @@ TEST(NavLevelAttach_ModifiersOnlyLinkRebuildsDataTiles) {
     REQUIRE(set.Value());
     REQUIRE(modifiers.Settle());
     CHECK(navigation.NavLinkCount() == 1u);
-    CHECK(navigation.GeometryFreezeCount() == 1u);
     CHECK(navigation.TileRebuildCount() > 0u);
     CHECK(navigation.BuildCount() == 0u);
     CHECK(Crosses(modifiers.Queries()));
@@ -1159,8 +1118,7 @@ TEST(NavLevelAttach_ModifiersOnlyLinkRebuildsDataTiles) {
 
 TEST(NavLevelAttach_ModifiersOnlyAdoptionNotices) {
     // 편입 창(5.5절 NV5d): 편입 레벨의 modifier는 그 레벨 데이터 tile을 다시 짓지 않고(저장 때
-    // 담았다) 다른 레벨 tile만 다시 짓는다. 고정 뒤 편입한 형상은 고정 형상에 더하고, 레벨을 떼면
-    // 뺀다(같은 레벨을 되풀이해 올리고 내려도 고정 형상이 커지지 않는다).
+    // 담았다) 다른 레벨 tile만 다시 짓는다. 같은 레벨을 되풀이해 올리고 내린다.
     const Array<uint8> home = BridgeData(WideBridge);
     const Box<double> shiftedBox(FloorsBox.min + FlatShift, FloorsBox.max + FlatShift);
     const Array<uint8> shifted = LevelData(
@@ -1177,9 +1135,6 @@ TEST(NavLevelAttach_ModifiersOnlyAdoptionNotices) {
     REQUIRE(fixture.Tick());
     REQUIRE(fixture.world->DestroyActor(trigger));
     REQUIRE(fixture.TickAfterDestroy());
-    REQUIRE(navigation.GeometryFreezeCount() == 1u);
-    const usize homeIndices = navigation.FrozenIndexCount();
-    REQUIRE(homeIndices > 0u);
     CHECK(Crosses(queries));
 
     for (int cycle = 0; cycle < StreamingCycles; ++cycle) {
@@ -1192,7 +1147,6 @@ TEST(NavLevelAttach_ModifiersOnlyAdoptionNotices) {
         REQUIRE(!ownHole.IsNull());
         REQUIRE(!homeHole.IsNull());
         fixture.FinishAdoption(level);
-        CHECK(navigation.FrozenIndexCount() > homeIndices);
         const uint64 before = navigation.TileRebuildCount();
         REQUIRE(fixture.Tick());
         CHECK(navigation.TileRebuildCount() > before);
@@ -1200,25 +1154,21 @@ TEST(NavLevelAttach_ModifiersOnlyAdoptionNotices) {
         CHECK(!Crosses(queries));
         const NavTileCoord own = TileAt(navigation.AgentNavMesh(0), FlatShift, DefaultTileWidth);
 
-        // 실행 중 파괴한 배치 구멍은 다시 짓는다. 편입 형상을 더했으므로 그 레벨 tile을 다시
-        // 지어도 바닥이 남는다.
+        // 실행 중 파괴한 배치 구멍은 다시 짓는다. 그 레벨의 표면에서 지으므로 바닥이 남는다.
         REQUIRE(fixture.world->DestroyActor(homeHole));
         REQUIRE(fixture.world->DestroyActor(ownHole));
         REQUIRE(fixture.TickAfterDestroy());
         CHECK(Crosses(queries));
         CHECK(Crosses(queries, FlatShift));
 
-        // 떼면 고정 형상에서 빠지고 그 좌표는 대기 없이 미상주다.
+        // 떼면 그 좌표는 대기 없이 미상주다.
         REQUIRE(fixture.world->DestroyLevel(level));
-        CHECK(navigation.FrozenIndexCount() == homeIndices);
-        CHECK(navigation.FrozenStoredIndexCount() < 3u * homeIndices);
         REQUIRE(fixture.Tick());
         CHECK(navigation.PendingTileCount() == 0u);
         CHECK(navigation.IsTileUnloaded(0, own));
         CHECK(!Crosses(queries, FlatShift));
     }
 
-    CHECK(navigation.GeometryFreezeCount() == 1u);
     CHECK(navigation.BuildCount() == 0u);
 }
 
@@ -1393,8 +1343,8 @@ TEST(NavLevelAttach_ModifiersOnlyRelevantFollowsAdoption) {
 
 TEST(NavLevelAttach_ModifiersOnlyAdoptionWindowCloses) {
     // 편입 창은 OnLevelAdopted(레벨 로더의 편입 끝)에서 닫힌다(5.5절 NV5d 리뷰 M-1): 그 뒤 같은
-    // 레벨 modifier는 그 레벨 데이터 tile을 다시 짓는다. 데이터 없는 레벨 형상은 고정에 더하지
-    // 않는다(리뷰 L-1).
+    // 레벨 modifier는 그 레벨 데이터 tile을 다시 짓는다. 데이터 없는 레벨 형상은 어느
+    // tile에도 들지 않는다.
     const Array<uint8> home = BridgeData(WideBridge);
     const Box<double> shiftedBox(FloorsBox.min + FlatShift, FloorsBox.max + FlatShift);
     const Array<uint8> shifted = LevelData(
@@ -1404,26 +1354,21 @@ TEST(NavLevelAttach_ModifiersOnlyAdoptionWindowCloses) {
     ModifiersWorld modifiers(home.View());
     REQUIRE(modifiers.ready);
     AttachFixture& fixture = modifiers.fixture;
-    NavigationWorldSubsystem& navigation = modifiers.Navigation();
     const ObjectHandle trigger = fixture.AddHole(Vec3d::Zero());
     REQUIRE(!trigger.IsNull());
     REQUIRE(fixture.Tick());
     REQUIRE(fixture.world->DestroyActor(trigger));
     REQUIRE(fixture.TickAfterDestroy());
-    const usize homeIndices = navigation.FrozenIndexCount();
-    REQUIRE(homeIndices > 0u);
 
     const ObjectHandle bare = fixture.AdoptLevel(Span<const uint8>());
     REQUIRE(!bare.IsNull());
     REQUIRE(fixture.AddFloors(WideBridge, -FlatShift, bare));
     fixture.FinishAdoption(bare);
-    CHECK(navigation.FrozenIndexCount() == homeIndices);
 
     const ObjectHandle level = fixture.AdoptLevel(shifted.View());
     REQUIRE(!level.IsNull());
     REQUIRE(fixture.AddFloors(WideBridge, FlatShift, level));
     fixture.FinishAdoption(level);
-    CHECK(navigation.FrozenIndexCount() > homeIndices);
     REQUIRE(!fixture.AddHole(FlatShift, level).IsNull());
     REQUIRE(fixture.Tick());
     CHECK(!Crosses(modifiers.Queries(), FlatShift));

@@ -85,6 +85,11 @@ struct NavAttachedLevel {
     int32 cellIndex = 0;
     // 스트리밍 셀의 데이터다(NavLevelDataKind::Cell — 상자가 없다).
     bool cell = false;
+    // 표면을 담지 않은 데이터의 agent bit와, 그것을 알렸는지다(14.5절).
+    uint32 surfacelessAgents = 0;
+    bool surfacelessWarned = false;
+    // 손상된 표면을 알렸다.
+    bool corruptSurfaceWarned = false;
 };
 
 // 셀에서 붙일 agent 하나의 몫이다.

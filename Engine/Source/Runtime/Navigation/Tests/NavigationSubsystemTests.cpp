@@ -3420,8 +3420,8 @@ TEST(NavInvoker_BoundsChangeKeepsActiveTiles) {
     CHECK(MatchesFullBuild(world, *navigation));
 }
 
-TEST(NavInvoker_ModifiersOnlyUsesFrozenGeometry) {
-    // DynamicModifiersOnly 활성 모드는 고정 형상으로 활성 tile을 짓는다.
+TEST(NavInvoker_ModifiersOnlyBuildsActiveTiles) {
+    // DynamicModifiersOnly 활성 모드는 켜진 좌표를 그때의 형상으로 짓는다(14.5절).
     SubsystemFixture fixture{StringView(InvokerModifiersOnlyLayer)};
     REQUIRE(fixture.registered);
     REQUIRE(fixture.synced);
