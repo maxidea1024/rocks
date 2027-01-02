@@ -496,21 +496,12 @@ Result<void> BindScriptSources(const PlumeSystemCompileRequest& request, const B
         }
     }
 
-    // 시스템 단계 인스턴스 매개변수도 같은 규칙이다(근원 Engine·User·Unbound — 8.15.3절). 컬렉션
-    // 값은 시스템 단계에서도 uniform이라(UE NiagaraHlslTranslator.cpp:6739) 인스턴스 매개변수
-    // 이름이 NPC.면 번역 모순이다(12.11.5절).
+    // 시스템 단계 인스턴스 매개변수도 같은 규칙이다(근원 Engine·User·Collection·Unbound
+    // — 8.15.3절). NPC. 이름은 uniform과 같은 규칙 3a로
+    // 푼다(Docs/Design/Plume/12-GameplayIntegration/ 12.12-Pu11a2CollectionRuntime.ko.md 12.12.10절
+    // PUD539 — UE는 시스템 단계도 uniform이라 컴포넌트 override에 solo를 요구한다).
     script.parameterSources.Clear();
     for (const PlumeCompiledParameter& parameter : script.parameters) {
-        if (detail::IsPlumeCollectionName(parameter.name.View())) {
-            if (!BindAddMessage(result, PlumeCompileMessageCode::InternalError,
-                                parameter.name.View(), entry) ||
-                !script.parameterSources.TryPushBack(PlumeUniformSource{})) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            continue;
-        }
-
         auto source = BindExternal(request, parameter.name.View(), parameter.type, entry, result);
         if (!source) {
             return Result<void>::Failure(source.Error());

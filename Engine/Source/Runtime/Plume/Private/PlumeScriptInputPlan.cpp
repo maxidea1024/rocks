@@ -203,17 +203,37 @@ uint32 CollectionComponentBits(const PlumeScriptInputItem& item,
     return StoreComponentBits(*layout, bytes.Slice(read.offset, layout->valueBytes), component);
 }
 
+// 매개변수 성분 component의 열이다(성분 차례 float → int32 → half, 넓힌 half는 그 변수 float 열
+// 끝 — PlumeHalfColumns::Float). int32 열이면 참이다.
+bool ParameterComponentColumn(const PlumeScriptInputItem& item, const PlumeDataSetVariable& column,
+                              uint32 component, uint32& index) noexcept {
+    const PlumeTypeLayout* layout = SlotLayout(item.type);
+    const uint32 typeFloats =
+        layout != nullptr ? static_cast<uint32>(layout->floatOffsets.Size()) : column.floatCount;
+    if (component < typeFloats) {
+        index = column.floatStart + component;
+        return false;
+    }
+
+    if (component < typeFloats + column.int32Count) {
+        index = column.int32Start + component - typeFloats;
+        return true;
+    }
+
+    index = column.floatStart + component - column.int32Count;
+    return false;
+}
+
 // Collection 근원 원소 검사다(형식 표 번호 범위와 타입 layout 성분 수 — User 검사와 같다).
 // double·객체 타입은 스크립트가 읽지 못한다(데이터셋 타입이 아님 — TypeMismatch).
 Result<void> CheckCollectionItem(const PlumeCompiledSystemData& data, int32 index, PlumeTypeId type,
-                                 uint32 components, bool allowHalf) noexcept {
+                                 uint32 components) noexcept {
     if (index < 0 || static_cast<usize>(index) >= data.collectionParameters.Size()) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
     const PlumeTypeLayout* layout = SlotLayout(type);
-    if (layout == nullptr || (!allowHalf && !layout->halfOffsets.IsEmpty()) ||
-        LayoutComponents(*layout) != components ||
+    if (layout == nullptr || LayoutComponents(*layout) != components ||
         data.collectionParameters[static_cast<usize>(index)].type != type) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
@@ -330,7 +350,7 @@ Result<PlumeScriptInputPlan> PlumeScriptInputPlan::Build(const PlumeCompiledScri
             break;
         case PlumeUniformSourceKind::Collection:
             if (auto checked = CheckCollectionItem(data, uniform.source.index, uniform.type,
-                                                   uniform.slotCount, true);
+                                                   uniform.slotCount);
                 !checked) {
                 return PlanResult::Failure(checked.Error());
             }
@@ -386,17 +406,17 @@ Result<PlumeScriptInputPlan> PlumeScriptInputPlan::Build(const PlumeCompiledScri
                 return PlanResult::Failure(ErrorCode::CorruptData);
             }
 
+            // half 성분은 float 열로 넓힌다(PUD548 — 열 수는 타입 성분 수와 같다).
             const PlumeTypeLayout* layout = SlotLayout(parameter.type);
-            if (layout == nullptr || !layout->halfOffsets.IsEmpty() ||
-                LayoutComponents(*layout) != item.count) {
+            if (layout == nullptr || LayoutComponents(*layout) != item.count) {
                 return PlanResult::Failure(ErrorCode::TypeMismatch);
             }
 
             break;
         }
         case PlumeUniformSourceKind::Collection:
-            if (auto checked = CheckCollectionItem(data, parameter.source.index, parameter.type,
-                                                   item.count, false);
+            if (auto checked =
+                    CheckCollectionItem(data, parameter.source.index, parameter.type, item.count);
                 !checked) {
                 return PlanResult::Failure(checked.Error());
             }
@@ -539,11 +559,11 @@ void PlumeScriptInputPlan::FillParameterRow(Span<float* const> floatColumns,
                 bits = CollectionComponentBits(item, sources, component);
             }
 
-            if (component < column.floatCount) {
-                floatColumns[column.floatStart + component][row] = platform::BitCast<float>(bits);
+            uint32 at = 0;
+            if (ParameterComponentColumn(item, column, component, at)) {
+                int32Columns[at][row] = static_cast<int32>(bits);
             } else {
-                int32Columns[column.int32Start + component - column.floatCount][row] =
-                    static_cast<int32>(bits);
+                floatColumns[at][row] = platform::BitCast<float>(bits);
             }
         }
     }

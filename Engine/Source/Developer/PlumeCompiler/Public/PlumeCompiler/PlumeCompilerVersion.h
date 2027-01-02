@@ -80,6 +80,8 @@ namespace rocks {
 //     타입, 보간 대상, 포트 근원 Collection, 형식 판 15, 컴파일 키의 읽는 컬렉션).
 // 35: 시스템 단계가 읽는데 아무 스크립트도 쓰지 않는 자기 인스턴스 속성은 처음 값 0이고 메시지가
 //     없음(06.12.11절 uniform 근원 4a, PUD553).
-inline constexpr uint32 PlumeCompilerVersion = 35;
+// 36: 매개변수 컬렉션 실행(12.12절 PU11a2 — 시스템 단계 NPC. 읽기는 인스턴스 매개변수, half 성분
+//     타입 인스턴스 매개변수는 float 열, 형식 판 16).
+inline constexpr uint32 PlumeCompilerVersion = 36;
 
 } // namespace rocks

@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Plume/PlumeHalfColumns.h>
 #include <Plume/PlumeSimTarget.h>
 #include <Plume/PlumeTypeId.h>
 
@@ -41,10 +42,12 @@ public:
     PlumeDataSetLayout(PlumeDataSetLayout&&) noexcept = default;
     PlumeDataSetLayout& operator=(PlumeDataSetLayout&&) noexcept = default;
 
-    // 변수를 더하고 index를 돌려준다. 이름 비교는 ASCII 대소문자 무시다.
+    // 변수를 더하고 index를 돌려준다. 이름 비교는 ASCII 대소문자 무시다. halves가 Float면 half
+    // 성분을 float 열로 넓힌다(floatCount에 더하고 halfCount는 0 — 시스템 단계 매개변수 열).
     // 오류: InvalidArgument(빈 이름·데이터셋 열이 될 수 없는 타입), AlreadyExists(같은 이름),
     // CapacityExceeded(종류별 열이 65535개 초과), OutOfMemory.
-    Result<int32> AddVariable(StringView name, PlumeTypeId type) noexcept;
+    Result<int32> AddVariable(StringView name, PlumeTypeId type,
+                              PlumeHalfColumns halves = PlumeHalfColumns::Half) noexcept;
 
     int32 VariableCount() const noexcept;
 

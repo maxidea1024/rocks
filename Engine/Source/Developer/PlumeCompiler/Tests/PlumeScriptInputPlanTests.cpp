@@ -1,3 +1,4 @@
+#include <PlumeTestFixtures/PlumeCollectionTestTable.h>
 #include <PlumeTestFixtures/PlumeDataRunTestEnv.h>
 #include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
@@ -17,6 +18,9 @@
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeScriptInputPlan.h>
+#include <Plume/PlumeCollectionRead.h>
+#include <Plume/PlumeCollectionSource.h>
+#include <Platform/Memory.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <TestSupport/Test.h>
@@ -735,6 +739,154 @@ TEST(PlumeCompiler_InputPlanPreviousSources) {
         CHECK(PlumeEngineValueBits(value.Value(), nowContext, 0) !=
               PlumeEngineValueBits(value.Value(), beforeContext, 0));
     }
+}
+
+TEST(PlumeCompiler_InputPlanSystemCollectionRows) {
+    // 시스템 단계의 half User·NPC. 읽기는 인스턴스 매개변수 열이다(Docs/Design/Plume/
+    // 12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.10절 PUD539·PUD548). half는
+    // float 열로 넓고, 두 행(인스턴스)이 다른 User 값·다른 컬렉션 byte·다른 tile이면 행마다 값이
+    // 다르다(position은 World 값 − 그 행 tile 원점).
+    ScriptEnv env;
+    const PlumeUserParameterDecl wind[] = {{env.Intern("NPC.Wind.Speed"), PlumeTypes::Float},
+                                           {env.Intern("NPC.Wind.At"), PlumeTypes::Position},
+                                           {env.Intern("NPC.Wind.Gust"), PlumeTypes::Half}};
+    CollectionTestTable table;
+    table.Add("wind", CollectionTestAsset(1), env.Intern("Wind"), wind);
+    SystemEmitterDoc emitterA(env);
+    emitterA.Pass(emitterA.emitterSpawn);
+    emitterA.Pass(emitterA.emitterUpdate);
+    emitterA.Pass(emitterA.particleSpawn);
+    emitterA.Pass(emitterA.particleUpdate);
+    SystemDoc system(env, true, StringView(), {}, true);
+    const PlumeUserParameterDecl users[] = {{env.Intern("User.H"), PlumeTypes::Half}};
+    system.userParameters = users;
+    system.collections = &table;
+    ScriptDoc& doc = system.doc;
+    const Guid get = doc.MapGet({{"User.H", "half"},
+                                 {"NPC.Wind.Speed", "float"},
+                                 {"NPC.Wind.At", "position"},
+                                 {"NPC.Wind.Gust", "half"}});
+    const Guid set = doc.MapSet({{"System.H", "half"},
+                                 {"System.W", "float"},
+                                 {"System.At", "position"},
+                                 {"System.G", "half"}});
+    doc.Connect(system.updateMap, "Output", get, "Source");
+    doc.Connect(system.updateMap, "Output", set, "Source");
+    doc.Connect(get, "User.H", set, "System.H");
+    doc.Connect(get, "NPC.Wind.Speed", set, "System.W");
+    doc.Connect(get, "NPC.Wind.At", set, "System.At");
+    doc.Connect(get, "NPC.Wind.Gust", set, "System.G");
+    system.CloseUpdate(set, "Dest");
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    if (!compiled.succeeded) {
+        PrintCompileMessages(compiled.messages);
+    }
+
+    REQUIRE(compiled.succeeded);
+    Array<uint8> bytes(TestAllocator());
+    REQUIRE(static_cast<bool>(WritePlumeCompiledSystemData(compiled, bytes)));
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+    const PlumeCompiledScriptData& script = data.systemUpdate;
+    for (const PlumeCompiledUniformData& uniform : script.uniforms) {
+        CHECK(uniform.source.kind != PlumeUniformSourceKind::Collection);
+        CHECK(uniform.name.View() != "User.H");
+    }
+
+    CHECK(script.parameterLayout.HalfComponentCount() == 0);
+    const auto column = [&](StringView name) noexcept {
+        auto found = script.parameterLayout.FindVariable(name);
+        Need(static_cast<bool>(found), "plan test parameter is missing");
+        return script.parameterLayout.Variable(found.Value());
+    };
+    const PlumeDataSetVariable half = column("User.H");
+    const PlumeDataSetVariable speed = column("NPC.Wind.Speed");
+    const PlumeDataSetVariable at = column("NPC.Wind.At");
+    const PlumeDataSetVariable gust = column("NPC.Wind.Gust");
+    CHECK(half.floatCount == 1);
+    CHECK(gust.floatCount == 1);
+    CHECK(at.floatCount == 3);
+    auto plan = PlumeScriptInputPlan::Build(script, data, PlanSystemEmitter);
+    REQUIRE(static_cast<bool>(plan));
+
+    // 컬렉션 byte 꼴: Speed float 0, At double 3개 8, Gust half 32(레이아웃과 같은 정렬).
+    constexpr usize ValueBytes = 40;
+    const auto writeRow = [](uint8(&out)[ValueBytes], float strength, const Vec3d& world,
+                             float gustValue) noexcept {
+        platform::MemoryZero(out, ValueBytes);
+        platform::MemoryCopy(out, &strength, sizeof(strength));
+        const double components[3] = {world.x, world.y, world.z};
+        platform::MemoryCopy(out + 8, components, sizeof(components));
+        const uint16 bits = Float16::FromFloat(gustValue).bits;
+        platform::MemoryCopy(out + 32, &bits, sizeof(bits));
+    };
+    uint8 rowBytes[2][ValueBytes];
+    writeRow(rowBytes[0], 2.0f, Vec3d(1000.0, 20.0, 0.0), 0.25f);
+    writeRow(rowBytes[1], 3.0f, Vec3d(1000.0, 20.0, 0.0), 0.75f);
+    Array<PlumeCollectionRead> reads(TestAllocator());
+    for (const PlumeCompiledCollectionParameterData& parameter : data.collectionParameters) {
+        PlumeCollectionRead read;
+        read.store = 0;
+        read.type = parameter.type;
+        if (parameter.name.View() == "NPC.Wind.At") {
+            read.offset = 8;
+            read.form = PlumeCollectionValueForm::Position;
+        } else if (parameter.name.View() == "NPC.Wind.Gust") {
+            read.offset = 32;
+        }
+
+        REQUIRE(static_cast<bool>(reads.TryPushBack(read)));
+    }
+
+    const Vec3d tiles[2] = {Vec3d(0.0, 0.0, 0.0), Vec3d(500.0, 0.0, 0.0)};
+    const float halves[2] = {0.5f, 0.125f};
+    constexpr usize Rows = 2;
+    Array<float> floatValues(TestAllocator());
+    Array<int32> intValues(TestAllocator());
+    REQUIRE(static_cast<bool>(
+        floatValues.TryResize(script.parameterLayout.FloatComponentCount() * Rows)));
+    REQUIRE(static_cast<bool>(
+        intValues.TryResize(script.parameterLayout.Int32ComponentCount() * Rows + 1)));
+    Array<float*> floatColumns(TestAllocator());
+    Array<int32*> intColumns(TestAllocator());
+    for (uint32 index = 0; index < script.parameterLayout.FloatComponentCount(); ++index) {
+        REQUIRE(static_cast<bool>(floatColumns.TryPushBack(floatValues.Data() + index * Rows)));
+    }
+
+    for (uint32 index = 0; index < script.parameterLayout.Int32ComponentCount(); ++index) {
+        REQUIRE(static_cast<bool>(intColumns.TryPushBack(intValues.Data() + index * Rows)));
+    }
+
+    for (usize row = 0; row < Rows; ++row) {
+        PlumeParameterStore store({.userRedirection = true});
+        REQUIRE(static_cast<bool>(store.AddParameter("User.H", PlumeTypes::Half)));
+        REQUIRE(store.SetHalf("User.H", halves[row]).IsOk());
+        Array<int32> indices(TestAllocator());
+        REQUIRE(static_cast<bool>(indices.TryResize(data.userNames.Size())));
+        PlumeResolveUserIndices(data, store, indices.View());
+        const PlumeCollectionSource source{Span<const uint8>(rowBytes[row], ValueBytes)};
+        PlumeEngineFrame frame;
+        PlumeScriptInputSources sources;
+        sources.frame = &frame;
+        sources.users = &store;
+        sources.userIndices = indices.View();
+        sources.collections = Span<const PlumeCollectionSource>(&source, 1);
+        sources.collectionReads = reads.View();
+        sources.tileOrigin = tiles[row];
+        plan.Value().FillParameterRow(floatColumns.View(), intColumns.View(), row, sources);
+    }
+
+    CHECK(floatColumns[half.floatStart][0] == 0.5f);
+    CHECK(floatColumns[half.floatStart][1] == 0.125f);
+    CHECK(floatColumns[speed.floatStart][0] == 2.0f);
+    CHECK(floatColumns[speed.floatStart][1] == 3.0f);
+    CHECK(floatColumns[gust.floatStart][0] == 0.25f);
+    CHECK(floatColumns[gust.floatStart][1] == 0.75f);
+    CHECK(floatColumns[at.floatStart][0] == 1000.0f);
+    CHECK(floatColumns[at.floatStart][1] == 500.0f);
+    CHECK(floatColumns[at.floatStart + 1][0] == 20.0f);
+    CHECK(floatColumns[at.floatStart + 1][1] == 20.0f);
 }
 
 } // namespace rocks::plume_compiler_test
