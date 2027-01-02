@@ -14,6 +14,8 @@ inline constexpr StringView IkRigOutputLogTab = "IkRigEditor.OutputLog";
 inline constexpr StringView IkRigViewportTab = "IkRigEditor.Viewport";
 inline constexpr StringView IkRigPreviewSceneTab = "IkRigEditor.PreviewScene";
 inline constexpr StringView IkRigAssetBrowserTab = "IkRigEditor.AssetBrowser";
+inline constexpr StringView IkRigSolverStackTab = "IkRigEditor.SolverStack";
+inline constexpr StringView IkRigRetargetingTab = "IkRigEditor.Retargeting";
 
 // 명령 셋이다(부모는 공용 편집 셋).
 inline constexpr StringView IkRigEditorCommandSetName = "Strata.IkRigEditor";

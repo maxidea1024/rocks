@@ -77,6 +77,14 @@ public:
         return items_.Contains(item);
     }
 
+    bool IsSolverSelected(ObjectHandle solver) const noexcept {
+        return solvers_.Contains(solver);
+    }
+
+    bool IsChainSelected(Name chain) const noexcept {
+        return chains_.Contains(chain);
+    }
+
     // kind인 것의 이름을 고른 차례대로 준다. 할당에 실패하면 비어 있다.
     Array<Name> Names(IkRigItemKind kind) const noexcept;
     // kind인 설정을 고른 차례대로 준다.

@@ -34,9 +34,12 @@ class AssetEditorWindow;
 class EditorAssetSession;
 class EditorViewportModuleApi;
 class IkRigActions;
+class IkRigBoneSource;
+class IkRigChainPanel;
 class IkRigDetails;
 class IkRigEdits;
 class IkRigPreview;
+class IkRigSolverStack;
 class MessageLogListView;
 class PreviewSceneTab;
 class ShellExtensions;
@@ -112,6 +115,10 @@ public:
         return details_.Get();
     }
 
+    // Solver Stack과 IK Retargeting 탭의 내용이다. 만들다 실패한 창이면 null이다.
+    IkRigSolverStack* SolverStack() const noexcept;
+    IkRigChainPanel* Chains() const noexcept;
+
     // 툴바의 Reset과 자동 만들기 둘이다. 창을 프레임마다 맞추기 시작한다.
     Result<void> FillToolBar(ui::ToolBarBuilder& bar) noexcept;
     // 프레임 하나의 일이다. 타이머가 부른다.
@@ -124,6 +131,7 @@ private:
     Result<void> BuildMessages(const IkRigWindowArgs& args) noexcept;
     Result<void> BuildActions() noexcept;
     Result<void> BuildCommands(const IkRigWindowArgs& args) noexcept;
+    Result<void> BuildLists(const IkRigWindowArgs& args) noexcept;
     Result<void> BuildDocks(const IkRigWindowArgs& args) noexcept;
     Result<void> RegisterTabs(ui::DockManager& area) noexcept;
     Result<void> PlaceTabs(ui::DockManager& area) noexcept;
@@ -156,6 +164,9 @@ private:
     SharedPtr<IkRigPreview> preview_;
     SharedPtr<IkRigDetails> details_;
     SharedPtr<IkRigActions> actions_;
+    SharedPtr<IkRigBoneSource> bones_;
+    SharedPtr<IkRigSolverStack> solvers_;
+    SharedPtr<IkRigChainPanel> chains_;
     SharedPtr<MessageLogListView> messagesView_;
     AssetDetailsContent content_{};
     SharedPtr<ui::CommandList> commands_;

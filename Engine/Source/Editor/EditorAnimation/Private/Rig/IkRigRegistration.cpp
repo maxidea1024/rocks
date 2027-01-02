@@ -49,7 +49,7 @@ constexpr StringView MenuOwnerName = "EditorAnimation.IkRigEditor";
 constexpr StringView LodSection = "IkRigPreview";
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/IkRig");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 2;
+constexpr uint32 LayoutVersion = 3;
 
 // 메뉴는 고른 에셋을 다음 메뉴까지만 빌려 준다. 명령이 떠서 쥔다.
 struct CreateRequest {

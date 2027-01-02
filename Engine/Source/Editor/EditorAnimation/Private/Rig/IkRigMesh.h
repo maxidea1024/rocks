@@ -7,6 +7,7 @@
 #include <IkRig/IkHierarchy.h>
 #include <IkRigAnimation/SkeletonHierarchy.h>
 #include <Object/AssetId.h>
+#include <SkeletonView/SkeletonModel.h>
 
 namespace rocks {
 
@@ -26,7 +27,7 @@ namespace rocks::editor {
 class IkRigMesh final {
 public:
     explicit IkRigMesh(Allocator& allocator) noexcept
-        : bones_(allocator), input_(allocator), hierarchy_(allocator) {
+        : bones_(allocator), input_(allocator), hierarchy_(allocator), model_(allocator) {
     }
 
     // input_이 bones_를 가리킨다.
@@ -46,6 +47,11 @@ public:
         return hierarchy_;
     }
 
+    // 화면에 보일 본이다. 메시의 본만 있다. 솔버와 사슬이 쓸 수 없는 가상 본은 없다.
+    const SkeletonModel& Model() const noexcept {
+        return model_;
+    }
+
     // 메시의 스켈레톤 에셋이다. 대표 에셋이 아니면 빈 id다.
     AssetId SkeletonAsset() const noexcept {
         return skeleton_;
@@ -60,6 +66,7 @@ private:
     PoseSkeleton bones_;
     SkeletonHierarchy input_;
     IkHierarchy hierarchy_;
+    SkeletonModel model_;
     AssetId skeleton_{};
 };
 

@@ -75,6 +75,8 @@ struct AnimationTextCell {
     // 보이던 것과 다른 글만 온다. 받지 않으면 칸은 read의 글로 돌아간다.
     Delegate<void(StringView)> write{};
     Delegate<bool()> enabled{};
+    // 굵은 글로 보인다. 목록에서 줄의 이름이 되는 칸에 쓴다.
+    bool isBold = false;
 };
 
 // 체크 상자다. read가 비어 있는 값을 돌려주면 꺼진다.

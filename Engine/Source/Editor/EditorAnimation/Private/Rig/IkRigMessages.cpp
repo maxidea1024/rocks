@@ -16,9 +16,6 @@ namespace rocks::editor {
 
 namespace ik_rig_messages {
 
-constexpr TextLiteral DetailText =
-    Loc("IkRigEditor.Messages.Detail", "{Problem} ({Detail})",
-        {.note = "A problem of an IK rig and the setting, bone or goal that it is about."});
 constexpr TextLiteral FieldItemText = Loc("IkRigEditor.Messages.FieldItem", "{Field} {Number}",
                                           {.note = "An entry of a list setting, such as Bones 2."});
 constexpr TextLiteral GoalPlaceText = Loc("IkRigEditor.Messages.GoalPlace", "Goal {Number}");
@@ -77,12 +74,6 @@ Text Numbered(TextLiteral pattern, uint32 index) noexcept {
 }
 
 // detail이 있으면 괄호 안에 붙인다.
-Text WithDetail(Text problem, Text detail) noexcept {
-    return detail.IsEmpty()
-               ? Move(problem)
-               : Text::Format(DetailText, {{"Problem", Move(problem)}, {"Detail", Move(detail)}});
-}
-
 // "settings.goals"의 둘째 항목이면 "Goals 2"다. 칸이 없으면 빈 Text다.
 Result<Text> FieldOf(const IkRigIssue& issue, Allocator& allocator) noexcept {
     StringView field(issue.field);
@@ -213,7 +204,7 @@ Result<void> IkRigMessages::AddIssue(const IkRigIssue& issue, const IkRigSnapsho
         line.place = Numbered(ExcludedPlaceText, issue.item);
     }
 
-    line.text = WithDetail(IkRigIssueText(issue.kind), Move(detail.Value()));
+    line.text = IkRigProblemText(IkRigIssueText(issue.kind), Move(detail.Value()));
     return AddLine(Move(line), out);
 }
 
@@ -240,7 +231,7 @@ Result<void> IkRigMessages::AddBindIssue(const IkRigBindIssue& issue, const IkRi
         }
     }
 
-    line.text = WithDetail(IkBindIssueText(issue.issue), Move(detail));
+    line.text = IkRigProblemText(IkBindIssueText(issue.issue), Move(detail));
     return AddLine(Move(line), out);
 }
 

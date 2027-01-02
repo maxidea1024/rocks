@@ -58,6 +58,10 @@ public:
     Array<Name> goals;
     Array<Name> goalBones;
     Array<Name> chains;
+    // 사슬마다의 두 본과 목표다. chains와 수와 차례가 같다.
+    Array<Name> chainStartBones;
+    Array<Name> chainEndBones;
+    Array<Name> chainGoals;
     Array<Name> excludedBones;
     Name pelvisBone{};
     Name rootBone{};

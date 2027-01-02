@@ -39,8 +39,11 @@ Result<void> ReadRig(const IkRig& rig, IkRigSnapshot& out, Array<ObjectHandle>& 
     }
 
     for (const IkRigChain& chain : rig.chains) {
-        if (auto added = out.chains.TryPushBack(chain.name); !added) {
-            return added;
+        if (!out.chains.TryPushBack(chain.name) ||
+            !out.chainStartBones.TryPushBack(chain.startBone) ||
+            !out.chainEndBones.TryPushBack(chain.endBone) ||
+            !out.chainGoals.TryPushBack(chain.goal)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
@@ -113,8 +116,9 @@ Result<void> ReadLinks(const IkSolverLinkEditor& links, Span<const Name> goals,
 } // namespace ik_rig_snapshot
 
 IkRigSnapshot::IkRigSnapshot(Allocator& allocator) noexcept
-    : goals(allocator), goalBones(allocator), chains(allocator), excludedBones(allocator),
-      solvers(allocator), solverSlots(allocator) {
+    : goals(allocator), goalBones(allocator), chains(allocator), chainStartBones(allocator),
+      chainEndBones(allocator), chainGoals(allocator), excludedBones(allocator), solvers(allocator),
+      solverSlots(allocator) {
 }
 
 Result<void> IkRigSnapshot::Read(EditorPackageSet& packages, ObjectHandle rig) noexcept {

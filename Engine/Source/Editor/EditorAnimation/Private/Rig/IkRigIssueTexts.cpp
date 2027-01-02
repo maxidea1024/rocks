@@ -1,5 +1,6 @@
 #include "IkRigIssueTexts.h"
 
+#include <Core/Move.h>
 #include <Localization/Loc.h>
 
 namespace rocks::editor {
@@ -59,6 +60,10 @@ constexpr TextLiteral BoneNotInChainText =
     Loc("IkRigEditor.Bind.BoneNotInChain", "The solver does not move the bone.");
 constexpr TextLiteral GoalWithoutBoneText =
     Loc("IkRigEditor.Bind.GoalWithoutBone", "The bone of the goal is not in the preview mesh.");
+
+constexpr TextLiteral DetailText =
+    Loc("IkRigEditor.Messages.Detail", "{Problem} ({Detail})",
+        {.note = "A problem of an IK rig and the setting, bone or goal that it is about."});
 
 } // namespace ik_rig_issue_texts
 
@@ -133,6 +138,12 @@ Text IkBindIssueText(IkBindIssue issue) noexcept {
     }
 
     return Text();
+}
+
+Text IkRigProblemText(Text&& problem, Text&& detail) noexcept {
+    return detail.IsEmpty() ? Move(problem)
+                            : Text::Format(ik_rig_issue_texts::DetailText,
+                                           {{"Problem", Move(problem)}, {"Detail", Move(detail)}});
 }
 
 } // namespace rocks::editor

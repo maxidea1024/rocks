@@ -6,11 +6,14 @@
 
 #include "../EditorAnimationLog.h"
 #include "../SelfCheckAssets.h"
+#include "Chains/IkRigChainPanel.h"
 #include "IkRigActions.h"
+#include "IkRigBoneSource.h"
 #include "IkRigCommands.h"
 #include "IkRigDetails.h"
 #include "IkRigEdits.h"
 #include "Preview/IkRigPreview.h"
+#include "Solvers/IkRigSolverStack.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -37,15 +40,18 @@ namespace rocks::editor {
 
 namespace ik_rig_window {
 
-// 오른쪽 기둥의 몫, 그 기둥에서 Asset Browser의 몫, 가운데에서 Output Log의 몫이다. UE가 적은
-// 비율(0.8 : 0.2, 0.6 : 0.6, 0.6 : 0.2)이다.
+// 오른쪽 기둥의 몫, 그 뒤에 나눈 왼쪽 기둥의 몫, 오른쪽에서 Asset Browser의 몫, 가운데에서 Output
+// Log의 몫이다. UE가 적은 비율(0.2 : 0.8 : 0.2, 0.6 : 0.6, 0.6 : 0.2)이다.
 constexpr float DetailsShare = 0.2f;
+constexpr float SolverStackShare = 0.2f / 1.2f;
 constexpr float AssetBrowserShare = 0.5f;
 constexpr float OutputLogShare = 0.25f;
 // 까닭을 읽을 만큼 알림을 둔다(초).
 constexpr float FailureSeconds = 5.0f;
 constexpr TextLiteral ViewportText = Loc("IkRigEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral AssetBrowserText = Loc("IkRigEditor.Tab.AssetBrowser", "Asset Browser");
+constexpr TextLiteral SolverStackText = Loc("IkRigEditor.Tab.SolverStack", "Solver Stack");
+constexpr TextLiteral RetargetingText = Loc("IkRigEditor.Tab.Retargeting", "IK Retargeting");
 constexpr TextLiteral DetailsText = Loc("IkRigEditor.Tab.Details", "Details");
 constexpr TextLiteral OutputLogText = Loc("IkRigEditor.Tab.OutputLog", "IK Rig Output Log");
 constexpr TextLiteral NoMessagesText =
@@ -58,6 +64,10 @@ constexpr TextLiteral BusyText =
 constexpr ui::VectorImageKey AutoChainsIcon =
     ui::VectorImageKey::FromPath("IkRigEditor/AutoChains");
 constexpr ui::VectorImageKey AutoIkIcon = ui::VectorImageKey::FromPath("IkRigEditor/AutoIk");
+constexpr ui::VectorImageKey SolverStackIcon =
+    ui::VectorImageKey::FromPath("IkRigEditor/SolverStack");
+constexpr ui::VectorImageKey RetargetingIcon =
+    ui::VectorImageKey::FromPath("IkRigEditor/Retargeting");
 
 Text ReasonText(ErrorCode error) noexcept {
     return error == ErrorCode::PermissionDenied ? Text(ReadOnlyText)
@@ -115,6 +125,7 @@ Result<void> IkRigWindow::Build(const IkRigWindowArgs& args) noexcept {
     built = built ? BuildCommands(args) : Move(built);
     built = built ? preview_->Connect(commands_) : Move(built);
     built = built ? BuildAnimations(args) : Move(built);
+    built = built ? BuildLists(args) : Move(built);
     built = built ? BuildDocks(args) : Move(built);
     if (!built) {
         Release();
@@ -217,6 +228,27 @@ Result<void> IkRigWindow::BuildCommands(const IkRigWindowArgs& args) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> IkRigWindow::BuildLists(const IkRigWindowArgs& args) noexcept {
+    auto bones = SharedPtr<IkRigBoneSource>::TryMake(allocator_, allocator_);
+    auto solvers = SharedPtr<IkRigSolverStack>::TryMake(allocator_, allocator_);
+    auto chains = SharedPtr<IkRigChainPanel>::TryMake(allocator_, allocator_);
+    if (!bones || !solvers || !chains) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    bones_ = Move(bones.Value());
+    solvers_ = Move(solvers.Value());
+    chains_ = Move(chains.Value());
+    Result<void> ready =
+        solvers_->Initialize({.state = &state_, .edits = edits_.Get(), .shaper = shaper_});
+    return ready ? chains_->Initialize({.list = {.state = &state_,
+                                                 .edits = edits_.Get(),
+                                                 .bones = bones_,
+                                                 .shaper = shaper_,
+                                                 .platform = args.platform}})
+                 : Move(ready);
+}
+
 Result<void> IkRigWindow::BuildDocks(const IkRigWindowArgs& args) noexcept {
     auto made = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
     if (!made) {
@@ -249,6 +281,11 @@ Result<void> IkRigWindow::PlaceTabs(ui::DockManager& area) noexcept {
     ready = ready ? area.Dock(IkRigAssetBrowserTab, IkRigDetailsTab, ui::DockSide::Bottom,
                               AssetBrowserShare)
                   : Move(ready);
+    ready = ready ? area.Dock(IkRigRetargetingTab, IkRigAssetBrowserTab, ui::DockSide::Center)
+                  : Move(ready);
+    ready = ready ? area.ActivateTab(IkRigAssetBrowserTab) : Move(ready);
+    ready = ready ? area.DockAtEdge(IkRigSolverStackTab, ui::DockSide::Left, SolverStackShare)
+                  : Move(ready);
     return ready ? area.SetHideTabWell(IkRigViewportTab, true) : Move(ready);
 }
 
@@ -264,6 +301,16 @@ Result<void> IkRigWindow::RegisterTabs(ui::DockManager& area) noexcept {
     const Tab tabs[] = {
         {IkRigViewportTab, ViewportText, panel_icons::Viewport, preview_->Content(), {}},
         {IkRigAssetBrowserTab, AssetBrowserText, ui::icons::BrowseContent, animations_, {}},
+        {IkRigSolverStackTab,
+         SolverStackText,
+         SolverStackIcon,
+         SharedPtr<ui::Element>(solvers_),
+         {}},
+        {IkRigRetargetingTab,
+         RetargetingText,
+         RetargetingIcon,
+         SharedPtr<ui::Element>(chains_),
+         {}},
         {IkRigDetailsTab, DetailsText, panel_icons::Details, content_.element, content_.lease},
         {IkRigOutputLogTab,
          OutputLogText,
@@ -304,6 +351,14 @@ void IkRigWindow::Release() noexcept {
         messagesView_->SetSource(nullptr);
     }
 
+    if (solvers_) {
+        solvers_->Release();
+    }
+
+    if (chains_) {
+        chains_->Release();
+    }
+
     // 대리 문서를 보이던 화면을 rig로 돌린 뒤 내용을 놓는다.
     if (details_) {
         details_->Release();
@@ -321,6 +376,14 @@ void IkRigWindow::Release() noexcept {
     edits_.Reset();
     assets_ = nullptr;
     window_ = nullptr;
+}
+
+IkRigSolverStack* IkRigWindow::SolverStack() const noexcept {
+    return solvers_.Get();
+}
+
+IkRigChainPanel* IkRigWindow::Chains() const noexcept {
+    return chains_.Get();
 }
 
 Result<void> IkRigWindow::FillToolBar(ui::ToolBarBuilder& bar) noexcept {
@@ -370,6 +433,9 @@ void IkRigWindow::Update() noexcept {
     }
 
     (void)state_.Update();
+    bones_->Show(state_.Mesh());
+    solvers_->Update();
+    chains_->Update();
     UpdatePreview();
     details_->Update();
     messagesView_->Refresh();
@@ -406,9 +472,12 @@ void IkRigWindow::NotifyEditFailed(StringView title, ErrorCode error) noexcept {
 bool IkRigWindow::SelfCheck(const PanelSelfCheckContext&) noexcept {
     bool passed = true;
     ExpectSelfCheck(docks_->IsOpen(IkRigViewportTab) && docks_->IsOpen(IkRigOutputLogTab) &&
-                        docks_->IsOpen(IkRigDetailsTab) && docks_->IsOpen(IkRigAssetBrowserTab),
+                        docks_->IsOpen(IkRigDetailsTab) && docks_->IsOpen(IkRigAssetBrowserTab) &&
+                        docks_->IsOpen(IkRigSolverStackTab) && docks_->IsOpen(IkRigRetargetingTab),
                     "IK rig editor",
-                    "the Viewport, Output Log, Details and Asset Browser tabs are open", passed);
+                    "the Viewport, Output Log, Details, Asset Browser, Solver Stack and IK "
+                    "Retargeting tabs are open",
+                    passed);
     return passed;
 }
 

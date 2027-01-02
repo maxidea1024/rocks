@@ -51,6 +51,12 @@ Result<SharedPtr<const IkRigMesh>> IkRigMesh::Read(EditorPackageSet& packages, A
                 out.skeleton_ = owner.Value();
             }
 
+            if (auto shown =
+                    out.model_.Build({.meshBones = &value.bones, .names = registry.Names()});
+                !shown) {
+                return shown;
+            }
+
             return ReadObject<Skeleton>(
                 registry, access, skeleton, [&](const Skeleton& shared) noexcept {
                     SkeletonDiagnostic failure;

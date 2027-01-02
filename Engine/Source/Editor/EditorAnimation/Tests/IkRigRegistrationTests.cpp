@@ -5,6 +5,7 @@
 #include "../Private/Preview/AnimationSkeletonPreferences.h"
 #include "../Private/Rig/IkRigRegistration.h"
 #include "../Private/Rig/IkRigWindow.h"
+#include "../Private/Rig/Solvers/IkRigSolverStack.h"
 #include "AnimationEditorShellTestBench.h"
 #include "IkRigEditsTestBench.h"
 
@@ -18,6 +19,9 @@
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Lists/ListView.h>
+
+#include <Base/InitializerList.h>
 
 // IK Rig 편집기의 등록과 창의 시험이다(Docs/Design/IkRig 6.6·6.12절).
 namespace ik_rig_registration_tests_file {
@@ -104,6 +108,7 @@ TEST(EditorAnimation_IkRigWindow_FollowsTheSelectionAndStopsAfterRelease) {
     REQUIRE(content.docks && content.release.IsBound() && content.toolBarEnd);
     CHECK(content.docks->IsOpen(IkRigDetailsTab) && content.docks->IsOpen(IkRigOutputLogTab));
     CHECK(content.docks->IsOpen(IkRigViewportTab) && content.docks->IsOpen(IkRigAssetBrowserTab));
+    CHECK(content.docks->IsOpen(IkRigSolverStackTab) && content.docks->IsOpen(IkRigRetargetingTab));
     // viewport 모듈이 없으면 조명 설정 탭도 없다.
     CHECK(!content.docks->IsOpen(IkRigPreviewSceneTab));
     const SharedPtr<IkRigWindow> window = bench.registration.FindWindow(content.docks.Get());
@@ -115,6 +120,8 @@ TEST(EditorAnimation_IkRigWindow_FollowsTheSelectionAndStopsAfterRelease) {
     REQUIRE(window->State().Selection().SetSolvers(Span<const ObjectHandle>(&solver, 1)));
     window->Update();
     CHECK(bench.retargets == 1 && bench.shownObjects == 1);
+    REQUIRE(window->SolverStack() != nullptr && window->Chains() != nullptr);
+    CHECK(window->SolverStack()->List()->SelectedKeys().Size() == 1);
     REQUIRE(content.commands->Execute(IkRigAssetSettingsCommand));
     window->Update();
     CHECK(bench.retargets == 2 && bench.shownObjects == 0);

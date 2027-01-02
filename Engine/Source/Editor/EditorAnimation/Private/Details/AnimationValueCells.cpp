@@ -229,7 +229,10 @@ AnimationCells::ElementResult AnimationCells::MakeTextBox(Allocator& allocator,
         return ElementResult::Failure(!state ? state.Error() : box.Error());
     }
 
-    if (auto ready = box.Value()->Initialize({}, ui.fontSize); !ready) {
+    if (auto ready = box.Value()->Initialize(
+            {}, ui::FontStyle{.typeface = cell.isBold ? ui::Typeface::Bold : ui::Typeface::Regular,
+                              .size = ui.fontSize});
+        !ready) {
         return ElementResult::Failure(ready.Error());
     }
 
