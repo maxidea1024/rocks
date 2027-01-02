@@ -78,11 +78,11 @@ bool EncodeStage(uint32 stage, uint32 rootBytes, Array<uint8>& out) noexcept {
 }
 
 bool BuildComputeLibrary(const ComputeRegistry& types, Array<uint8>& out,
-                         Span<const uint8> computeCode, uint32 rootBytes) noexcept {
+                         Span<const uint8> computeCode) noexcept {
     Array<uint8> vertexLayout(TestAllocator());
     Array<uint8> computeLayout(TestAllocator());
     if (!EncodeStage(ShaderStageVertex, 0, vertexLayout) ||
-        !EncodeStage(ShaderStageCompute, rootBytes, computeLayout)) {
+        !EncodeStage(ShaderStageCompute, ComputeRootBytes, computeLayout)) {
         return false;
     }
 
@@ -127,10 +127,9 @@ ShaderSetDesc ComputeSetDesc(RecordingDevice& device, const ComputeRegistry& typ
 }
 
 Result<void> OpenComputeSet(ShaderSet& set, const ComputeRegistry& types,
-                            Span<const uint8> computeCode = ComputeBytes,
-                            uint32 rootBytes = ComputeRootBytes) noexcept {
+                            Span<const uint8> computeCode = ComputeBytes) noexcept {
     Array<uint8> bytes(TestAllocator());
-    if (!BuildComputeLibrary(types, bytes, computeCode, rootBytes)) {
+    if (!BuildComputeLibrary(types, bytes, computeCode)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -236,14 +235,16 @@ TEST(PipelineCache_ComputeHitsMissesAndRetire) {
         CHECK(cache.FindOrCreate(graphics).Error() == ErrorCode::InvalidArgument);
         CHECK(cache.Size() == 1 && set.LeaseCount() == 0);
 
-        // 장치가 거부한 선언(상수 크기 규칙 밖)은 파이프라인으로 세지 않고 lease도 놓는다.
+        // 장치가 거부한 것은 파이프라인으로 세지 않고 lease도 놓는다.
         constexpr uint8 RefusedBytes[] = {5, 5, 5, 5};
         ShaderSet refused(ComputeSetDesc(device, types));
-        REQUIRE(OpenComputeSet(refused, types, RefusedBytes, 20));
+        REQUIRE(OpenComputeSet(refused, types, RefusedBytes));
         ComputePipelineRequest invalid;
         invalid.set = &refused;
         invalid.computeEntry = refused.FindEntry(ComputeTestComputeName.hash).Value();
-        CHECK(cache.FindOrCreate(invalid).Error() == ErrorCode::InvalidArgument);
+        device.SetPipelineFailure(true);
+        CHECK(cache.FindOrCreate(invalid).Error() == ErrorCode::DependencyFailed);
+        device.SetPipelineFailure(false);
         CHECK(cache.Size() == 1 && cache.FailedCount() == 1 && refused.LeaseCount() == 0);
 
         cache.RetireSet(refused);
@@ -329,12 +330,13 @@ TEST(PipelineCache_ComputeWritesTheCreationLog) {
     CHECK(records[0].shaders[1][0] == '\0' && records[0].created && records[0].frame == 0);
     CHECK(records[0].blockedNanoseconds == records[0].driverNanoseconds);
 
-    // 장치가 거절한 선언이다(상수 크기 규칙 밖).
+    // 장치가 거절한 것도 적는다.
     constexpr uint8 RefusedBytes[] = {5, 5, 5, 5};
     ShaderSet refused(desc);
-    REQUIRE(OpenComputeSet(refused, types, RefusedBytes, 20));
+    REQUIRE(OpenComputeSet(refused, types, RefusedBytes));
     request.set = &refused;
     request.computeEntry = refused.FindEntry(ComputeTestComputeName.hash).Value();
+    device.SetPipelineFailure(true);
     CHECK(!cache.FindOrCreate(request));
     CHECK(log.Stats().Created() == 1 && log.Stats().failed == 1);
     cache.Clear();
