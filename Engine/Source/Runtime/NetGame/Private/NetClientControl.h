@@ -25,8 +25,9 @@ public:
 
     // 스텝 하나를 돌린다. 게임 코드가 돈다. inputs에는 서버에 보낼 이 스텝의 입력을 적는다. step의
     // flags, randomSeed, 입력은 여기서 채운다.
-    void Run(NetStepSubsystem& steps, const NetControlLayout& layout, const NetSchemaTable& schemas,
-             NetStepContext step, NetReferenceCodec& references, NetInputPieces& inputs) noexcept;
+    ROCKS_NETGAME_API void Run(NetStepSubsystem& steps, const NetControlLayout& layout,
+                               const NetSchemaTable& schemas, NetStepContext step,
+                               NetReferenceCodec& references, NetInputPieces& inputs) noexcept;
 
     // 지금 구성원의 스텝을 새 입력 없이 돌린다. recorded는 그 tick에 적어 둔 입력이고, null이면
     // 앞의 입력을 되풀이해(NetInputGroup::Advance) repeated에 적는다. 입력은 여기서 채우고 flags는
