@@ -164,6 +164,8 @@ public:
         RecordLimits limits;
         limits.archive.maxTotalBytes = 128 * 1024 * 1024;
         limits.archive.maxValueBytes = 64 * 1024 * 1024;
+        // 출력 목록이 한도까지 차면 그 뒤의 필드를 더할 때 버퍼를 다시 잡는 것까지 센다.
+        limits.archive.maxWork = 512 * 1024 * 1024;
         RecordBuilder builder(*allocator_, schema, version, limits);
         for (const RawField& field : fields_) {
             CHECK(builder.AddField(field.id, field.wire, field.payload.View()));
