@@ -92,8 +92,8 @@ enum class PolyteSceneOffsets : rocks::uint8 {
     Mixed,
     // 왼쪽 구는 거리로, 오른쪽 구는 인스턴스의 설정으로 꺼진다.
     Stopped,
-    // Stopped와 같이 끄지만 머티리얼(M_PolyteOffsetAlways)이 늘 민다. 왼쪽 구는 제자리에서는 화면
-    // 밖이고 밀려서 들어온다.
+    // Stopped와 같이 끄지만 머티리얼(M_PolyteOffsetAlways)이 늘 민다. 왼쪽 구는 제자리에서는 거의
+    // 화면 밖이고 밀려서 들어온다.
     Always
 };
 
