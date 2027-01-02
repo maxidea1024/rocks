@@ -13,6 +13,9 @@ internal sealed class CompileStoreSession
     // 항목의 뜻을 바꾸면 올린다. 전의 항목은 찾아지지 않는다.
     private const string KeyFormat = "rocks-compile-store-key 1";
 
+    // 모듈이 늘어도 다시 쓰는 판정의 key다(Docs/Design/BuildReuse 11.6절).
+    private const string ModuleKeyFormat = "rocks-compile-store-key 1 module-reuse 1";
+
     // 이만큼 잇따라 실패하면 이 빌드에서는 더 쓰지 않는다(빠진 드라이브, 가득 찬 디스크).
     internal const int MaximumErrorsInRow = 32;
 
@@ -47,11 +50,12 @@ internal sealed class CompileStoreSession
     // PCH 하나의 정체다: 1차 key에 드는 값과, PCH가 연 파일.
     private sealed record PchContext(string Digest, IReadOnlyList<DependencyEntry> Dependencies);
 
-    private sealed record Pending(NativeAction Action, string Key, IncludeState Includes, string StdOut, string StdErr);
+    private sealed record Pending(NativeAction Action, IReadOnlyList<string> Keys, IncludeState Includes, string StdOut, string StdErr);
 
     /// <summary>찾은 결과다. 경로는 이 작업 사본의 것이다.</summary>
     /// <param name="Dependencies">PCH가 연 파일까지 모두 든 의존 목록.</param>
-    public sealed record Found(StoreEntry Entry, string Path, IReadOnlyList<DependencyEntry> Dependencies, IncludeState Includes);
+    /// <param name="ByModules">모듈이 늘어도 다시 쓰는 판정으로만 찾은 것인가다.</param>
+    public sealed record Found(StoreEntry Entry, string Path, IReadOnlyList<DependencyEntry> Dependencies, IncludeState Includes, bool ByModules);
 
     private CompileStoreSession(CompileStoreSettings settings, NativeBuildRequest request, NativePlan plan, string toolchainKey, BuildInputs inputs,
         IncludeCheck includes, CompileStoreHooks? hooks)
@@ -105,35 +109,59 @@ internal sealed class CompileStoreSession
 
         return Attempt<Found?>(() =>
         {
-            if (KeyOf(action, out PchContext? pch) is not string key)
-            {
-                return null;
-            }
-
             CompileStoreMiss miss = CompileStoreMiss.Absent;
-            foreach ((string path, StoreEntry entry) in store.Candidates(key, Report.Damage))
+            foreach (bool byModules in Formats(action, settings.Mode == CompileStoreMode.Verify))
             {
-                DependencyEntry[] own = [.. entry.Dependencies.Select(dependency => dependency with { Path = workspace.Localize(dependency.Path) })];
-                if (!own.All(Current))
+                if (KeyOf(action, byModules, out PchContext? pch) is not string key)
                 {
-                    miss = miss == CompileStoreMiss.Include ? miss : CompileStoreMiss.Dependency;
-                    continue;
+                    return null;
                 }
 
-                DependencyEntry[] dependencies = entry.WithPch ? [.. own, .. pch?.Dependencies ?? []] : own;
-                IncludeState state = Map(entry.Includes, workspace.Localize);
-                if (includes.Difference(action, dependencies, state) is not null)
+                if (Match(action, key, byModules, pch, ref miss) is Found found)
                 {
-                    miss = CompileStoreMiss.Include;
-                    continue;
+                    return found;
                 }
-
-                return new(entry, path, dependencies, state);
             }
 
             Report.Miss(miss);
             return null;
         }, null);
+    }
+
+    // 쓰는 key의 형식이다. 참은 모듈이 늘어도 다시 쓰는 판정의 것이다. 그 판정을 켜기 전에는 견줄 때만 그것으로 찾는다 — 확인하지 않은 판정의 object를 주지 않는다.
+    // 넣을 때는 둘 다 쓴다. 다음에 견줄 빌드가 찾을 수 있게 한다.
+    private bool[] Formats(NativeAction action, bool both) => includes.Modules is not ModuleCheck modules || !modules.Covers(action) ? [false]
+        : modules.Mode == NativeModuleReuse.On ? [true] : both ? [false, true] : [false];
+
+    private Found? Match(NativeAction action, string key, bool byModules, PchContext? pch, ref CompileStoreMiss miss)
+    {
+        foreach ((string path, StoreEntry entry) in store.Candidates(key, Report.Damage))
+        {
+            DependencyEntry[] own = [.. entry.Dependencies.Select(dependency => dependency with { Path = workspace.Localize(dependency.Path) })];
+            if (byModules)
+            {
+                // 정의 헤더의 내용은 key와 매크로의 값이 본다. 의존 기록에는 이 작업 사본의 것을 적는다.
+                own = [.. own.Select(dependency => ModuleCheck.IsDefinitions(action, dependency.Path) ? dependency with { Hash = inputs.Content(dependency.Path) } : dependency)];
+            }
+
+            if (!own.All(Current))
+            {
+                miss = miss == CompileStoreMiss.Include ? miss : CompileStoreMiss.Dependency;
+                continue;
+            }
+
+            DependencyEntry[] dependencies = entry.WithPch ? [.. own, .. pch?.Dependencies ?? []] : own;
+            IncludeState state = Map(entry.Includes, workspace.Localize);
+            if (includes.Difference(action, dependencies, state) is not null || (byModules && includes.ModuleDifference(action, dependencies, state) is not null))
+            {
+                miss = CompileStoreMiss.Include;
+                continue;
+            }
+
+            return new(entry, path, dependencies, state, byModules);
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -193,9 +221,11 @@ internal sealed class CompileStoreSession
             return;
         }
 
-        if (Attempt(() => KeyOf(action, out _), null) is string key)
+        string[] keys = Attempt<string[]>(() => [.. Formats(action, true).Where(byModules => !byModules || state.Modules is not null)
+            .Select(byModules => KeyOf(action, byModules, out _)).OfType<string>()], []);
+        if (keys.Length != 0)
         {
-            pending.Enqueue(new(action, key, state, stdout, stderr));
+            pending.Enqueue(new(action, keys, state, stdout, stderr));
         }
     }
 
@@ -212,7 +242,7 @@ internal sealed class CompileStoreSession
             }
         }
 
-        Report.Same();
+        Report.Same(found.ByModules);
     }
 
     /// <summary>
@@ -344,37 +374,44 @@ internal sealed class CompileStoreSession
                 return false;
             }
 
-            if (store.AddBlob(index, output, inputs.Content(output)) is not StoredOutput added)
+            if (store.AddBlob(index, output, inputs.Content(output)) is not StoredOutput blob)
             {
                 return false;
             }
 
-            outputs.Add(added);
+            outputs.Add(blob);
         }
 
         DependencyEntry[] dependencies = [.. (withPch ? recorded.Except(pch!) : recorded)
             .Select(entry => entry with { Path = workspace.Normalize(entry.Path) }).OrderBy(entry => entry.Path, StringComparer.Ordinal)];
-        return store.AddEntry(new(item.Key, withPch, dependencies, Map(item.Includes, workspace.Normalize), outputs,
-            workspace.Normalize(item.StdOut), workspace.Normalize(item.StdErr)));
+        IncludeState state = Map(item.Includes, workspace.Normalize);
+        bool added = false;
+        foreach (string key in item.Keys)
+        {
+            added |= store.AddEntry(new(key, withPch, dependencies, state, outputs, workspace.Normalize(item.StdOut), workspace.Normalize(item.StdErr)));
+        }
+
+        return added;
     }
 
     /// <summary>
     /// 1차 key다: 지역 증분 key(<see cref="NativeAction.Key(string, BuildInputs)"/>)와 같은 값을 작업 사본의 경로를 바꾼 철자로 담는다. 정할 수 없으면
     /// null이고 그 액션은 저장소를 쓰지 않는다.
     /// </summary>
-    internal string? KeyOf(NativeAction action) => KeyOf(action, out _);
+    internal string? KeyOf(NativeAction action) => KeyOf(action, false, out _);
 
-    private string? KeyOf(NativeAction action, out PchContext? pch)
+    // modules면 다른 모듈의 API 매크로와 include 디렉터리를 담지 않는다(Docs/Design/BuildReuse 11.2절). PCH 액션에는 쓰지 않는다: 이 key가 PCH의 정체다.
+    private string? KeyOf(NativeAction action, bool modules, out PchContext? pch)
     {
         pch = null;
         // 출력 폴더의 이름은 생성 소스의 상대 경로와 생성 헤더의 디버그 정보에 남는다. 이름이 다르면 object도 다르다.
-        var tokens = new List<string> { KeyFormat, toolchainKey, workspace.Relative(workspace.Output), action.Kind, action.Id, action.Tool, "inputs" };
+        var tokens = new List<string> { modules ? ModuleKeyFormat : KeyFormat, toolchainKey, workspace.Relative(workspace.Output), action.Kind, action.Id, action.Tool, "inputs" };
         foreach (string input in action.Inputs)
         {
             tokens.Add(workspace.Normalize(input));
             if (!inputs.IsProduced(input))
             {
-                tokens.Add(inputs.Content(input));
+                tokens.Add(modules && ModuleCheck.IsDefinitions(action, input) ? includes.Modules!.Rest(action) : inputs.Content(input));
                 continue;
             }
 
@@ -397,12 +434,12 @@ internal sealed class CompileStoreSession
 
         // include 디렉터리는 순서까지 인자에 있다. 소스 옆처럼 인자에 없는 것도 있어 따로 적는다.
         tokens.Add("directories");
-        tokens.AddRange(action.HeaderDirectories.Select(workspace.Normalize));
+        tokens.AddRange((modules ? [] : action.HeaderDirectories).Select(workspace.Normalize));
         tokens.Add("identity");
         tokens.AddRange(action.Identity.Select(workspace.Normalize));
         tokens.Add("arguments");
         // 정의와 모듈이 준 인자에는 절대 경로가 없다(InputValidation이 거부한다). 남는 경로는 빌드가 넣은 include 폴더와 접두 매핑이다.
-        tokens.AddRange(action.Arguments.Select(workspace.Normalize));
+        tokens.AddRange((modules ? ModuleCheck.OtherArguments(action.Arguments) : action.Arguments).Select(workspace.Normalize));
         return Fingerprints.Strings(tokens);
     }
 
@@ -426,7 +463,7 @@ internal sealed class CompileStoreSession
     private PchContext? Context(NativeAction pch) => pchs.GetOrAdd(pch.Id, _ => new(() =>
     {
         IReadOnlyList<DependencyEntry>? dependencies = DependencyRecord.Read(pch.DependencyRecord!);
-        if (dependencies is null || KeyOf(pch, out PchContext? nested) is not string key || nested is not null)
+        if (dependencies is null || KeyOf(pch, false, out PchContext? nested) is not string key || nested is not null)
         {
             return null;
         }
@@ -444,7 +481,8 @@ internal sealed class CompileStoreSession
         Rivals = [.. state.Rivals.Select(change).Order(StringComparer.Ordinal)],
         Asked = new SortedDictionary<string, IReadOnlyList<string>>(state.Asked.ToDictionary(pair => pair.Key,
             pair => (IReadOnlyList<string>)[.. pair.Value.Select(change).Order(StringComparer.Ordinal)]), StringComparer.Ordinal),
-        Reason = state.Reason is null ? null : change(state.Reason)
+        Reason = state.Reason is null ? null : change(state.Reason),
+        Modules = state.Modules is null ? null : state.Modules with { Folders = [.. state.Modules.Folders.Select(change)] }
     };
 
     private static int IndexOf(NativeAction action, string output)
