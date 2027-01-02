@@ -34,7 +34,9 @@ public:
         : inputs_(inputs), branch_(inputs.skeleton.branches[branch]),
           material_(inputs.materials[branch]), rings_(rings), firstVertex_(part.firstVertex),
           vertices_(vertices), indices_(indices), normals_(normals),
-          generation_(static_cast<float>(TipGeneration(inputs.skeleton, branch_))) {
+          generation_(TipGeneration(inputs.skeleton, branch_)),
+          reach_(inputs.surface, material_, branch_, generation_,
+                 Interval<float>(rings[0].lengthFromRoot, rings[rings.Size() - 1].lengthFromRoot)) {
     }
 
     void Build(bool isCapped) noexcept {
@@ -88,7 +90,9 @@ private:
         }
 
         const float width = material_.uRange.Size();
-        vScale_ = material_.vScale * (width < NarrowestRange ? 1.0f : width);
+        const float ownScale = width < NarrowestRange ? 1.0f : width;
+        vScale_ =
+            material_.vScale * (material_.slice != nullptr ? material_.slice->vPerTurn : ownScale);
         vOffset_ = material_.vOffset;
     }
 
@@ -145,19 +149,21 @@ private:
         const Vec3 across = Cross(tangent, up_);
         const usize first = vertexCount_;
         const float thickest = inputs_.values.ThickestRadius();
+        reach_.OpenRing(ring.radius, ring.lengthFromRoot, ring.divisions);
+        const Vec2 baseUv(static_cast<float>(generation_) - 1.0f, (vOffset_ - along) * vScale_);
         for (uint32 division = 0; division <= ring.divisions; ++division) {
             const float around = static_cast<float>(division) / static_cast<float>(ring.divisions);
-            // 이음매의 두 정점은 꼭 같은 자리다.
-            const double turn =
-                seam_ + 2.0 * static_cast<double>(division % ring.divisions) / ring.divisions;
+            // 이음매의 두 정점은 꼭 같은 자리다. 높이도 첫 정점의 것을 쓴다.
+            const double placed = static_cast<double>(division % ring.divisions) / ring.divisions;
+            const double turn = seam_ + 2.0 * placed;
             const Vec3 outward = up_ * static_cast<float>(deterministic::CosPi(turn)) +
                                  across * static_cast<float>(deterministic::SinPi(turn));
             PlantTrunkVertex& vertex = vertices_[vertexCount_++];
-            vertex.position = ring.position + outward * ring.radius;
+            const float reach = reach_.At(turn * 0.5, 1.0f - static_cast<float>(placed), baseUv.y);
+            vertex.position = ring.position + outward * reach;
             // 삼각형에서 법선을 얻지 못할 때 쓴다.
             vertex.normal = ring.radius > 0.0f ? outward : tangent;
-            vertex.uvs[0] = Vec2(material_.uRange.Interpolate(1.0f - around) + generation_ - 1.0f,
-                                 (vOffset_ - along) * vScale_);
+            vertex.uvs[0] = Vec2(baseUv.x + material_.uRange.Interpolate(1.0f - around), baseUv.y);
             vertex.uvs[1] = Vec2(1.0f - around, 1.0f - along);
             vertex.uvs[2] = Vec2(ring.lengthFromRoot * MetersPerCentimeter,
                                  thickest > 0.0f ? ring.radius / thickest : 0.0f);
@@ -252,7 +258,8 @@ private:
     Span<uint32> indices_;
     // 정점마다 닿은 삼각형의 외적을 더한 것이다.
     Span<Vec3> normals_;
-    float generation_;
+    uint32 generation_;
+    PlantRingReach reach_;
     // 반 바퀴가 1이다.
     double seam_ = 0.0;
     float vScale_ = 1.0f;

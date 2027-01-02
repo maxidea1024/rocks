@@ -131,6 +131,9 @@ try
             case "host-tools":
                 HostToolsTests.Run(root, Pass);
                 break;
+            case "metadata-front-end":
+                await MetadataFrontEndTests.RunAsync(root, Pass);
+                break;
             case "step-records":
                 StepRecordTests.Run(root, Pass);
                 break;
@@ -190,6 +193,9 @@ try
             case "include-check":
                 await IncludeCheckTests.RunAsync(request, root, Pass);
                 break;
+            case "module-reuse":
+                await ModuleReuseTests.RunAsync(request, root, Pass);
+                break;
             case "publish":
                 await ExecutorCleanupTests.RunAsync(request, root);
                 Pass("action output publishing, cleanup and cancellation");
@@ -235,7 +241,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, workspace, compile-store, dynamic, module-table, modular, buildinfo, plan-reuse, ispc, plugins, ownership, action-order, record-checkpoints, include-check, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, workspace, compile-store, dynamic, module-table, modular, buildinfo, plan-reuse, ispc, plugins, ownership, action-order, record-checkpoints, include-check, module-reuse, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
         }
 
         if (!coreOnly)
@@ -250,6 +256,8 @@ try
     Pass("platform routing rejects unknown and mismatched targets");
 
     HostToolsTests.Run(root, Pass);
+
+    await MetadataFrontEndTests.RunAsync(root, Pass);
 
     DescriptorTests.Run(root, repository);
     Pass("project and plugin descriptors parse strictly and resolve plugins");
@@ -480,6 +488,7 @@ try
         await ActionOrderTests.RunAsync(request, root, Pass);
         await RecordCheckpointTests.RunAsync(request, root, Pass);
         await IncludeCheckTests.RunAsync(request, root, Pass);
+        await ModuleReuseTests.RunAsync(request, root, Pass);
         await TargetKindTests.RunAsync(request, root, repository, Pass);
         ModuleTypeTests.Run(request, Pass);
         EngineRuntimeModuleTests.Run(Pass);

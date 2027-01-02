@@ -279,9 +279,18 @@ TEST(PublishHlodData_ReadsWhatWasCommitted) {
     values.publishId = FirstPublish;
     REQUIRE(scene.AddGrid(values) && scene.AddCell(values, FirstCell));
     values.actors[0].key.bytes[0] = 7;
+    {
+        // 대신이 있는 자료는 그것을 담은 레벨도 가리킨다.
+        HlodLevelDraft draft(scene.GetAllocator());
+        REQUIRE(draft.Open(scene.Desc(), AssetId{}) && scene.Put(draft, FirstCell, 1));
+        auto level = draft.Save(scene.scene.lock, scene.target);
+        REQUIRE(level);
+        values.hlodLevel = level.Value();
+    }
+
     REQUIRE(scene.Commit(values));
     REQUIRE(ReadHlodData(scene.GetAllocator(), *scene.scene.set, scene.target, read));
-    CHECK(read.publishId == FirstPublish);
+    CHECK((read.publishId == FirstPublish && read.hlodLevel == values.hlodLevel));
     REQUIRE((read.grids.Size() == 1 && read.cells.Size() == 1 && read.actors.Size() == 1));
     CHECK(read.grids[0].sourceLoadingRange == LoadingRange);
     CHECK(read.cells[0].name.View() == "Cell");

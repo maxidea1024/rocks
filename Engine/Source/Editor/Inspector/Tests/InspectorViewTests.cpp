@@ -6,11 +6,13 @@
 #include <Platform/Memory.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/PropertyGrid/PropertyGridColumns.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Layout/Overlay.h>
 
 // Inspector 보기·다시 읽기 시험이다(Docs/Design/RocksStrata 29.5절 ST6b2c — 창 없이): 값 칸 다시
 // 보이기(다른 경로의 쓰기·Undo 뒤 새 값, 초점 칸·끌기 칸은 그대로, 격자가 버린 칸은 뺌), 보기의
@@ -40,6 +42,7 @@ constexpr StringView ModeRow = "InspectorProbeComponent/Behavior/mode";
 constexpr StringView NoteRow = "InspectorProbeComponent/Inspector Probe Component/note";
 // 값 열 비율 시험 값이다(World Settings 패널 — Docs/Design/RocksStrata 41.3절 2).
 constexpr float EvenValueRatio = 0.5f;
+constexpr Vec2 FocusTestViewSize{640, 900};
 constexpr uint32 RatioQuietNaNBits = 0x7fc00000u;
 
 FieldValue Int32Value(Allocator& allocator, int32 number) noexcept {
@@ -54,6 +57,25 @@ FieldValue StringValue(Allocator& allocator, StringView text) noexcept {
     value.kind = ValueKind::Utf8String;
     CHECK(value.string.TryAssign(text).IsOk());
     return value;
+}
+
+// element와 그 아래에서 처음 만나는 글자 상자다.
+ui::EditableTextBox* FindTextBoxUnder(ui::Element* element) noexcept {
+    if (element == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* box = ui::ElementCast<ui::EditableTextBox>(element); box != nullptr) {
+        return box;
+    }
+
+    for (usize index = 0; index < element->ChildCount(); ++index) {
+        if (auto* box = FindTextBoxUnder(element->ChildAt(index)); box != nullptr) {
+            return box;
+        }
+    }
+
+    return nullptr;
 }
 
 int32 ProbeSpeed(Fixture& fixture, ObjectHandle probe) noexcept {
@@ -266,6 +288,66 @@ TEST(InspectorView_RevisionDropsDeletedTargets) {
     REQUIRE(read.IsOk());
     CHECK(read.Value() == editor::InspectorValueState::Single);
     CHECK(value.signedInteger == 5);
+}
+
+// 초점을 가진 글자 상자는 다른 경로의 쓰기를 보이지 않고, 초점이 떠나면 지금 값을 보인다. 이
+// 다시 보이기는 쓰지 않는다.
+TEST(InspectorView_FocusedCellCatchesUpAfterFocusLeaves) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    Editors editors(fixture);
+    REQUIRE(editors.ready);
+    auto made = SharedPtr<InspectorView>::TryMake(fixture.allocator, fixture.allocator,
+                                                  editors.shaper, ui::Platform{});
+    REQUIRE(made);
+    InspectorView& view = *made.Value();
+    REQUIRE(view.Initialize({.editors = &editors.registry}));
+    const ObjectHandle one[] = {probe};
+    REQUIRE(view.SetTargets(fixture.Targets(one)));
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(overlay && overlay.Value()->TryAddChild(made.Value()));
+    ui::Application app(fixture.allocator);
+    app.SetRoot(overlay.Value());
+    const auto frame = [&app]() noexcept {
+        app.BeginFrame();
+        return app.UpdatePaintCache(ui::Geometry::Root(FocusTestViewSize, {}), 1).IsOk();
+    };
+    REQUIRE(frame());
+
+    InspectorSource other(fixture.allocator);
+    REQUIRE(other.SetTargets(fixture.Targets(one)));
+    const auto write = [&](StringView text) noexcept {
+        return other.Handle(other.FindKey(NoteRow))
+            .Set(StringValue(fixture.allocator, text))
+            .IsOk();
+    };
+    const auto note = [&view]() noexcept {
+        return FindTextBoxUnder(view.Grid()->RowElement(view.FindField(NoteRow).Key()));
+    };
+    REQUIRE(write("first"));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    ui::EditableTextBox* box = note();
+    REQUIRE(box != nullptr);
+    CHECK(box->Editor().GetText() == StringView("first"));
+
+    REQUIRE(app.SetFocus(0, box->Editor(), ui::FocusCause::Navigation));
+    REQUIRE(write("second"));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    REQUIRE(note() == box);
+    CHECK(box->Editor().GetText() == StringView("first"));
+
+    const usize undoCount = fixture.History().UndoCount();
+    REQUIRE(app.SetFocus(0, SharedPtr<ui::Element>{}));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    REQUIRE(note() == box);
+    CHECK(box->Editor().GetText() == StringView("second"));
+    CHECK(fixture.History().UndoCount() == undoCount);
+    app.Shutdown();
 }
 
 // 값 열 비율(41.3절 2): 기본은 격자 기본 비율, 준 값은 격자에 들어가고, 0 이하·1 이상·NaN은

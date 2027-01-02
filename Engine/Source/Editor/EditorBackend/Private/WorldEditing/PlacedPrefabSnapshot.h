@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Transactions/ImportPins.h"
+#include "SnapshotImports.h"
 #include "SnapshotParts.h"
 
 #include <Core/Containers/Array.h>
@@ -72,26 +73,14 @@ public:
     }
 
 private:
-    // 그래프 밖의 참조 대상이다.
-    struct Import {
-        ObjectHandle target{};
-        // 찍을 때의 타입이다(죽은 weak 대상이면 비었다).
-        TypeId type{};
-        // type의 가장 가까운 native 형식이다. 스크립트 클래스는 reload로 사라질 수 있다.
-        TypeId nativeType{};
-        bool strong = false;
-    };
-
     Result<void> CaptureParts(World& world, Span<const ObjectHandle> actors,
                               Array<ObjectHandle>& nodes) noexcept;
-    // 지금 살아 있는 대상만 남긴 import 목록과 그 타입이다.
-    Result<void> ResolveImports(World& world, Array<ObjectHandle>& targets,
-                                Array<TypeId>& types) const noexcept;
 
     Allocator& allocator_;
     Array<uint8> graph_;
     Array<uint8> nativeData_;
-    Array<Import> imports_;
+    // 그래프 밖의 참조 대상이다.
+    SnapshotImports imports_;
     // Actor마다 그래프 노드의 위치다.
     Array<uint32> rootNodes_;
     Array<ObjectHandle> hiddenActors_;

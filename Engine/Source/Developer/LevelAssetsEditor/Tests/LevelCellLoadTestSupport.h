@@ -123,6 +123,11 @@ struct CellSceneOptions {
     bool withNight = true;
     // 참이면 에셋 없는 셀의 Actor에 쿠킹 payload(CellPayload)를 싣는다.
     bool payload = false;
+    // 있으면 에셋 없는 셀의 Actor와, 늘 읽는 Actor 하나를 더해 그 Actor에 무엇을 둘지 정한다.
+    bool (*decorate)(DescriptorScene& scene, ObjectHandle actor) noexcept = nullptr;
+    // 있으면 레벨을 짓기 전에 부른다(prepareUser를 넘긴다).
+    bool (*prepare)(DescriptorScene& scene, void* user) noexcept = nullptr;
+    void* prepareUser = nullptr;
     uint32 streamedMaxInFlight = StreamedBulkMaxInFlight;
     // 0이 아니면 주 격자의 로드 범위(cm)다.
     int32 loadingRange = 0;
@@ -154,7 +159,9 @@ struct CellLoadScene {
     CellLoadScene(const char* name, const CellSceneOptions& options) noexcept
         : source(name), lit(source), cooked(source.env.allocator), rig(source.env),
           io(source.env.allocator), scheduler(source.env.allocator) {
-        ready = source.ready && Cook(options) && Start(options);
+        ready = source.ready &&
+                (options.prepare == nullptr || options.prepare(source, options.prepareUser)) &&
+                Cook(options) && Start(options);
     }
 
     ~CellLoadScene() {
@@ -213,6 +220,18 @@ struct CellLoadScene {
 
         if (options.payload && !AddPayload(source, bare, CellPayload)) {
             return false;
+        }
+
+        if (options.decorate != nullptr) {
+            const ObjectHandle always = PointActor<SaveActor>(source, BarePlace);
+            if (always.IsNull() ||
+                !Done(source.world->With<Actor>(always,
+                                                [](Actor& value) noexcept {
+                                                    return value.SetSpatiallyLoaded(false).IsOk();
+                                                })) ||
+                !options.decorate(source, bare) || !options.decorate(source, always)) {
+                return false;
+            }
         }
 
         if (!options.navigation.IsEmpty() &&

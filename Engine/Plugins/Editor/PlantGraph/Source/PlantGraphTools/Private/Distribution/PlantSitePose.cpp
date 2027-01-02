@@ -3,6 +3,7 @@
 
 #include <Core/Math/Interval.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Matrix4.h>
 
 namespace rocks::plant {
 
@@ -146,6 +147,16 @@ void OrientPlantSite(const PlantOrientationSettings& settings, const PlantBranch
                            math::DegreesToRadians(entry.angle.Interpolate(amount))),
                  pose);
     }
+}
+
+Quat RotationOfPlantSite(const PlantSite& site) noexcept {
+    const Vec3& z = site.aim;
+    const Vec3 y = PerpendicularTo(z, site.face);
+    const Vec3 x = Cross(y, z);
+    auto rotation = Quat::TryFromRotationMatrix(
+        Mat4::FromRows(Vec4(x.x, x.y, x.z, 0.0f), Vec4(y.x, y.y, y.z, 0.0f),
+                       Vec4(z.x, z.y, z.z, 0.0f), Vec4(0.0f, 0.0f, 0.0f, 1.0f)));
+    return rotation ? rotation.Value() : Quat::Identity();
 }
 
 bool UsesPlantLight(const PlantOrientationSettings& settings) noexcept {

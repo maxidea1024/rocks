@@ -49,7 +49,8 @@ class ROCKS_PLUME_API PlumeSystem final : public Asset {
 public:
     explicit PlumeSystem(Allocator& allocator) noexcept
         : emitters(allocator), userParameters(allocator), userParameterObjects(allocator),
-          portObjects(allocator), portLoadDependencies(allocator), parameterCollections(allocator)
+          parameterCollectionOverrides(allocator), portObjects(allocator),
+          portLoadDependencies(allocator), parameterCollections(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           graph(allocator), graphLayout(allocator), portDefaults(allocator),
@@ -63,6 +64,12 @@ public:
     ROCKS_PROPERTY() ObjectRef<PlumeScript> systemUpdate;
     ROCKS_PROPERTY() Array<PlumeStoredParameter> userParameters;
     ROCKS_PROPERTY() ObjectRefArray<Object> userParameterObjects;
+    // 시스템 override 매개변수 컬렉션 인스턴스다(UE ParameterCollectionOverrides —
+    // Docs/Design/Plume/ 12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.5절).
+    // 시스템이 읽는 컬렉션마다 많아야 하나이고, World는 그 인스턴스 자산의 World 사본을
+    // 묶는다(PUD535). 읽지 않는 컬렉션의 것·빈 원소는 Warning 뒤
+    // 건너뛴다(PlumeCheckCollectionOverrides). 인스턴스 자산은 Hard 의존이다.
+    ROCKS_PROPERTY() ObjectRefArray<PlumeParameterCollectionInstance> parameterCollectionOverrides;
     // 비면 프로젝트 기본 프로필이다.
     ROCKS_PROPERTY() ObjectRef<PlumeScaleProfile> scaleProfile;
     // 있으면 이미터 경계 계산을 끈다.

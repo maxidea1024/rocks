@@ -311,7 +311,7 @@ internal static class ShaderParameterGenerator
         string unit = string.Concat(options.Inputs.Select(input => $"#include \"{input.Path.Replace('\\', '/')}\"\n"));
         recorder.Mark("ast");
         List<string> astArguments = [.. baseArguments, .. clangCl ? new[] { "/clang:-Xclang", "/clang:-ast-dump=json" } : ["-Xclang", "-ast-dump=json"], "-"];
-        ProcessResult ast = await ClangInvocation.RunAsync(new(compiler, astArguments, root, environment, CompilerDriver.ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2),
+        ProcessResult ast = await ClangInvocation.RunAsync(new(compiler, astArguments, root, environment, CompilerDriver.ValidateGeneratedCode(unit),
             CompactUtf8Output: true), clangCl);
         if (ast.ExitCode != 0 || ast.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
         {
@@ -443,7 +443,7 @@ internal static class ShaderParameterGenerator
         for (int index = 0; index < options.Inputs.Count; ++index)
         {
             ModuleInput input = options.Inputs[index];
-            if (!File.Exists(input.Path) || !input.Include.EndsWith(".h", StringComparison.Ordinal))
+            if (!PathProbe.IsFile(input.Path) || !input.Include.EndsWith(".h", StringComparison.Ordinal))
             {
                 throw new MetadataException($"input header not found or not a .h spelling: {input.Path}", "RMC1000", "Pass existing .h headers.");
             }
@@ -730,7 +730,7 @@ internal static class ShaderParameterGenerator
             .. clangCl ? new[] { "/w", "/clang:-Xclang", "/clang:-ast-dump=json", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter }
                        : ["-w", "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter], "-"];
         ProcessResult probed = await ClangInvocation.RunAsync(new(compiler, probeArguments, root, environment,
-            CompilerDriver.ValidateGeneratedCode(unit + "#include <Base/Compiler.h>\n" + lines), TimeSpan.FromMinutes(2)), clangCl);
+            CompilerDriver.ValidateGeneratedCode(unit + "#include <Base/Compiler.h>\n" + lines)), clangCl);
         Dictionary<int, string>? answers = probed.ExitCode == 0 ? CanonicalTypeProbe.Read(probed.StdOut) : null;
         if (answers is null)
         {
@@ -1387,7 +1387,7 @@ internal static class ShaderParameterGenerator
         // 이번 실행이 내지 않은 낡은 생성물(지운 구조체·헤더)을 지운다. 출력 루트는 이 모드 전용이다.
         foreach (string directory in new[] { IncludeDirectoryName, ShadersDirectoryName }.Select(name => Path.Combine(options.OutputRoot, name)))
         {
-            if (!Directory.Exists(directory))
+            if (!PathProbe.IsDirectory(directory))
             {
                 continue;
             }
@@ -1404,7 +1404,7 @@ internal static class ShaderParameterGenerator
 
     private static void WriteIfChanged(string path, byte[] bytes)
     {
-        if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+        if (PathProbe.IsFile(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
         {
             return;
         }

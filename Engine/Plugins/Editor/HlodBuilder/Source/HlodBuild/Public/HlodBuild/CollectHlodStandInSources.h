@@ -13,8 +13,9 @@ namespace rocks {
 class HlodSourceTable;
 
 // 앞 단계의 대신(HlodActor)을 다음 단계의 소스로 바꿔 out 뒤에 더한다(Docs/Design/Hlod 3.3절).
-// context.world는 대신이 있는 HlodLevelDraft의 World이고 Settle된 것이어야 한다. 소스의 차례는
-// actors의 차례와 Component 이름을 따른다. Component가 없는 대신은 소스를 내지 않는다.
+// context.world는 대신이 있는 HlodLevelDraft의 World이고 Settle된 것이어야 한다. 더한
+// 소스는 0단계처럼 Actor의 ID와 Component 이름 차례다(actors의 차례와 무관하다). Component가 없는
+// 대신은 소스를 내지 않는다.
 //
 // 0단계와 달리 숨김과 includeInHlod를 보지 않는다. 대신은 늘 숨겨 저장하고, 모두 소스가 된다.
 //

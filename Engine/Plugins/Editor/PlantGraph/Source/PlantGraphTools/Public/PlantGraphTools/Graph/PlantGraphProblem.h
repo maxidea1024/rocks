@@ -4,6 +4,7 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <PlantGraphTools/Surface/PlantBarkLayout.h>
 #include <PlantGraphTools/Skeleton/PlantSkeletonFault.h>
 
 // 식물 그래프를 계산할 수 없는 까닭과 경고다(Docs/Design/Foliage 15.5절).
@@ -48,7 +49,25 @@ enum class PlantGraphProblemKind : uint8 {
     // 경고: 간격을 지키며 놓을 자리가 없어 씨앗이 모자란다. count가 모자란 수다.
     FewerSeeds,
     // 경고: 팔레트에 놓을 메시가 없어 아무것도 놓지 않았다.
-    EmptyPalette
+    EmptyPalette,
+    // 노드가 쓰는 줄기 단면이나 높이 그림을 읽을 수 없다.
+    BadSurface,
+    // 경고: 높이 그림에 sRGB가 켜져 있다. 값은 적힌 그대로 쓴다.
+    SrgbHeights,
+    // 나무껍질 시트를 놓을 수 없다: 띠가 없다, 빈 띠다, 한 띠에 같은 채널이 둘이다, 이름이 빈
+    // Custom이다, 띠가 너무 좁다, 띠들이 시트보다 넓다. 띠의 것이면 count가 1부터 센 띠의 번호다.
+    BarkNoStrips,
+    BarkEmptyStrip,
+    BarkRepeatedChannel,
+    BarkUnnamedChannel,
+    BarkTooNarrow,
+    BarkTooWide,
+    // 경고: 한 띠의 그림들이 비율이 다르다. count가 띠의 번호다.
+    BarkMixedShapes,
+    // 경고: 시트를 쓰는 Mesh Builder에 시트를 잇지 않았다.
+    MissingBarkSheet,
+    // 경고: 시트에 그 번호의 띠가 없다. count가 머티리얼 항목의 번호다.
+    MissingBarkStrip
 };
 
 struct PlantGraphProblem {
@@ -59,19 +78,35 @@ struct PlantGraphProblem {
     Guid graph{};
     // BrokenResult와 TooLarge가 어긴 규칙이다.
     PlantSkeletonFault fault = PlantSkeletonFault::None;
-    // BadSettings와 BadMesh의 까닭이다.
+    // BadSettings, BadMesh, BadSurface의 까닭이다.
     ErrorCode error = ErrorCode::None;
-    // FewerSeeds의 모자란 수다.
+    // FewerSeeds의 모자란 수나 띠의 번호다. BadSurface와 SrgbHeights는 띠의 그림일 때만 적는다.
     uint32 count = 0;
 
     // 결과는 나오는 문제인지다.
     bool IsWarning() const noexcept {
-        return kind == PlantGraphProblemKind::FewerSeeds ||
-               kind == PlantGraphProblemKind::EmptyPalette;
+        switch (kind) {
+        case PlantGraphProblemKind::FewerSeeds:
+        case PlantGraphProblemKind::EmptyPalette:
+        case PlantGraphProblemKind::SrgbHeights:
+        case PlantGraphProblemKind::BarkMixedShapes:
+        case PlantGraphProblemKind::MissingBarkSheet:
+        case PlantGraphProblemKind::MissingBarkStrip:
+            return true;
+        default:
+            return false;
+        }
     }
 };
 
 // kind를 사람에게 보이는 영어 문구다. None이면 빈 글이다. 정적 data다.
 ROCKS_PLANTGRAPHTOOLS_API StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept;
+
+// PlantGraphProblem::count가 번호일 때 그것이 세는 것의 영어 이름이다("strip"). 번호가 아니면 빈
+// 글이다. 정적 data다.
+ROCKS_PLANTGRAPHTOOLS_API StringView PlantGraphProblemCounts(PlantGraphProblemKind kind) noexcept;
+
+// 시트를 놓을 수 없는 까닭의 문제다. None이면 None이다.
+ROCKS_PLANTGRAPHTOOLS_API PlantGraphProblemKind ProblemOfPlantBark(PlantBarkFault fault) noexcept;
 
 } // namespace rocks::plant

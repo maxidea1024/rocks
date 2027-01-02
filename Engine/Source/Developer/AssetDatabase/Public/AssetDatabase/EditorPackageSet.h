@@ -1396,7 +1396,13 @@ private:
     Result<void> WriteAndReplace(EditorPackageInfo& info, SavePlan& plan,
                                  Array<EditorWarning>* warnings, AssetDiagnostic& diagnostic,
                                  const DuplicateWrite* duplicate = nullptr) noexcept;
-    // target의 폴더에 남은 임시 파일을 지운다. 이 집합이 이미 정리한 폴더면 아무것도 하지 않는다.
+    // target의 폴더를 정리한 것으로 적는다. 참이면 이번에 처음이라 교체한 뒤 DeleteOrphans를
+    // 부르고, 그 전에 실패하면 ForgetCleanedFolder를 부른다. 적는 할당이 교체 뒤에 실패하지 않도록
+    // 교체 전에 부른다. 오류: 할당 실패(적지 않았다).
+    Result<bool> BeginFolderCleanup(StringView target) noexcept;
+    // path가 있는 폴더를 잊는다. 다음 저장이 다시 정리한다.
+    void ForgetCleanedFolder(StringView path) noexcept;
+    // target의 폴더에 남은 임시 파일을 지운다. 지우지 못하면 경고하고 그 폴더를 잊는다.
     void DeleteOrphans(AssetId id, StringView target, Array<EditorWarning>* warnings) noexcept;
     // 쓰다 만 임시 파일을 지운다. 지우지 못하면 다음 저장이 그 폴더를 다시 정리한다.
     void DiscardTemporary(StringView temp) noexcept;

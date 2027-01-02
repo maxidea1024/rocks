@@ -95,9 +95,9 @@ public static class ModuleDefinitions
 /// 변형 디렉터리다. UseArguments는 소비 번역 단위의 물리 인자(PCH 바이너리 사용), LogicalArguments는 논리 명령의 인자(PCH 앞부분·PCH
 /// 헤더·추가 정의 헤더의 강제 include), LogicalFiles는 그 헤더들, ConsumerInputs는 소비 action의 key에 드는 입력이다.
 /// </summary>
-/// Check는 공유 PCH의 사용 검사다(소비 번역 단위를 실행하기 직전에 한 번 계산한다 — 위반이면 오류 문구).
+/// Extra는 PCH 뒤에 강제 include하는 추가 정의 헤더다(없으면 null). Check는 공유 PCH의 사용 검사다(소비 번역 단위를 실행하기 직전에 한 번 계산한다 — 위반이면 오류 문구).
 internal sealed record PchPlan(NativeAction Action, IReadOnlyList<PlannedFile> Files, string Directory, string[] UseArguments,
-    string[] LogicalArguments, string[] LogicalFiles, string[] ConsumerInputs, Lazy<string?>? Check = null);
+    string[] LogicalArguments, string[] LogicalFiles, string[] ConsumerInputs, Lazy<string?>? Check = null, string? Extra = null);
 
 /// <summary>
 /// PCH action을 만든다(Docs/Design/UnityBuildPch.ko.md 8절).
@@ -139,7 +139,7 @@ internal static class PchBuild
             }
 
             string header = absolute(spelling);
-            if (!File.Exists(header))
+            if (!PathProbe.IsFile(header))
             {
                 throw new FileNotFoundException($"Module {module.Name}: PrivatePchHeader does not exist.", header);
             }
@@ -190,7 +190,7 @@ internal static class PchBuild
         string[] extra = defines.Where(define => !sharedNames.ContainsKey(define.Split('=')[0])).ToArray();
         string headerSpelling = provider.SharedPchHeader!.Replace('\\', '/');
         string? sharedHeader = provider.PublicIncludeDirectories.Select(absolute).Select(directory => Path.Combine(directory, headerSpelling))
-            .FirstOrDefault(File.Exists);
+            .FirstOrDefault(PathProbe.IsFile);
         if (sharedHeader is null)
         {
             throw new FileNotFoundException($"Module {provider.Name}: SharedPchHeader '{headerSpelling}' was not found in its public include directories.");
@@ -298,7 +298,7 @@ internal static class PchBuild
             DependencyRecord: record);
         string[] logicalFiles = new[] { prefix, header, extra }.OfType<string>().ToArray();
         return new(action, files, directory, use, [.. Forced(prefix), .. Forced(header), .. Forced(extra)], logicalFiles,
-            new[] { pch, prefix, extra }.OfType<string>().ToArray());
+            new[] { pch, prefix, extra }.OfType<string>().ToArray(), Extra: extra);
     }
 }
 
@@ -331,7 +331,7 @@ internal static class AdaptiveUnity
             if (headersByName is null)
             {
                 headersByName = new(NativeToolchains.PathComparer);
-                foreach (string directory in moduleDirectories.Distinct(NativeToolchains.PathComparer).Where(Directory.Exists))
+                foreach (string directory in moduleDirectories.Distinct(NativeToolchains.PathComparer).Where(PathProbe.IsDirectory))
                 {
                     foreach (string header in Fingerprints.TreeFiles(directory, true, output, root))
                     {
@@ -425,7 +425,7 @@ internal static class SharedPchChecks
         }
 
         var failures = new List<string>();
-        string[] headers = closure.Select(entry => entry.Path).Where(File.Exists).ToArray();
+        string[] headers = closure.Select(entry => entry.Path).Where(PathProbe.IsFile).ToArray();
         foreach (string header in headers)
         {
             foreach (string directory in providerIncludes)
@@ -444,7 +444,7 @@ internal static class SharedPchChecks
                     }
 
                     string candidate = Path.Combine(earlier, spelling);
-                    if (File.Exists(candidate) && !NativeToolchains.PathComparer.Equals(Path.GetFullPath(candidate), header))
+                    if (PathProbe.IsFile(candidate) && !NativeToolchains.PathComparer.Equals(Path.GetFullPath(candidate), header))
                     {
                         failures.Add($"Module {consumer} cannot use the shared PCH of {provider}: '{spelling.Replace('\\', '/')}' resolves to {candidate} " +
                             $"before the PCH's {header}. Remove or rename the shadowing header, or set PchUsage = PchUsage.Off for the module.");

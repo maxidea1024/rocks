@@ -2,6 +2,7 @@
 
 #include "ActiveHlodConverters.h"
 
+#include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Core/Text/StringView.h>
 #include <Hlod/HlodActor.generated.h>
@@ -152,6 +153,7 @@ Result<void> CollectHlodStandInSources(const HlodSourceContext& context,
                                        Span<const ObjectHandle> actors,
                                        const HlodSourceTable& table, Array<HlodSource>& out,
                                        Array<HlodMissingSource>& missing) noexcept {
+    const usize first = out.Size();
     StandInCollector collector(context, table, out, missing);
     for (const ObjectHandle actor : actors) {
         if (auto added = collector.Add(actor); !added) {
@@ -159,6 +161,13 @@ Result<void> CollectHlodStandInSources(const HlodSourceContext& context,
         }
     }
 
+    // actors는 셀 차례라 Actor의 ID 차례가 아니다. 빌더는 0단계와 같은 차례를 받는다.
+    algo::Sort(out.View().Slice(first, out.Size() - first), [](const HlodSource& left,
+                                                               const HlodSource& right) noexcept {
+        return left.actor == right.actor
+                   ? StringView::CompareBytes(left.component.View(), right.component.View()) < 0
+                   : GuidLess(left.actor, right.actor);
+    });
     return Result<void>::Success();
 }
 

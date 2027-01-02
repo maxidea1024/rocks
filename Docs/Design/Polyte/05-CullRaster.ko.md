@@ -236,7 +236,7 @@ voxel을 가진 메시가 있으면 view마다 칸을 하나 더하고 마지막
 
 **후보.** `Renderer::BuildShadows`가 그림자 view마다 고른 시전 물체를 둘로 나눈다. Polyte로 그릴 수 있는 행은 GPU Scene 행을 `ShadowFrame::polyteCasters`에 모으고(인스턴스 묶음은 광원의 chunk 판정이 고른 인스턴스마다 하나), 나머지는 지금처럼 묶음을 만든다. 정적 몫과 움직임 몫의 차례도 같다. 화면에 보이지 않고 그림자만 드리우는 물체도 Polyte로 그린다.
 
-그림자는 그것을 보는 view 가운데 Polyte를 그리는 것(Deferred)이 있을 때만 Polyte를 쓴다(PYD37). 방향광의 단과 voxel 태양 그림자는 자기 view 하나를 보고, spot과 point와 물체별 그림자는 묶음의 모든 view를 본다. Forward+ view만 있으면 표면이 대체 메시이므로 그림자도 대체 메시여야 한다.
+그림자는 그것을 보는 view 가운데 Polyte를 그리는 것(Deferred)이 있을 때만 Polyte를 쓴다(PYD37). 방향광의 단과 voxel 태양 그림자는 자기 view 하나를 보고, spot과 point와 물체별 그림자는 묶음의 모든 view를 본다. Forward+ view만 있으면 표면이 대체 메시이므로 그림자도 대체 메시여야 한다. 반사 캡처의 면도 화면과 같은 쪽을 그린다(PYD96).
 
 `RenderInstanceCastShadowTwoSided`인 물체는 후보에 `PolyteDrawsTwoSided`를 붙인다. 그러면 섹션이 단면이어도 PS가 뒷면을 버리지 않는다.
 

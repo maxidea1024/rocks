@@ -28,7 +28,7 @@ Result<void> PlantGraphPlan::Build(const PlantGraphNodeRegistry& nodes, ObjectRe
                                    const ObjectAccessContext& access,
                                    const nodegraph::GraphDocument& document,
                                    Span<const Guid> targets, Array<PlantGraphProblem>& problems,
-                                   PlantMeshSource* meshes) noexcept {
+                                   PlantMeshSource* meshes, PlantSurfaceSource* surfaces) noexcept {
     steps_.Clear();
     targets_.Clear();
     Array<PlantGraphProblem> found(allocator_);
@@ -43,8 +43,8 @@ Result<void> PlantGraphPlan::Build(const PlantGraphNodeRegistry& nodes, ObjectRe
         return opened;
     }
 
-    PlantPlanBuilder builder(
-        {allocator_, nodes, objects, access, opener.Opened(), opener.Owners(), found, meshes});
+    PlantPlanBuilder builder({allocator_, nodes, objects, access, opener.Opened(), opener.Owners(),
+                              found, meshes, surfaces});
     auto built = builder.Run(opener.Targets(), steps_, targets_);
     if (built && found.IsEmpty()) {
         return built;

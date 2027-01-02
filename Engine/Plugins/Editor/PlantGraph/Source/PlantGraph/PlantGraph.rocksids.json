@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::PlantGraph::barkSheets",
+      "id": "13a5bf0379cd44ab8a376e4cc12511d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlantGraph::document",
       "id": "e553d4b9891c437d9b13fba86ce7ac9d",
       "aliases": [],
@@ -10,8 +17,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlantGraph::exports",
+      "id": "0b563d42b76149288bc156f99252a8ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlantGraph::layout",
       "id": "895170a3363f4cb2b293944e64247005",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlantProfile::radii",
+      "id": "99b47dd2a334405a80eaca7d788e4408",
       "aliases": [],
       "retired": false
     },
@@ -164,6 +185,146 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantBakedTexture::name",
+      "id": "074d48a1fdad4b06b6111fe43a366358",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBakedTexture::texture",
+      "id": "dc24740554b14969858635b7989d424f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::fingerprint",
+      "id": "89bed30e233a4b97af3a857f1caa83b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::graph",
+      "id": "eaa0754656834723984e2fbcb77c5611",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::material",
+      "id": "328a9bbb2bf24f6992fb8429980f8daf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::node",
+      "id": "9bf7315e99094a02b29b1821f3c4501d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::textures",
+      "id": "ab2921fe71b34a7aab94d1f9b3f74b47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::assetName",
+      "id": "841485337d0046bea75d5c6ff58f46c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::folder",
+      "id": "b16f6a1bb5d0463398bcf0188a899226",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::material",
+      "id": "4d6689f88f15400ebb7d5626ca1c87b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::resolution",
+      "id": "853868b36ea445a99c846d566be1fb59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::strips",
+      "id": "97424c7d4abe46cf9e93beaf10ecc2ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::padding",
+      "id": "4607d8ff7b4449059ad6d1e95ea87d2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::textures",
+      "id": "cdb460edf9ff4790907498c86b0da29d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::tilesAlong",
+      "id": "db717998add441e1a594564ea5b5a13b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::tilesAround",
+      "id": "227dd8186f424246879ec6c6d06085fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::width",
+      "id": "19f093d8f9de47ceaff0ab5b5ca12775",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkTexture::channel",
+      "id": "cdda77ee77534a6ea6fa0eb5e352c757",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkTexture::customName",
+      "id": "ae8a377918e04501a08b38bae103a7ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkTexture::texture",
+      "id": "32772218bc9c422ea20e09f1b7486a1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantBifurcationNodeSettings::isOnBranches",
       "id": "6edd12174597469792b442bb38cd84bd",
       "aliases": [],
@@ -236,6 +397,13 @@
       "kind": "field",
       "name": "rocks::plant::PlantBifurcationSettings::splitChance",
       "id": "c628f766d9d74812bc67a1e7a7f69b16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBoneReductionSettings::strength",
+      "id": "4a0fc359364543ee8de1428c1ca97d77",
       "aliases": [],
       "retired": false
     },
@@ -493,6 +661,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::lastGeneration",
+      "id": "d11f03c604bb4bccb02365db5dfd4667",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::midpoint",
+      "id": "3a87053d54154be4b2f419ccd93e0aa6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::source",
+      "id": "579c7c319df14f7faf629e368cbc65a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::strength",
+      "id": "bd3f92526a59433bbf6716d399f54f60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::texture",
+      "id": "b39b67bcc7054869b25fe99096719122",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::uvScale",
+      "id": "c58f60267ccf4bf3b44015ba0c92ceee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantDistributionSettings::conditions",
       "id": "2ee8db790eb342c1b0e061db76f4093d",
       "aliases": [],
@@ -530,6 +740,125 @@
       "kind": "field",
       "name": "rocks::plant::PlantDistributionSettings::randomSeed",
       "id": "e3a6556353ea4f44859dd72cfceb710a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::collision",
+      "id": "50e71331e7a84c298edb7d471c945845",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::fingerprint",
+      "id": "2942f97b53e14a90a3972734071b00a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::mesh",
+      "id": "d23b0a7644c24837b904f9ff408cb7ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::node",
+      "id": "77dc909dc7d144a599e17d9d5242b0a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::physics",
+      "id": "aba786028eec43e0b298f5791a9891ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::skeleton",
+      "id": "08b44e9452344cbda2b6880a76cd41a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::slots",
+      "id": "f164b16f28b7442ea7712c068ce3991b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::assetName",
+      "id": "4d82ae3c14a641dc8efe3df2f1e57a9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::collision",
+      "id": "95f62d2d2b644506b8354b56131eb3bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::createAssembly",
+      "id": "88f57b81d8f24e86b06da8b64315293a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::existingAsset",
+      "id": "bf7ee4154af64e64bad16a5a8c1068e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::exportFoliage",
+      "id": "498c3a3b39904877a12d7e0535532e4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::folder",
+      "id": "f224fa97e949463db242cf9174e4fc15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::meshType",
+      "id": "9d975a5852164b71899916407ae7e018",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::shapePreservation",
+      "id": "397ec19b589a417bbfe63b393eac3db7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportedSlot::material",
+      "id": "bfe2e140ce074fc0870a7ac6b4140a7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportedSlot::name",
+      "id": "0a84eb2d965b46ac85c5559424715d48",
       "aliases": [],
       "retired": false
     },
@@ -614,6 +943,48 @@
       "kind": "field",
       "name": "rocks::plant::PlantFoliageSettings::startScale",
       "id": "bb892e2660b44a46b664c8ff02297b9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftDistributorSettings::distribution",
+      "id": "166842494a364b8bb02a06b75ed44d08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftDistributorSettings::isLightEstimated",
+      "id": "7767295de2284a7785486483b02318bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftDistributorSettings::radiusMatch",
+      "id": "5bb26d7bd6314c8d8c2bfe777f84d7e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftEntry::conditions",
+      "id": "3544c25a67a04946ad6a745fa1137a7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftEntry::isMask",
+      "id": "c8e1c278a0ad467987ae030794a2cb7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftPaletteSettings::entries",
+      "id": "72109a562185488ab4f8d3fc2b160f33",
       "aliases": [],
       "retired": false
     },
@@ -1277,6 +1648,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantMaterialLayer::usesBarkSheet",
+      "id": "dd25afb6f8ec4b6ea9cd67401661c801",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantMaterialLayer::vMode",
       "id": "b636d583e09d491fa8e3460629361d6e",
       "aliases": [],
@@ -1312,8 +1690,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantMeshBuilderSettings::displacement",
+      "id": "6dbec1109acf4e188a528d3937cd27d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantMeshBuilderSettings::materials",
       "id": "7f38080dc87642c78329a7067c117696",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantMeshBuilderSettings::profile",
+      "id": "9535621c1f9d4ed89db7ba4832e8a1d7",
       "aliases": [],
       "retired": false
     },
@@ -1900,6 +2292,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantProfileDetailSettings::falloff",
+      "id": "81783c7abd6d4c6b911f695fc69d350f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantProfileDetailSettings::isOnBranches",
+      "id": "d143b7631bd6467e8a4a4f3412a8f130",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantProfileDetailSettings::scale",
+      "id": "2576fe7365564e8f9ccc4c29d25140ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantProfileNodeSettings::profile",
+      "id": "bf00bf7d73d1435d893387632d251672",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantRadiusRampSettings::curve",
       "id": "7edb894564e94fd18263daef1a2b6c09",
       "aliases": [],
@@ -2194,6 +2614,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlantProfile",
+      "id": "d43177f2bb394bfd9b2f07f6a548b3d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantAgeSenescenceSettings",
       "id": "61df77bea1044c21a83b4808013feb5f",
       "aliases": [],
@@ -2229,6 +2656,55 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantBakedTexture",
+      "id": "146fe5bd3a58488e8523434d8ed48c67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkChannel",
+      "id": "98ee095c094c4f4287b5e1024de236b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkRecord",
+      "id": "49655b87d82d4cabb7cbd7f428b9b2f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkResolution",
+      "id": "d01bb9f4d2eb461bbeaad8bed291ffb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkSheetSettings",
+      "id": "af10de0544fc4240bb212bd7a8061fdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkStrip",
+      "id": "c5556441bbd44b9098e0c8e6d488fd39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkTexture",
+      "id": "cc40f4fdf31c4d539960d7007caa3278",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantBendMode",
       "id": "45355af9618c490a8d2fc8728b10298b",
       "aliases": [],
@@ -2245,6 +2721,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantBifurcationSettings",
       "id": "ba3da98583324fd39856669405fbf62f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBoneReductionSettings",
+      "id": "15dde78b70cb4c02adfb9a87ccb7e5ba",
       "aliases": [],
       "retired": false
     },
@@ -2285,6 +2768,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantCollisionMode",
+      "id": "ad6d3e26381445618ea4328fda2b5fbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantConditionInfluence",
       "id": "8da27d85055a4d96ab1e75e921880bcb",
       "aliases": [],
@@ -2320,6 +2810,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantDisplacementSettings",
+      "id": "fb41508537784171bc81973617c1118d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantDisplacementSource",
+      "id": "f78e58cfc02c492bb3bf5976774475c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantDistributionBasis",
       "id": "26719364b03b40fdb42d6d1e16e5c450",
       "aliases": [],
@@ -2336,6 +2840,41 @@
       "kind": "type",
       "name": "rocks::plant::PlantDistributionSettings",
       "id": "c9f26dfecdaf4e61938f472af755bb38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantExportMeshType",
+      "id": "c6cc59f85f4f4081a8b5f83dcf413ea3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantExportPolicy",
+      "id": "7fb6b87a341b416ebf4891822d5aa69f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantExportRecord",
+      "id": "6ecc64d4f66143529e3ddf6afd16f431",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantExportSettings",
+      "id": "8974d356dc7b4290b417bad6271e5e04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantExportedSlot",
+      "id": "697ab98c06654f28969234d91a3fa978",
       "aliases": [],
       "retired": false
     },
@@ -2364,6 +2903,27 @@
       "kind": "type",
       "name": "rocks::plant::PlantGradientBlend",
       "id": "40ab1ac82fa5481eac053df85cbec111",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantGraftDistributorSettings",
+      "id": "5d83c52a410142c597697ba89c0ed585",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantGraftEntry",
+      "id": "1e9d96a8802b4bdebfbb0316e19bd171",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantGraftPaletteSettings",
+      "id": "437b275fd52b4639a4ace4366731f137",
       "aliases": [],
       "retired": false
     },
@@ -2567,6 +3127,20 @@
       "kind": "type",
       "name": "rocks::plant::PlantPointScatterSettings",
       "id": "0cd7093bde084bcf8ab6e62978dd4b6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantProfileDetailSettings",
+      "id": "f3f50c4a78dd418db9453672bb2504c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantProfileNodeSettings",
+      "id": "ab880720943b443b8e2cfdeccc66ee32",
       "aliases": [],
       "retired": false
     },

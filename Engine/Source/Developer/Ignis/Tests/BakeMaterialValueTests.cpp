@@ -909,7 +909,7 @@ TEST(BakeMaterialValues_ProfileApproximation) {
     }
 }
 
-// 근사 진단 위치의 순서: 근사 값 → profile → 정점 평가 조합의 미분이다.
+// 근사 진단 위치의 순서: 근사 값 → profile → 정점에서 평가하는 채널의 미분이다.
 TEST(BakeMaterialValues_ApproximateSiteOrder) {
     BakeScanSite time;
     time.op = material::IrOp::Extern;
@@ -919,15 +919,13 @@ TEST(BakeMaterialValues_ApproximateSiteOrder) {
     derivative.op = material::IrOp::Ddx;
     EvalFixture f;
     BakeMaterialScan scan(f.allocator);
-    CHECK(scan.ApproximateSite(true, true) == nullptr);
-    scan.derivative = derivative;
-    CHECK(scan.ApproximateSite(true, false) == nullptr);
-    CHECK(scan.ApproximateSite(true, true) == &scan.derivative.Value());
+    CHECK(scan.ApproximateSite(true, nullptr) == nullptr);
+    CHECK(scan.ApproximateSite(true, &derivative) == &derivative);
     scan.profile = profile;
-    CHECK(scan.ApproximateSite(false, true) == &scan.derivative.Value());
-    CHECK(scan.ApproximateSite(true, true) == &scan.profile.Value());
+    CHECK(scan.ApproximateSite(false, &derivative) == &derivative);
+    CHECK(scan.ApproximateSite(true, &derivative) == &scan.profile.Value());
     scan.approximate = time;
-    CHECK(scan.ApproximateSite(true, true) == &scan.approximate.Value());
+    CHECK(scan.ApproximateSite(true, &derivative) == &scan.approximate.Value());
 }
 
 // 인스턴스 사슬의 profile override는 조합 값에 남는다(번역 키는 같다).

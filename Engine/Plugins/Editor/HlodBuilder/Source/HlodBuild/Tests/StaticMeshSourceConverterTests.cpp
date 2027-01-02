@@ -124,7 +124,10 @@ TEST(HlodMeshSource_ReadsMeshMaterialsAndBounds) {
 
             return value.SetMaterial(1, material);
         }));
-    const ObjectHandle empty = scene.author.Mesh(0, At(0.0, 0.0, 0.0));
+    const ObjectHandle empty = scene.author.Mesh(ChairMesh, At(0.0, 0.0, 0.0));
+    CHECK(scene.author.Edit<StaticMeshComponent>(empty, [&](StaticMeshComponent& value) noexcept {
+        return value.SetStaticMesh(SoftObjectRef<StaticMesh>(allocator));
+    }));
 
     StaticMeshSourceConverter converter(GeneratedType<StaticMeshComponent>::Id());
     const HlodSourceContext context = scene.Context();

@@ -32,6 +32,10 @@ Result<void> RootRecord::CheckApply() const noexcept {
 
 Result<void> RootRecord::Apply(bool toRedoSide) noexcept {
     moved_ = 0;
+    if (!HasEffect()) {
+        return Result<void>::Success();
+    }
+
     // toRedoSide는 적용 뒤 기록이 쥘 쪽이다(undo면 참 — World는 전 루트로 간다).
     const ObjectHandle target = toRedoSide ? before_ : after_;
     if (!IsRootRecordLive(world_, actor_) ||
@@ -68,8 +72,16 @@ bool RootRecord::Covers(ObjectHandle) const noexcept {
 }
 
 Result<bool> RootRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
-    if (table.IsEnded(actor_)) {
-        return Result<bool>::Failure(ErrorCode::Destroyed);
+    if (!HasEffect()) {
+        return Result<bool>::Success(false);
+    }
+
+    // 끝난 루트를 null로 두면 되쓰기가 Actor의 루트를 비운다.
+    if (table.IsEnded(actor_) || table.IsEnded(before_) || table.IsEnded(after_)) {
+        actor_ = {};
+        before_ = {};
+        after_ = {};
+        return Result<bool>::Success(true);
     }
 
     const ObjectHandle actor = table.Map(actor_);
@@ -83,14 +95,20 @@ Result<bool> RootRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
 }
 
 usize RootRecord::BoxCount() const noexcept {
-    return 1;
+    return HasEffect() ? 1 : 0;
 }
 
 void RootRecord::VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept {
-    visitor.Visit(actor_);
+    if (HasEffect()) {
+        visitor.Visit(actor_);
+    }
 }
 
 Result<void> RootRecord::VisitClaims(StepClaimVisitor& visitor) const noexcept {
+    if (!HasEffect()) {
+        return Result<void>::Success();
+    }
+
     visitor.Visit(StepClaim{actor_, RootClaimField, StepClaimKind::Write});
     for (const ObjectHandle root : {before_, after_}) {
         if (!root.IsNull()) {

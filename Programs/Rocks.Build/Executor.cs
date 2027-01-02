@@ -32,7 +32,13 @@ internal static class Executor
         // 실행 전 검사(공유 PCH 사용 검사): 위반이면 도구를 실행하지 않고 실패한다.
         if (action.PreRun?.Value is string violation)
         {
-            NoteFailedRerun("its check failed before the compiler ran");
+            const string Reason = "its check failed before the compiler ran";
+            NoteFailedRerun(Reason);
+            if (shared is { Mode: CompileStoreMode.Verify } && shared.Find(action) is not null)
+            {
+                shared.Fail(action, Reason);
+            }
+
             return Result(action, true, false, -1, "", violation);
         }
 
@@ -126,7 +132,13 @@ internal static class Executor
 
             if (process.ExitCode != 0)
             {
-                NoteFailedRerun($"the compiler failed with exit code {process.ExitCode}");
+                string reason = $"the compiler failed with exit code {process.ExitCode}";
+                NoteFailedRerun(reason);
+                if (found is not null)
+                {
+                    shared!.Fail(action, reason);
+                }
+
                 // 실패 안내문(리플렉션 생성 소스의 RMC3000 안내)은 도구 출력과 명령 정보 뒤에 붙인다.
                 result = Result(action, true, false, process.ExitCode, process.StdOut,
                     process.StdErr + CommandDiagnostic(action, arguments, quoting, syntax is not null, false) +
@@ -136,7 +148,7 @@ internal static class Executor
             {
                 result = Result(action, true, false, -1, process.StdOut, process.StdErr + "\n" + dependencyFailure);
             }
-            else if (stagedOutputs.Any(path => !File.Exists(path)))
+            else if (stagedOutputs.Any(path => !PathProbe.IsFile(path)))
             {
                 result = Result(action, true, false, -1, process.StdOut, process.StdErr + "\nNative tool did not produce every declared output.");
             }
@@ -153,10 +165,11 @@ internal static class Executor
                 PublishOutputs(action.Outputs, stagedOutputs, temporaryRoot);
                 IncludeState? includes = keys.Precise is null ? null : restored ? found!.Includes
                     : inputs.Includes!.Capture(action, DependencyRecord.Read(action.DependencyRecord!) ?? [], begun);
-                store.Publish(action, keys, inputs, includes);
-                if (verdict.Avoidable is AvoidableRun before && includes is not null)
+                store.Publish(action, restored ? keys with { Listing = IncrementalStore.RestoredKey } : keys, inputs, includes);
+                if (verdict.Avoidable is AvoidableRun before && includes is not null && !(restored && before.ObjectHash is not null))
                 {
-                    inputs.Includes!.Compare(action, before, includes, (long)time.GetElapsedTime(started).TotalMilliseconds);
+                    inputs.Includes!.Compare(action, before, includes, (long)time.GetElapsedTime(started).TotalMilliseconds,
+                        before.ObjectHash is null ? null : inputs.Content(action.Outputs[0]));
                 }
 
                 if (!restored && includes is not null)
@@ -254,7 +267,11 @@ internal static class Executor
         // 새 include 판정은 다시 쓰라고 했는데 다시 돌리니 실패했다. 앞에 끼어든 헤더는 대개 컴파일을 깨뜨린다(Docs/Design/BuildReuse 10.6절).
         void NoteFailedRerun(string reason)
         {
-            if (verdict.Avoidable is not null)
+            if (verdict.Avoidable?.ObjectHash is not null)
+            {
+                inputs.Includes!.Modules!.Report.Differ(action.Id, reason);
+            }
+            else if (verdict.Avoidable is not null)
             {
                 inputs.Includes!.Report.Differ(action.Id, reason);
             }
@@ -297,7 +314,7 @@ internal static class Executor
     {
         try
         {
-            if (!File.Exists(depfile))
+            if (!PathProbe.IsFile(depfile))
             {
                 return "The compiler did not write the dependency file; outputs were not published.";
             }
@@ -314,7 +331,7 @@ internal static class Executor
                     continue;
                 }
 
-                if (!File.Exists(path))
+                if (!PathProbe.IsFile(path))
                 {
                     return $"A dependency reported by the compiler no longer exists: {path}; outputs were not published.";
                 }
@@ -349,7 +366,7 @@ internal static class Executor
                 continue;
             }
 
-            if (!File.Exists(input) || Fingerprints.FileHash(input) != inputs.Content(input))
+            if (!PathProbe.IsFile(input) || Fingerprints.FileHash(input) != inputs.Content(input))
             {
                 return true;
             }
@@ -369,7 +386,7 @@ internal static class Executor
             {
                 string output = outputs[index];
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-                if (File.Exists(output))
+                if (PathProbe.IsFile(output))
                 {
                     string backup = Path.Combine(temporaryRoot, "backup-" + index);
                     File.Copy(output, backup);

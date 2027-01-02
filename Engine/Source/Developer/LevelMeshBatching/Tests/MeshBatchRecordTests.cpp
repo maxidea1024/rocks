@@ -360,7 +360,9 @@ TEST(MeshBatchRecord_ResetFieldsTakeTheClassDefault) {
     Allocator& allocator = scene.scene.env.allocator;
     LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
     REQUIRE(author.ready);
-    constexpr StringView Reset[] = {"collisionProfileName", "bodySettings", "disableCollision"};
+    // 프로필을 정하면 메시의 충돌을 쓰는 설정도 꺼진다.
+    constexpr StringView Reset[] = {"collisionProfileName", "bodySettings", "disableCollision",
+                                    "useDefaultCollision"};
     ComponentRecorder recorder(allocator);
     REQUIRE(recorder.Open(author.GetWorld(), {.resetFields = Reset}));
     const ObjectHandle plain = author.Mesh(ChairMesh, Transform{});
@@ -484,9 +486,10 @@ TEST(MeshBatchRecord_SplineMeshesKeepTheirOwnClass) {
     CHECK(!SameBytes(first.bytes.View(), second.bytes.View()));
     CHECK(BatchErrorOf(recorder.Encode(plain, OwnerValues{}, first)) == ErrorCode::TypeMismatch);
 
+    // 부모 Component의 참조는 견주지 않으므로 비운다.
     ObjectRecordReferences references;
     references.number = [](ObjectHandle, bool, void*) noexcept {
-        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+        return Result<uint32>::Success(0);
     };
     World& world = author.GetWorld();
     auto source = EncodeObjectRecord(allocator, world.Objects(), world.Access(), bent, references,

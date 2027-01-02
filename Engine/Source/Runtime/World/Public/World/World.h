@@ -1927,7 +1927,7 @@ public:
     // 출처·같은 hook 자신·Fixed hook과 다른 hook
     //   사이 의존은 InvalidArgument, 사용자 간선이 순환을 만들면 CycleDetected(상태 불변,
     //   World.Tick Warning — 시작 전 선언을 포함한 선언 전체에서 검사한다). 자동
-    //   출처(Attachment·Framework·Target)는 순환이면 걸지 않고 Warning 뒤 성공이다. World가
+    //   출처(User가 아닌 것)는 순환이면 걸지 않고 Warning 뒤 성공이다. World가
     //   기억했다가 막던 의존이 없어지면 건다. 이미 있는 의존은 성공(출처만 더한다)이다.
     //
     // 사용 예:

@@ -4,7 +4,9 @@
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Text/Name.h>
 #include <Platform/Memory.h>
+#include <Plume/PlumeCollectionStore.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeEmitterScripts.h>
@@ -58,26 +60,19 @@ Result<void> PlumeSystemBatch::InitializePorts(Span<const PlumePortRuntime* cons
 
     uint64 offset = 0;
     usize users = 0;
+    usize collections = 0;
     for (usize index = 0; index < ports.Size(); ++index) {
         const PlumeCompiledPortSourceData& compiledSource = data.portSources[index];
-        // 컬렉션 포트 객체는 PU11a2가 컬렉션 인스턴스에서 준다(Docs/Design/Plume/
-        // 12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.10절 PUD530).
-        if (compiledSource.kind == PlumePortSourceKind::Collection) {
-            Log::Error(LogPlume,
-                       "Plume port {Name} reads a parameter collection; parameter "
-                       "collection values are bound in PU11a2",
-                       compiledSource.name.View());
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
         const PlumePortClassDesc* desc = PlumePortRegistry::Find(compiledSource.type);
         if (desc == nullptr) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
-        // Object 근원은 실행 객체가 있고 User 근원 자리는 비어 있다(인스턴스 userPorts가 준다).
+        // Object 근원은 실행 객체가 있고 User·Collection 근원 자리는 비어 있다(인스턴스
+        // userPorts·묶인 컬렉션 저장소가 준다 — 12.12.6절).
         const bool user = compiledSource.kind == PlumePortSourceKind::User;
-        if (user != (ports[index] == nullptr)) {
+        const bool collection = compiledSource.kind == PlumePortSourceKind::Collection;
+        if ((user || collection) != (ports[index] == nullptr)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -86,6 +81,24 @@ Result<void> PlumeSystemBatch::InitializePorts(Span<const PlumePortRuntime* cons
         source.size = desc->instanceDataSize;
         source.runtime = desc->runtime;
         source.userIndex = user ? static_cast<int32>(users++) : NoUserIndex;
+        if (collection) {
+            // 같은 이름(Name 규칙)·타입의 컬렉션 매개변수다(형식 읽기가 있음을 보였다 — 12.11.7절).
+            for (usize read = 0; read < data.collectionParameters.Size(); ++read) {
+                const PlumeCompiledCollectionParameterData& parameter =
+                    data.collectionParameters[read];
+                if (parameter.type == compiledSource.type &&
+                    NameTextEquals(parameter.name.View(), compiledSource.name.View())) {
+                    source.collectionRead = static_cast<int32>(read);
+                    break;
+                }
+            }
+
+            if (source.collectionRead == NoUserIndex) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            source.collectionIndex = static_cast<int32>(collections++);
+        }
         offset += AlignedPortSize(source.size);
         if (offset > NumericLimits<uint32>::Max()) {
             return Result<void>::Failure(ErrorCode::CorruptData);
@@ -103,6 +116,7 @@ Result<void> PlumeSystemBatch::InitializePorts(Span<const PlumePortRuntime* cons
 
     portBlockSize_ = static_cast<uint32>(offset);
     userPortCount_ = users;
+    collectionPortCount_ = collections;
     if (auto spawn = InitializeSystemPortCalls(data.systemSpawn, spawnProgram_, true,
                                                spawnExternals_, spawnPortCalls_);
         !spawn) {
@@ -134,7 +148,10 @@ Result<void> PlumeSystemBatch::InitializeSystemPortCalls(const PlumeCompiledScri
         calls[decl].spawn = spawn;
         calls[decl].decl = decl;
         // UE NeedsPerInstanceBinding: User 근원이거나 인스턴스 데이터가 있으면 인스턴스별이다.
-        if (entry.userIndex != NoUserIndex || entry.size > 0) {
+        // Collection 근원도 인스턴스가 묶은 저장소의 실행 객체라 늘 인스턴스별이다(데이터가 0이어도
+        // 공유 자리는 null — 12.12.6절).
+        if (entry.userIndex != NoUserIndex || entry.collectionIndex != NoUserIndex ||
+            entry.size > 0) {
             externals[decl] = PlumeVmBoundExternal{&CallInstancePort, &calls[decl]};
             continue;
         }
@@ -188,6 +205,15 @@ PlumeSystemBatch::PrepareInstancePorts(PlumeSystemInstance& instance,
         return resized;
     }
 
+    if (auto resized = instance.collectionPorts_.TryResize(collectionPortCount_); !resized) {
+        return resized;
+    }
+
+    if (auto resized = instance.portInitCollectionPorts_.TryResize(collectionPortCount_);
+        !resized) {
+        return resized;
+    }
+
     if (auto resized = instance.portLive_.TryResize(portSources_.Size()); !resized) {
         return resized;
     }
@@ -204,6 +230,7 @@ PlumeSystemBatch::PrepareInstancePorts(PlumeSystemInstance& instance,
         instance.userPorts_[index] = userPorts[index];
     }
 
+    CollectCollectionPorts(instance);
     if (portBlockSize_ > 0) {
         auto block =
             detail::PlumeAllocator().Allocate(portBlockSize_, PlumePortInstanceDataAlignment);
@@ -218,11 +245,61 @@ PlumeSystemBatch::PrepareInstancePorts(PlumeSystemInstance& instance,
 }
 
 const PlumePortRuntime*
-PlumeSystemBatch::PortRuntime(uint32 source,
-                              Span<const PlumePortRuntime* const> users) const noexcept {
+PlumeSystemBatch::PortRuntime(uint32 source, const PlumeSystemInstance& instance) const noexcept {
     const PortSource& entry = portSources_[source];
-    return entry.userIndex == NoUserIndex ? ports_[source]
-                                          : users[static_cast<usize>(entry.userIndex)];
+    if (entry.userIndex != NoUserIndex) {
+        return instance.portInitUserPorts_[static_cast<usize>(entry.userIndex)];
+    }
+
+    if (entry.collectionIndex != NoUserIndex) {
+        return instance.portInitCollectionPorts_[static_cast<usize>(entry.collectionIndex)];
+    }
+
+    return ports_[source];
+}
+
+void PlumeSystemBatch::CollectCollectionPorts(PlumeSystemInstance& instance) const noexcept {
+    if (instance.collectionPorts_.Size() != collectionPortCount_) {
+        return;
+    }
+
+    for (const PortSource& entry : portSources_) {
+        if (entry.collectionIndex == NoUserIndex) {
+            continue;
+        }
+
+        // 읽기 풀이가 DataPort 매개변수의 실행 객체가 있음을 보였다(PlumeResolveCollectionReads).
+        const PlumeCollectionRead& read =
+            instance.collectionReads_[static_cast<usize>(entry.collectionRead)];
+        instance.collectionPorts_[static_cast<usize>(entry.collectionIndex)] =
+            instance.collections_[static_cast<usize>(read.store)]->PortRuntimeAt(read.objectSlot);
+    }
+}
+
+bool PlumeSystemBatch::PortSourceChanged(const PlumeSystemInstance& instance,
+                                         const PortSource& entry) const noexcept {
+    if (entry.userIndex != NoUserIndex) {
+        const usize user = static_cast<usize>(entry.userIndex);
+        return instance.userPorts_[user] != instance.portInitUserPorts_[user];
+    }
+
+    if (entry.collectionIndex != NoUserIndex) {
+        const usize collection = static_cast<usize>(entry.collectionIndex);
+        return instance.collectionPorts_[collection] !=
+               instance.portInitCollectionPorts_[collection];
+    }
+
+    return false;
+}
+
+void PlumeSystemBatch::RecordInitPorts(PlumeSystemInstance& instance) noexcept {
+    for (usize index = 0; index < instance.userPorts_.Size(); ++index) {
+        instance.portInitUserPorts_[index] = instance.userPorts_[index];
+    }
+
+    for (usize index = 0; index < instance.collectionPorts_.Size(); ++index) {
+        instance.portInitCollectionPorts_[index] = instance.collectionPorts_[index];
+    }
 }
 
 void* PlumeSystemBatch::PortData(const PlumeSystemInstance& instance,
@@ -254,10 +331,8 @@ PlumePortInstanceContext PlumeSystemBatch::PortContext(PlumeSystemInstance& inst
 }
 
 bool PlumeSystemBatch::InitInstancePorts(PlumeSystemInstance& instance) noexcept {
-    // 초기화에 쓴 User 실행 객체를 기록한다(해제는 늘 이 기록으로 — 9.10.3절).
-    for (usize index = 0; index < instance.userPorts_.Size(); ++index) {
-        instance.portInitUserPorts_[index] = instance.userPorts_[index];
-    }
+    // 초기화에 쓴 User·Collection 실행 객체를 기록한다(해제는 늘 이 기록으로 — 9.10.3절).
+    RecordInitPorts(instance);
 
     for (uint32 source = 0; source < portSources_.Size(); ++source) {
         if (!InitPortSource(instance, source)) {
@@ -281,7 +356,7 @@ bool PlumeSystemBatch::InitPortSource(PlumeSystemInstance& instance, uint32 sour
         platform::MemorySet(data, 0, portSources_[source].size);
     }
 
-    const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+    const PlumePortRuntime* runtime = PortRuntime(source, instance);
     if (auto initialized = runtime->InitInstance(data, PortContext(instance, source));
         !initialized) {
         Log::Error(LogPlume,
@@ -390,7 +465,7 @@ PlumeSystemBatch::BindPortExternal(PlumeSystemInstance& instance,
                                    const PlumeVmProgram& program, uint32 decl) noexcept {
     const PlumeCompiledExternalData& external = script.externals[decl];
     const uint32 source = script.ports[external.port].source;
-    const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+    const PlumePortRuntime* runtime = PortRuntime(source, instance);
     auto bound =
         runtime->Bind(MakeBindInfo(external, program.External(decl)), PortData(instance, source));
     const ErrorCode error = !bound                              ? bound.Error()
@@ -415,7 +490,7 @@ void PlumeSystemBatch::ReleaseInstancePorts(PlumeSystemInstance& instance) noexc
             continue;
         }
 
-        const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+        const PlumePortRuntime* runtime = PortRuntime(source, instance);
         runtime->DestroyInstance(PortData(instance, source), PortContext(instance, source));
         instance.portLive_[source] = 0;
     }
@@ -436,6 +511,10 @@ void PlumeSystemBatch::ReleaseInstancePorts(PlumeSystemInstance& instance) noexc
         runtime = nullptr;
     }
 
+    for (const PlumePortRuntime*& runtime : instance.portInitCollectionPorts_) {
+        runtime = nullptr;
+    }
+
     instance.portsReady_ = false;
 }
 
@@ -453,7 +532,7 @@ bool PlumeSystemBatch::TickInstancePorts(PlumeSystemInstance& instance, float de
             continue;
         }
 
-        const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+        const PlumePortRuntime* runtime = PortRuntime(source, instance);
         void* data = PortData(instance, source);
         PlumePortInstanceContext context = PortContext(instance, source);
         context.deferred = post ? &DeferredCalls() : nullptr;
@@ -489,7 +568,7 @@ void PlumeSystemBatch::FrameEndInstancePorts(PlumeSystemInstance& instance) noex
             continue;
         }
 
-        const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+        const PlumePortRuntime* runtime = PortRuntime(source, instance);
         runtime->FrameEndInstance(PortData(instance, source), PortContext(instance, source));
     }
 }
@@ -582,12 +661,7 @@ PlumeSystemBatch::UserPortRefresh
 PlumeSystemBatch::PlanUserPortRefresh(const PlumeSystemInstance& instance) const noexcept {
     UserPortRefresh plan = UserPortRefresh::None;
     for (const PortSource& entry : portSources_) {
-        if (entry.userIndex == NoUserIndex) {
-            continue;
-        }
-
-        const usize user = static_cast<usize>(entry.userIndex);
-        if (instance.userPorts_[user] == instance.portInitUserPorts_[user]) {
+        if (!PortSourceChanged(instance, entry)) {
             continue;
         }
 
@@ -605,25 +679,16 @@ bool PlumeSystemBatch::RefreshUserPortsInPlace(PlumeSystemInstance& instance) no
     // 바뀐 근원을 기록 객체로 해제한다(portsReady_면 모든 근원이 살아 있다 — 해제한 근원만 0이
     // 된다).
     for (uint32 source = 0; source < portSources_.Size(); ++source) {
-        const PortSource& entry = portSources_[source];
-        if (entry.userIndex == NoUserIndex) {
+        if (!PortSourceChanged(instance, portSources_[source]) || instance.portLive_[source] == 0) {
             continue;
         }
 
-        const usize user = static_cast<usize>(entry.userIndex);
-        if (instance.userPorts_[user] == instance.portInitUserPorts_[user] ||
-            instance.portLive_[source] == 0) {
-            continue;
-        }
-
-        const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+        const PlumePortRuntime* runtime = PortRuntime(source, instance);
         runtime->DestroyInstance(PortData(instance, source), PortContext(instance, source));
         instance.portLive_[source] = 0;
     }
 
-    for (usize index = 0; index < instance.userPorts_.Size(); ++index) {
-        instance.portInitUserPorts_[index] = instance.userPorts_[index];
-    }
+    RecordInitPorts(instance);
 
     // 해제한 근원만 새 객체로 초기화한다(재초기화 요청과 같은 본체 — 9.10.6절).
     for (uint32 source = 0; source < portSources_.Size(); ++source) {
@@ -642,7 +707,6 @@ bool PlumeSystemBatch::RefreshUserPortsInPlace(PlumeSystemInstance& instance) no
 Result<void> PlumeSystemBatch::SetInstanceUserPorts(PlumeSystemInstance& instance,
                                                     Span<const PlumePortRuntime* const> userPorts,
                                                     PlumeUserPortChange change) noexcept {
-    using State = PlumeSystemInstanceState;
     if (auto checked = CheckUserPorts(userPorts); !checked) {
         return checked;
     }
@@ -656,6 +720,12 @@ Result<void> PlumeSystemBatch::SetInstanceUserPorts(PlumeSystemInstance& instanc
         instance.userPorts_[index] = userPorts[index];
     }
 
+    return ApplyPortChange(instance, change);
+}
+
+Result<void> PlumeSystemBatch::ApplyPortChange(PlumeSystemInstance& instance,
+                                               PlumeUserPortChange change) noexcept {
+    using State = PlumeSystemInstanceState;
     // 포트 데이터가 없으면(Inactive·Complete·Disabled) 다음 활성의 결합 재설정이 새 객체로
     // 초기화한다.
     if (!instance.portsReady_) {
@@ -752,7 +822,7 @@ PlumeSystemBatch::InstancePortTickGroups(const PlumeSystemInstance& instance) co
             continue;
         }
 
-        const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+        const PlumePortRuntime* runtime = PortRuntime(source, instance);
         const PlumePortTickGroups groups = runtime->TickGroups(PortData(instance, source));
         result.first = groups.first > result.first ? groups.first : result.first;
         result.last = groups.last < result.last ? groups.last : result.last;

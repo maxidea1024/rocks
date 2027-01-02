@@ -22,16 +22,19 @@ PlantPlanBuilder::PlantPlanBuilder(const Settings& settings) noexcept
       passed_(settings.allocator), found_(settings.allocator), stack_(settings.allocator) {
 }
 
-Result<void> PlantPlanBuilder::Report(PlantGraphProblemKind kind, uint32 index,
-                                      ErrorCode error) noexcept {
+Result<void> PlantPlanBuilder::Report(PlantGraphProblemKind kind, uint32 index, ErrorCode error,
+                                      uint32 count) noexcept {
     NodeState& state = nodes_[index];
     if (state.isReported) {
         return Result<void>::Success();
     }
 
     state.isReported = true;
-    return settings_.problems.TryPushBack(
-        {.kind = kind, .node = state.node->id, .graph = state.graph, .error = error});
+    return settings_.problems.TryPushBack({.kind = kind,
+                                           .node = state.node->id,
+                                           .graph = state.graph,
+                                           .error = error,
+                                           .count = count});
 }
 
 Result<void> PlantPlanBuilder::Index() noexcept {
@@ -166,7 +169,8 @@ Result<void> PlantPlanBuilder::TakeInputs(uint32 consumer, uint32 pin) noexcept 
     }
 
     for (const uint32 source : found_) {
-        auto taken = nodes_[source].type->output == expected.type
+        const PlantNodeType& given = *nodes_[source].type;
+        auto taken = given.hasOutput && given.output == expected.type
                          ? inputs_.TryPushBack(Input{pin, source})
                          : Report(PlantGraphProblemKind::BadConnection, consumer);
         if (!taken) {
@@ -182,7 +186,17 @@ Result<void> PlantPlanBuilder::Open(uint32 index) noexcept {
     nodes_[index].visit = Visit::Open;
     nodes_[index].firstInput = static_cast<uint32>(inputs_.Size());
     nodes_[index].nextInput = nodes_[index].firstInput;
+    // 읽을 수 없는 설정은 Finish가 알린다.
+    auto open = settings_.nodes.Catalog().OpenInputs(settings_.allocator, *nodes_[index].node);
+    if (!open) {
+        return Result<void>::Failure(open.Error());
+    }
+
     for (uint32 pin = 0; pin < type.inputs.Size(); ++pin) {
+        if ((open.Value() >> pin & 1) == 0) {
+            continue;
+        }
+
         const Name key = settings_.nodes.Catalog().InputKey(nodes_[index].node->type, pin);
         if (auto followed = Follow(index, key, type.inputs[pin].isOptional); !followed) {
             return followed;
@@ -263,12 +277,24 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
     state.visit = Visit::Done;
     const PlantNodeType& type = *state.type;
     const Span<const uint8> record = state.node->properties.bytes.View();
-    auto problem = PlantGraphProblemKind::BadSettings;
-    auto work = type.makeWork({settings_.allocator, settings_.objects, settings_.access, record,
-                               settings_.meshes, &problem});
+    PlantGraphProblem problem{.kind = PlantGraphProblemKind::BadSettings};
+    uint32 connectedPins = 0;
+    for (uint32 at = state.firstInput; at < state.inputEnd; ++at) {
+        connectedPins |= 1u << inputs_[at].pin;
+    }
+
+    auto work = type.makeWork({.allocator = settings_.allocator,
+                               .objects = settings_.objects,
+                               .access = settings_.access,
+                               .record = record,
+                               .meshes = settings_.meshes,
+                               .problem = &problem,
+                               .surfaces = settings_.surfaces,
+                               .connectedPins = connectedPins});
     if (!work) {
-        return IsCallerError(work.Error()) ? Result<void>::Failure(work.Error())
-                                           : Report(problem, index, work.Error());
+        return IsCallerError(work.Error())
+                   ? Result<void>::Failure(work.Error())
+                   : Report(problem.kind, index, work.Error(), problem.count);
     }
 
     state.places = work.Value()->Places();

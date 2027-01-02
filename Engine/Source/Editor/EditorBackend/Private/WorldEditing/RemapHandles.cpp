@@ -4,16 +4,6 @@
 
 namespace rocks::editor::detail {
 
-bool AnyHandleEnded(Span<const ObjectHandle> list, const ObjectRemapTable& table) noexcept {
-    for (const ObjectHandle handle : list) {
-        if (table.IsEnded(handle)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 bool MapHandle(ObjectHandle& handle, const ObjectRemapTable& table) noexcept {
     const ObjectHandle mapped = table.Map(handle);
     const bool changed = mapped != handle;

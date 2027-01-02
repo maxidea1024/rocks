@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -46,23 +47,28 @@ internal sealed class IncludeCheck
     // 이름 목록의 해시에 적는 디렉터리의 철자다. 작업 사본의 자리를 바꿔 적으면 다른 작업 사본이 같은 값을 얻는다(공유 저장소).
     private readonly Func<string, string> spelling;
 
-    public IncludeCheck(NativeIncludeCheck mode, NativePlan plan, NativeToolchain toolchain, string root, string output, Func<string, string>? readText = null)
+    public IncludeCheck(NativeIncludeCheck mode, NativePlan plan, NativeToolchain toolchain, string root, string output, Func<string, string>? readText = null,
+        NativeModuleReuse modules = NativeModuleReuse.Off)
     {
         spelling = new WorkspacePaths(root, output).Normalize;
         Mode = mode;
         this.readText = readText ?? File.ReadAllText;
+        Modules = mode == NativeIncludeCheck.On && modules != NativeModuleReuse.Off ? new(modules, this.readText) : null;
         applicable = plan.Actions.Count(Applies);
         inventory = new(() =>
         {
             string[] generated = [.. plan.Actions.Where(action => action.Kind == "Ispc").SelectMany(action => action.Outputs)];
             IEnumerable<string> beside = plan.GeneratedFiles.Select(file => file.Path).Concat(plan.UnityBatches.Select(batch => batch.File)).Concat(generated)
                 .Concat(plan.Actions.Select(action => action.Source).OfType<string>()).Select(path => Path.GetDirectoryName(path)!);
-            return new(plan.Actions.SelectMany(action => action.HeaderDirectories).Concat(beside.Where(Directory.Exists)).Distinct(IncludeInventory.Names), generated, output);
+            return new(plan.Actions.SelectMany(action => action.HeaderDirectories).Concat(beside.Where(PathProbe.IsDirectory)).Distinct(IncludeInventory.Names), generated, output);
         });
         toolchainHeaders = new(() => ToolchainHeaders.Of(toolchain));
     }
 
     public NativeIncludeCheck Mode { get; }
+
+    /// <summary>모듈이 늘어도 다시 쓰는 판정이다(Docs/Design/BuildReuse 11장). 쓰지 않는 빌드에서는 null이다.</summary>
+    public ModuleCheck? Modules { get; }
 
     /// <summary>이 빌드에서 견준 결과다.</summary>
     public IncludeCheckReport Report { get; } = new();
@@ -72,7 +78,8 @@ internal sealed class IncludeCheck
     /// 알리고 null을 돌려준다.
     /// </summary>
     /// <exception cref="IOException">켠 방식에서 목록을 읽을 수 없다(<see cref="UnauthorizedAccessException"/>도 그대로 나간다).</exception>
-    public static IncludeCheck? Start(NativeIncludeCheck mode, NativePlan plan, NativeToolchain toolchain, string root, string output)
+    public static IncludeCheck? Start(NativeIncludeCheck mode, NativePlan plan, NativeToolchain toolchain, string root, string output,
+        NativeModuleReuse modules = NativeModuleReuse.Off)
     {
         if (mode == NativeIncludeCheck.Off)
         {
@@ -82,7 +89,7 @@ internal sealed class IncludeCheck
 
         try
         {
-            var check = new IncludeCheck(mode, plan, toolchain, root, output);
+            var check = new IncludeCheck(mode, plan, toolchain, root, output, null, modules);
             check.Prepare();
             return check;
         }
@@ -114,6 +121,7 @@ internal sealed class IncludeCheck
         string summary = Report.Summary(Mode, applicable) + (stable ? "" : "; not counted because the inputs changed during the build");
         Console.WriteLine(summary);
         string[] wrong = [.. Report.Differences.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"wrong: {pair.Key}: {pair.Value}")];
+        string[] modules = AnnounceModules(stable);
         if (stable)
         {
             foreach (string line in wrong.Take(MaxAnnounced))
@@ -125,12 +133,31 @@ internal sealed class IncludeCheck
         try
         {
             File.AppendAllLines(Path.Combine(output, LogFileName), [$"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ} {summary}", .. wrong.Select(line => "  " + line),
-                .. Report.Stricter.OrderBy(pair => pair.Key, StringComparer.Ordinal).Take(MaxLogged).Select(pair => $"  stricter: {pair.Key}: {pair.Value}")]);
+                .. Report.Stricter.OrderBy(pair => pair.Key, StringComparer.Ordinal).Take(MaxLogged).Select(pair => $"  stricter: {pair.Key}: {pair.Value}"), .. modules]);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"Include check: cannot write {LogFileName}: {error.Message}");
         }
+    }
+
+    // 로그에 적을 줄이다. 모듈 때문에 다시 쓰거나 견준 것이 없는 빌드에서는 비어 있다.
+    private string[] AnnounceModules(bool stable)
+    {
+        if (Modules is not { } check || (check.Report.Reused == 0 && check.Report.Avoidable == 0 && check.Report.Differences.Count == 0))
+        {
+            return [];
+        }
+
+        string summary = check.Report.Summary(check.Mode) + (stable ? "" : "; not counted because the inputs changed during the build");
+        Console.WriteLine(summary);
+        string[] wrong = [.. check.Report.Differences.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"wrong: {pair.Key}: {pair.Value}")];
+        foreach (string line in stable ? wrong.Take(MaxAnnounced) : [])
+        {
+            Console.Error.WriteLine("Module reuse: the check would have reused a stale result (Docs/Design/BuildReuse section 11.7); " + line);
+        }
+
+        return ["  " + summary, .. wrong.Select(line => "    " + line)];
     }
 
     /// <summary>이 액션의 include 결과를 확인할 수 있는가다(컴파일러가 연 파일의 기록이 있는 액션).</summary>
@@ -194,7 +221,8 @@ internal sealed class IncludeCheck
             answers.Add(name, [.. found.Where(Stood)]);
         }
 
-        return new(steps, [.. Rivals(action, opened, places).Where(Stood).Order(StringComparer.Ordinal)], answers, names, reason);
+        var state = new IncludeState(steps, [.. Rivals(action, opened, places).Where(Stood).Order(StringComparer.Ordinal)], answers, names, reason);
+        return Modules?.Covers(action) == true ? state with { Modules = Modules.Capture(action, opened, state) } : state;
     }
 
     /// <summary>
@@ -210,6 +238,35 @@ internal sealed class IncludeCheck
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return "the include directories could not be read: " + error.Message;
+        }
+    }
+
+    /// <summary>
+    /// 새 판정이 없던 때의 기록에 <see cref="IncludeState.Modules"/>를 더한다. <see cref="Difference"/>가 null이고 선언 입력 key가 같은 기록이어야 한다. 그러면 연
+    /// 파일, 인자, 정의 헤더가 컴파일할 때와 같으므로 지금의 값이 그때의 값이다. 쓰지 않는 액션이거나 읽지 못하면 null이다.
+    /// </summary>
+    public IncludeState? WithModules(NativeAction action, IReadOnlyList<DependencyEntry> dependencies, IncludeState recorded)
+    {
+        try
+        {
+            return Modules?.Covers(action) == true ? recorded with { Modules = Modules.Capture(action, Opened(action, dependencies), recorded) } : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>다른 모듈에서 받은 것이 기록할 때와 달라져 다시 컴파일해야 하는 첫 이유다. 없으면 null이다.</summary>
+    public string? ModuleDifference(NativeAction action, IReadOnlyList<DependencyEntry> dependencies, IncludeState recorded)
+    {
+        try
+        {
+            return recorded.Modules is null || Modules is null ? "the modules were not recorded" : Modules.Difference(action, Opened(action, dependencies), recorded, recorded.Modules);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return "the definitions header could not be read: " + error.Message;
         }
     }
 
@@ -250,8 +307,23 @@ internal sealed class IncludeCheck
     /// 다시 쓸 수 있다고 본 액션을 실제로 다시 돌린 결과와 견준다(Docs/Design/BuildReuse 10.6절). 인자와 소스가 같으므로 연 파일의 목록과 내용,
     /// <c>__has_include</c>가 찾는 파일이 같으면 컴파일러가 본 것이 같다.
     /// </summary>
-    public void Compare(NativeAction action, AvoidableRun before, IncludeState after, long milliseconds)
+    public void Compare(NativeAction action, AvoidableRun before, IncludeState after, long milliseconds, string? objectHash = null)
     {
+        // 정의 헤더와 인자가 바뀐 것은 연 파일이 같아도 결과가 다를 수 있다. object를 견준다(11.7절).
+        if (before.ObjectHash is string expected)
+        {
+            if (objectHash == expected)
+            {
+                Modules!.Report.Confirm(action.Id, milliseconds);
+            }
+            else
+            {
+                Modules!.Report.Differ(action.Id, $"{Path.GetFileName(action.Outputs[0])} changed");
+            }
+
+            return;
+        }
+
         IReadOnlyList<DependencyEntry> opened = DependencyRecord.Read(action.DependencyRecord!) ?? [];
         string? difference = before.Dependencies.Except(opened).Select(entry => "no longer opens " + entry.Path)
             .Concat(opened.Except(before.Dependencies).Select(entry => "now opens " + entry.Path))
@@ -270,7 +342,12 @@ internal sealed class IncludeCheck
 
     private IncludeFeatures Features(string path) => features.GetOrAdd(path,
         // 잠긴 파일은 곧 풀릴 수 있다. 읽지 못한 것은 기억하지 않는다.
-        key => new(() => IncludeFeatures.Read(readText(key)), LazyThreadSafetyMode.PublicationOnly)).Value;
+        key => new(() =>
+        {
+            string text = readText(key);
+            Modules?.Remember(key, text);
+            return IncludeFeatures.Read(text);
+        }, LazyThreadSafetyMode.PublicationOnly)).Value;
 
     private string Folder(string path) => folders.GetOrAdd(path, key => IncludeInventory.Parent(key)!);
 

@@ -11,8 +11,9 @@ namespace Rocks.Build;
 /// <param name="Asked"><c>__has_include</c>로 물은 이름과 그때 찾는 자리에 있던 파일이다.</param>
 /// <param name="Names">경쟁 파일만으로 알 수 없는 번역 단위에서 함께 보는 모든 파일 이름의 해시다. 그럴 필요가 없으면 null이다.</param>
 /// <param name="Reason"><paramref name="Names"/>를 보는 이유다.</param>
+/// <param name="Modules">다른 모듈에서 받은 것의 상태다(11장). 옛 기록과 그 판정을 끈 빌드의 기록에는 없다.</param>
 internal sealed record IncludeState(int ParentSteps, IReadOnlyList<string> Rivals, IReadOnlyDictionary<string, IReadOnlyList<string>> Asked, string? Names = null,
-    string? Reason = null)
+    string? Reason = null, ModuleState? Modules = null)
 {
     /// <summary>도는 중에 파일이 바뀌었거나 읽지 못해 상태를 알 수 없다는 <see cref="Names"/> 값이다. 어느 상태와도 같지 않으므로 다음 빌드가 다시 컴파일한다.</summary>
     public const string Unknown = "unknown";

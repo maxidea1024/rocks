@@ -283,11 +283,16 @@ Result<void> FoliageBaseFollower::PlanBase(const FoliageBaseCell& cell,
     const FoliageRowKey row{cell.component, base.row};
     ObjectHandle component = base.component;
     Transform now;
+    // 지우기로 한 바닥은 World가 정리하기 전에도 없는 것이다. 정리는 Transaction을 닫은 뒤로 밀릴
+    // 수 있다.
     const auto read = [&]() noexcept {
-        return static_cast<bool>(
-            world_.With<SceneComponent>(component, [&now](const SceneComponent& value) noexcept {
-                now = value.WorldTransformOrComponents();
-            }));
+        return !world_.IsPendingDestroy(component) &&
+               world_
+                   .With<SceneComponent>(component,
+                                         [&now](const SceneComponent& value) noexcept {
+                                             now = value.WorldTransformOrComponents();
+                                         })
+                   .IsOk();
     };
     if (!read()) {
         const bool isDeleted = touched.Contains(base.component) || touched.Contains(base.owner);

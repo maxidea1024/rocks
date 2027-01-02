@@ -327,11 +327,17 @@ TEST(MakeHlodActor_ContentHash) {
         outputs[0].instances[0] = At(11.0, 0.0, 0.0).ToMatrix();
         auto moved = hash(world, make(author, 3));
         CHECK((moved && !(moved.Value() == first)));
+        // 저장은 참조하는 에셋을 연다. 색인에만 있는 것은 열 수 없으므로 저장하는 동안 뺀다.
+        for (const uint64 asset : {ChairMesh, PaintMaterial}) {
+            scene.scene.project.index.RemoveUnsavedDerivedAsset(FixedId(asset));
+        }
+
         REQUIRE(author.Save());
     }
 
     LevelAuthor reopened(scene.scene, LevelId, LevelPath, AuthorSalt + 1);
     REQUIRE(reopened.ready);
+    REQUIRE((PutAsset(scene, ChairMesh, 1) && PutAsset(scene, PaintMaterial, 1)));
     World& world = reopened.GetWorld();
     const ObjectHandle actor = world.FindActorByEntityId(Guid{97, 1});
     auto read = hash(world, actor);

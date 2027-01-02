@@ -11,8 +11,10 @@ namespace Rocks.Build;
 // 문자열이면 파일 ID를 얻지 못했거나 정체를 믿을 수 없는 것이고, 그 출력은 검사 때 다시 해시한다. RecordedAt은 해시를 잰 때다(UTC ticks — 옛 기록은 0).
 internal sealed record CachedOutput(string Hash, long Size, long ModifiedTicks, string FileId, long RecordedAt = 0);
 
-// PreciseKey와 Includes는 새 include 판정의 값이다(Docs/Design/BuildReuse 10.5절). 옛 기록과 판정을 끈 빌드의 기록에는 없다.
-internal sealed record CachedAction(string Key, Dictionary<string, CachedOutput> Outputs, string? PreciseKey = null, IncludeState? Includes = null);
+// PreciseKey와 Includes는 새 include 판정의 값이다(Docs/Design/BuildReuse 10.5절). ModuleKey는 모듈이 늘어도 다시 쓰는 판정의 key다(11장). 옛 기록과 판정을 끈
+// 빌드의 기록에는 없다.
+internal sealed record CachedAction(string Key, Dictionary<string, CachedOutput> Outputs, string? PreciseKey = null, IncludeState? Includes = null,
+    string? ModuleKey = null);
 
 /// <summary>
 /// 액션 하나의 증분 판정이다. Current면 실행하지 않는다. Avoidable은 헤더 이름 목록 때문에 다시 돌지만 새 include 판정으로는 다시 쓸 수 있을 때의 지난
@@ -20,8 +22,8 @@ internal sealed record CachedAction(string Key, Dictionary<string, CachedOutput>
 /// </summary>
 internal readonly record struct ActionVerdict(bool Current, AvoidableRun? Avoidable = null);
 
-/// <summary>다시 쓸 수 있던 액션의 지난 의존 기록과 include 상태다.</summary>
-internal sealed record AvoidableRun(IReadOnlyList<DependencyEntry> Dependencies, IncludeState Includes);
+/// <summary>다시 쓸 수 있던 액션의 지난 의존 기록과 include 상태다. ObjectHash는 모듈이 늘어도 다시 쓰는 판정이 본 것일 때의 지난 object다.</summary>
+internal sealed record AvoidableRun(IReadOnlyList<DependencyEntry> Dependencies, IncludeState Includes, string? ObjectHash = null);
 
 // native-cache.json의 형식이다. Format이 다르거나 읽지 못하면 전부 miss다(검증하지 않은 출력은 재사용하지 않는다).
 // SavedAt은 저장한 때, BootedAt은 그때 PC를 켠 때다(UTC ticks — 옛 기록은 0). 전원이 끊긴 뒤 막 쓴 출력을 가리는 데 쓴다(4.7절).
@@ -48,6 +50,7 @@ internal sealed class IncrementalStore
     private readonly ConcurrentDictionary<string, CachedAction> actions;
 
     // 이 빌드가 include 상태를 채운 옛 기록의 id다.
+    // 값은 기록 전체를 옮겼는가다. 거짓이면 모듈의 상태만 더했다.
     private readonly ConcurrentDictionary<string, bool> migrations = new(StringComparer.Ordinal);
 
     // 파일에 있는 기록이다. 같으면 다시 쓰지 않는다(저장한 때만 다른 파일을 빌드마다 쓰지 않는다).
@@ -59,7 +62,7 @@ internal sealed class IncrementalStore
         Dictionary<string, CachedAction>? loaded = null;
         try
         {
-            if (File.Exists(path))
+            if (PathProbe.IsFile(path))
             {
                 CachedIndex? index = JsonSerializer.Deserialize<CachedIndex>(File.ReadAllText(path));
                 if (index is { Format: Format, Actions: not null } && index.Actions.Values.All(action => action?.Key is not null &&
@@ -98,7 +101,8 @@ internal sealed class IncrementalStore
         IncludeCheck? check = keys.Precise is null ? null : inputs?.Includes;
         bool listed = cached.Key == keys.Listing;
         bool precise = check is not null && cached.Includes is not null && cached.PreciseKey == keys.Precise;
-        if (!listed && !precise)
+        bool modules = check?.Modules is not null && cached.Includes?.Modules is not null && keys.Modules is not null && cached.ModuleKey == keys.Modules;
+        if (!listed && !precise && !modules)
         {
             return default;
         }
@@ -107,7 +111,7 @@ internal sealed class IncrementalStore
         bool refreshed = false;
         foreach (string output in action.Outputs)
         {
-            if (!cached.Outputs.TryGetValue(output, out CachedOutput? record) || !File.Exists(output))
+            if (!cached.Outputs.TryGetValue(output, out CachedOutput? record) || !PathProbe.IsFile(output))
             {
                 return default;
             }
@@ -140,7 +144,8 @@ internal sealed class IncrementalStore
 
             foreach (DependencyEntry dependency in dependencies)
             {
-                if (!DependencyCurrent(dependency, inputs))
+                // 정의 헤더가 달라졌으면 다른 두 key도 다르다. 모듈 판정은 그 내용을 key와 매크로의 값으로 본다.
+                if (!DependencyCurrent(dependency, inputs) && !(modules && !listed && !precise && ModuleCheck.IsDefinitions(action, dependency.Path)))
                 {
                     return default;
                 }
@@ -155,6 +160,9 @@ internal sealed class IncrementalStore
             check.Report.Compare(action.Id);
         }
 
+        bool reusable = modules && !precise && check!.Difference(action, dependencies!, cached.Includes!) is null &&
+            check.ModuleDifference(action, dependencies!, cached.Includes!) is null;
+
         if (check is { Mode: NativeIncludeCheck.Shadow } && listed && difference is not null)
         {
             check.Report.Strict(action.Id, difference);
@@ -162,6 +170,17 @@ internal sealed class IncrementalStore
 
         // 켠 빌드도 새 값이 없는 옛 기록은 이름 목록으로 본다.
         bool current = check is { Mode: NativeIncludeCheck.On } && cached.Includes is not null ? precise && difference is null : listed;
+        if (!current && reusable)
+        {
+            if (check!.Modules!.Mode == NativeModuleReuse.Shadow)
+            {
+                return new(false, new(dependencies!, cached.Includes!, cached.Outputs[action.Outputs[0]].Hash));
+            }
+
+            check.Modules.Report.Reuse(action.Id);
+            current = true;
+        }
+
         if (!current)
         {
             return new(false, precise && difference is null ? new(dependencies!, cached.Includes!) : null);
@@ -169,7 +188,8 @@ internal sealed class IncrementalStore
 
         // 옛 기록의 이전이다: 이름 목록까지 같으므로 지금 상태가 컴파일할 때의 상태다. 도는 중에 입력이 바뀐 빌드의 것은 버린다(ForgetMigrated).
         // 읽지 못해 알 수 없으면 옮기지 않는다. 다음 빌드가 다시 해 본다.
-        IncludeState? taken = check is not null && cached.Includes is null ? check.Capture(action, dependencies!) : null;
+        IncludeState? taken = check is null ? null : cached.Includes is null ? check.Capture(action, dependencies!)
+            : precise && cached.Includes.Modules is null ? check.WithModules(action, dependencies!, cached.Includes) : null;
         bool migrated = taken is not null && taken.Names != IncludeState.Unknown;
         if (refreshed || migrated)
         {
@@ -178,12 +198,16 @@ internal sealed class IncrementalStore
             {
                 Outputs = verified,
                 PreciseKey = migrated ? keys.Precise : cached.PreciseKey,
+                ModuleKey = migrated && taken!.Modules is not null ? keys.Modules : cached.ModuleKey,
                 Includes = migrated ? taken : cached.Includes
             };
             if (migrated)
             {
-                migrations[action.Id] = true;
-                check!.Report.Adopt(action.Id);
+                migrations[action.Id] = cached.Includes is null;
+                if (cached.Includes is null)
+                {
+                    check!.Report.Adopt(action.Id);
+                }
             }
         }
 
@@ -202,7 +226,7 @@ internal sealed class IncrementalStore
         try
         {
             return inputs is null
-                ? File.Exists(dependency.Path) && Fingerprints.FileHash(dependency.Path) == dependency.Hash
+                ? PathProbe.IsFile(dependency.Path) && Fingerprints.FileHash(dependency.Path) == dependency.Hash
                 : inputs.Exists(dependency.Path) && inputs.Content(dependency.Path) == dependency.Hash;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
@@ -212,6 +236,12 @@ internal sealed class IncrementalStore
     }
 
     public void Publish(NativeAction action, string key, BuildInputs? inputs = null) => Publish(action, new ActionKeys(key), inputs);
+
+    /// <summary>
+    /// 공유 저장소에서 받은 출력의 이름 목록 key 자리에 적는 값이다. 어느 key와도 같지 않으므로, 정밀 include 검증을 끄거나 견주기로 되돌린 빌드는 받은
+    /// 것을 모두 다시 컴파일한다(Docs/Design/BuildReuse 3.5절).
+    /// </summary>
+    public const string RestoredKey = "restored";
 
     /// <summary>방금 게시한 출력을 적는다. <paramref name="includes"/>는 컴파일할 때의 include 상태다(새 판정을 쓰지 않으면 null).</summary>
     public void Publish(NativeAction action, ActionKeys keys, BuildInputs? inputs = null, IncludeState? includes = null)
@@ -229,7 +259,7 @@ internal sealed class IncrementalStore
         }
 
         migrations.TryRemove(action.Id, out _);
-        actions[action.Id] = new CachedAction(keys.Listing, outputs, includes is null ? null : keys.Precise, includes);
+        actions[action.Id] = new CachedAction(keys.Listing, outputs, includes is null ? null : keys.Precise, includes, includes?.Modules is null ? null : keys.Modules);
     }
 
     public void Forget(string id) => actions.TryRemove(id, out _);
@@ -242,9 +272,10 @@ internal sealed class IncrementalStore
     {
         foreach (string id in migrations.Keys)
         {
-            if (migrations.TryRemove(id, out _) && actions.TryGetValue(id, out CachedAction? record))
+            if (migrations.TryRemove(id, out bool whole) && actions.TryGetValue(id, out CachedAction? record))
             {
-                actions[id] = record with { PreciseKey = null, Includes = null };
+                actions[id] = whole ? record with { PreciseKey = null, Includes = null, ModuleKey = null }
+                    : record with { Includes = record.Includes! with { Modules = null }, ModuleKey = null };
             }
         }
     }
@@ -254,7 +285,7 @@ internal sealed class IncrementalStore
     {
         foreach ((string id, CachedAction record) in actions)
         {
-            if (!planned.Contains(id) && !record.Outputs.Keys.Any(File.Exists))
+            if (!planned.Contains(id) && !record.Outputs.Keys.Any(PathProbe.IsFile))
             {
                 actions.TryRemove(id, out _);
             }
@@ -274,7 +305,7 @@ internal sealed class IncrementalStore
     /// </summary>
     public void Save(IReadOnlyDictionary<string, CachedAction> records)
     {
-        if (File.Exists(path) && saved.Count == records.Count &&
+        if (PathProbe.IsFile(path) && saved.Count == records.Count &&
             records.All(pair => saved.TryGetValue(pair.Key, out CachedAction? kept) && ReferenceEquals(kept, pair.Value)))
         {
             return;
@@ -328,7 +359,7 @@ internal static class AtomicFiles
         }
         finally
         {
-            if (File.Exists(temporary))
+            if (PathProbe.IsFile(temporary))
             {
                 File.Delete(temporary);
             }
@@ -361,7 +392,7 @@ internal static class Fingerprints
     internal static bool WrittenSince(string path, DateTime moment)
     {
         DateTime written = File.GetLastWriteTimeUtc(path);
-        return (written >= moment - ClockStep && written <= DateTime.UtcNow + ClockStep) || (!File.Exists(path) && !Directory.Exists(path));
+        return (written >= moment - ClockStep && written <= DateTime.UtcNow + ClockStep) || (!PathProbe.IsFile(path) && !PathProbe.IsDirectory(path));
     }
 
     /// <summary>
@@ -412,16 +443,17 @@ internal static class Fingerprints
     /// 자신은 빼지 않는다(out 아래를 직접 선언한
     /// Generated 같은 루트 포함). headersOnly가 아니면(DeclaredInputs·Toolchain) .git만 뺀다.
     /// </summary>
-    public static IEnumerable<string> TreeFiles(string root, bool headersOnly, string? exclude = null, string? buildRoot = null)
+    /// <param name="tree">폴더 목록의 기억이다(<see cref="ReadAhead"/>). 없으면 폴더마다 지금 읽는다.</param>
+    public static IEnumerable<string> TreeFiles(string root, bool headersOnly, string? exclude = null, string? buildRoot = null, SourceTreeSnapshot? tree = null)
     {
-        var pending = new Stack<string>();
+        tree ??= new();
+        var pending = new Stack<(string Directory, bool Link)>();
         var visited = new HashSet<string>(NativeToolchains.PathComparer);
-        pending.Push(DirectoryPath.Full(root));
+        pending.Push((DirectoryPath.Full(root), true));
         while (pending.Count != 0)
         {
-            string directory = pending.Pop();
-            var directoryInfo = new DirectoryInfo(directory);
-            string identity = directoryInfo.ResolveLinkTarget(true)?.FullName ?? directoryInfo.FullName;
+            (string directory, bool link) = pending.Pop();
+            string identity = (link ? new DirectoryInfo(directory).ResolveLinkTarget(true)?.FullName : null) ?? directory;
             // root include가 out의 병렬 action 임시 폴더까지 탐색하면 생성/삭제와 경합한다.
             // Generated/SDK include처럼 out 내부를 직접 선언한 root는 독립 입력으로 검사한다.
             if (!visited.Add(identity) ||
@@ -432,7 +464,8 @@ internal static class Fingerprints
                 continue;
             }
 
-            foreach (string file in Directory.EnumerateFiles(directory).Order(StringComparer.Ordinal))
+            SourceDirectory listing = tree.Directory(directory) ?? throw new DirectoryNotFoundException($"Could not find a part of the path '{directory}'.");
+            foreach (string file in listing.Files.Select(name => Path.Join(directory, name)).Order(StringComparer.Ordinal))
             {
                 if (!headersOnly || HeaderExtensions.Contains(Path.GetExtension(file)))
                 {
@@ -440,19 +473,42 @@ internal static class Fingerprints
                 }
             }
 
-            foreach (string child in Directory.EnumerateDirectories(directory).OrderDescending(StringComparer.Ordinal))
+            foreach ((string child, string name, bool childLink) in listing.Directories.Select(entry => (Path.Join(directory, entry.Name), entry.Name, entry.Link))
+                .OrderByDescending(entry => entry.Item1, StringComparer.Ordinal))
             {
-                if (!ExcludedChild(child, headersOnly))
+                if (!ExcludedChild(child, name, headersOnly, tree))
                 {
-                    pending.Push(child);
+                    pending.Push((child, childLink));
                 }
             }
         }
     }
 
-    private static bool ExcludedChild(string child, bool headersOnly)
+    /// <summary>
+    /// roots 아래의 폴더 목록을 여러 개씩 함께 읽어 둔다. 폴더를 여는 것은 CPU가 아니라 기다림이라(백신이 바쁜 PC에서 하나에 수 ms), <see cref="TreeFiles"/>가
+    /// 하나씩 열면 큰 타깃의 입력 확인이 1분 넘게 걸린다. 결과는 TreeFiles에 넘긴다. 읽지 못한 폴더는 두고, TreeFiles가 그 오류를 낸다.
+    /// </summary>
+    internal static SourceTreeSnapshot ReadAhead(IEnumerable<string> roots, bool headersOnly, string? exclude, string? buildRoot, CancellationToken cancellationToken = default)
     {
-        string name = Path.GetFileName(child);
+        var tree = new SourceTreeSnapshot();
+        string[] starts = [.. roots.Select(DirectoryPath.Full).Distinct(NativeToolchains.PathComparer)];
+        HashSet<string> started = starts.ToHashSet(NativeToolchains.PathComparer);
+        HashSet<string> skipped = new[] { exclude, headersOnly && buildRoot is not null ? Path.Combine(buildRoot, "out") : null }.OfType<string>().Select(DirectoryPath.Full)
+            .ToHashSet(NativeToolchains.PathComparer);
+        tree.ReadAhead(starts, (directory, listing, child) =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return child != ".git" && !(headersOnly && (child.StartsWith('.') || (!started.Contains(directory) && IsOtherOutput(listing)))) &&
+                !skipped.Contains(Path.Join(directory, child));
+        });
+        return tree;
+    }
+
+    // Rocks 출력 표지는 네이티브 엔진 잠금(.native-build.lock)과 CLI 호출 잠금(.rocks-invocation.lock) 둘이다.
+    private static bool IsOtherOutput(SourceDirectory listing) => listing.HasFile(".native-build.lock") || listing.HasFile(".rocks-invocation.lock");
+
+    private static bool ExcludedChild(string child, string name, bool headersOnly, SourceTreeSnapshot tree)
+    {
         if (name == ".git")
         {
             return true;
@@ -463,15 +519,23 @@ internal static class Fingerprints
             return false;
         }
         // 실측: .claude/worktrees 아래 헤더가 FoundationTests 액션 key에 들어가 다른 작업 사본의 편집이 이 빌드를 깨뜨렸다.
-        // Rocks 출력 표지는 네이티브 엔진 잠금(.native-build.lock)과 CLI 호출 잠금(.rocks-invocation.lock) 둘이다.
-        if (name.StartsWith('.') || File.Exists(Path.Combine(child, ".native-build.lock")) ||
-            File.Exists(Path.Combine(child, ".rocks-invocation.lock")))
+        if (name.StartsWith('.'))
         {
             return true;
         }
 
-        string git = Path.Combine(child, ".git");
-        if (!File.Exists(git) && !Directory.Exists(git))
+        // 목록을 읽은 뒤 사라진 폴더는 빼지 않는다. 들어갈 때 오류가 난다.
+        if (tree.Directory(child) is not SourceDirectory inside)
+        {
+            return false;
+        }
+
+        if (IsOtherOutput(inside))
+        {
+            return true;
+        }
+
+        if (!inside.HasFile(".git") && !inside.HasDirectory(".git"))
         {
             return false;
         }
@@ -507,17 +571,21 @@ internal static class Fingerprints
     {
         var files = new SortedSet<string>(NativeToolchains.PathComparer);
         var tokens = new List<string>();
-        foreach (string path in paths.Distinct(NativeToolchains.PathComparer))
+        string[] distinct = [.. paths.Distinct(NativeToolchains.PathComparer)];
+        SourceTreeSnapshot? tree = null;
+        foreach (string path in distinct)
         {
             cancellationToken.ThrowIfCancellationRequested();
             tokens.Add(path);
-            if (File.Exists(path))
+            if (PathProbe.IsFile(path))
             {
                 files.Add(path);
             }
-            else if (Directory.Exists(path))
+            else if (PathProbe.IsDirectory(path))
             {
-                foreach (string file in memo?.Tree(path, headersOnly, exclude, buildRoot) ?? TreeFiles(path, headersOnly, exclude, buildRoot))
+                // 첫 폴더를 만나면 남은 폴더까지 함께 읽는다.
+                tree ??= memo is null ? ReadAhead(distinct.Where(PathProbe.IsDirectory), headersOnly, exclude, buildRoot, cancellationToken) : null;
+                foreach (string file in memo?.Tree(path, headersOnly, exclude, buildRoot) ?? TreeFiles(path, headersOnly, exclude, buildRoot, tree))
                 {
                     if (skip is null || !skip(file))
                     {
@@ -531,11 +599,22 @@ internal static class Fingerprints
             }
         }
 
-        foreach (string file in files)
+        string[] ordered = [.. files];
+        var hashes = new string[ordered.Length];
+        memo?.Load(ordered);
+        if (memo is null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            tokens.Add(file);
-            tokens.Add(memo?.Raw(file) ?? FileHash(file));
+            ParallelReads.For(ordered.Length, index =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                hashes[index] = FileHash(ordered[index]);
+            });
+        }
+
+        for (int index = 0; index < ordered.Length; ++index)
+        {
+            tokens.Add(ordered[index]);
+            tokens.Add(memo?.Raw(ordered[index]) ?? hashes[index]);
         }
 
         return Strings(tokens);

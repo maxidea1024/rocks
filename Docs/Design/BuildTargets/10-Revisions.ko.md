@@ -84,4 +84,7 @@
 | 80 | 2027-01-02 | 3.4절 BS16과 BD70: 게임 설정에서만 컴파일되는 엔진 시험 둘이 어느 타깃에서도 돌지 않는 것을 적고, 그것을 돌릴 `EngineGameTests`의 범위, CI 시간의 어림, 오브젝트 재사용을 정했다. 구현 전이다 |
 | 81 | 2027-01-02 | 3.8절 BS8d9: 이미 지은 Monolithic object에서 export 누락을 찾는 명령 `modular-exports`. 묶음마다 CI의 EngineModular 링크에서야 드러나던 것을 빌드 직후에 안다 |
 | 82 | 2027-01-02 | CI `native` 작업의 검증 단계가 서로를 막지 않게 하고 Windows의 commandlet과 Modular 타깃을 묶음 `modular`로 나눴다(3.14절, BD72) |
+| 83 | 2027-01-02 | 3.3절 에디터가 싣고 시작하는 리플렉션 모듈(BD71): 목록에서 빠진 모듈을 정책 `editor-reflection-modules`가 찾는다 |
 | 84 | 2027-01-02 | 3.16절 BS17: 시험 실행 파일을 여러 프로세스로 나눠 돌리는 실행기(BD73). EngineTests가 15분 제한에 끊기던 것을 없앤다. 개정 82의 결정 번호가 3.15절과 겹쳐 BD72으로 고쳤다. Windows의 묶음 `modular`도 셰이더 도구를 받는다(commandlet 시험이 엔진 셰이더를 쿠킹한다) |
+| 85 | 2027-01-02 | 3.14절: CI의 Windows 묶음 `release`가 엔진 모듈을 Release로 컴파일한다(BD74). `EnginePlume`이 Release에서만 컴파일되지 않던 것을 CI가 잡지 못했다 |
+| 86 | 2027-01-02 | 3.14·3.16절: macOS도 묶음 `modular`를 따로 둔다(BD72). Foundation, commandlet, `EngineModular`를 한 작업에 두니 6시간에 끊겼다. `EngineModular`의 첫 측정값을 적었다 |

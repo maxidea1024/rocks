@@ -59,8 +59,10 @@ namespace Rocks.Build.Cli
         // 두 번 하지 않는다, Docs/Design/ReflectionHeaderParser.ko.md HP7c).
         // sdkVariant가 Editor·Server면 SDK 내보내기가 부른 그 변형 타깃의 build다(Docs/Design/RocksStrata 30.4절 1, Docs/Design/BuildTargets 3.7절
         // BS7b). 빌드가 끝나면 그 구성의 변형으로 조립에 더한다.
+        // snapshots가 있으면 선행 타깃 빌드다. 소스와 HEAD가 바로 앞 빌드와 같으면 그 git 상태를 쓴다(Docs/Design/BuildReuse 9.12절).
         internal static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken, UnityProfileRun? profile,
-            SdkAssembly? sdkAssembly = null, bool prerequisites = true, NativeToolchain? knownToolchain = null, SdkVariant? sdkVariant = null)
+            SdkAssembly? sdkAssembly = null, bool prerequisites = true, NativeToolchain? knownToolchain = null, SdkVariant? sdkVariant = null,
+            EvidenceSnapshotChain? snapshots = null)
         {
             if (sdkVariant is not null && (sdkVariant == SdkVariant.Game || sdkAssembly is null || args.Length == 0 || args[0] != "build"))
             {
@@ -69,7 +71,7 @@ namespace Rocks.Build.Cli
 
             if (args.Length == 0)
             {
-                throw new ArgumentException("Expected build, test, sdk, game, sparks, bootstrap, clean, sdk-register, sdk-unregister, associate, " +
+                throw new ArgumentException("Expected build, test, sdk, game, sparks, bootstrap, clean, clear-compile-store, sdk-register, sdk-unregister, associate, " +
                     "new-project, shell-register, shell-unregister, unity-profile, run-tests, or projectfiles command.");
             }
 
@@ -101,6 +103,8 @@ namespace Rocks.Build.Cli
                 "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "check", "windows-sdk"], StringComparer.Ordinal),
                 // bootstrap한 도구 파일의 BLAKE3를 manifest에 기록한다(Docs/Design/ContentHash.ko.md 4.1.3절).
                 ThirdPartyRecordBlake3Command.Name => new HashSet<string>(["root", "library", "store"], StringComparer.Ordinal),
+                // 작업 사본들이 함께 쓰는 컴파일 결과 저장소를 비운다(Docs/Design/BuildReuse 3.6.3절).
+                ClearCompileStoreCommand.Name => new HashSet<string>(["root"], StringComparer.Ordinal),
                 // 출력 디렉터리 하나를 비운다(Docs/Design/ProjectFiles.ko.md 7.3절 — Visual Studio Clean·Rebuild가 부른다).
                 CleanCommand.Name => new HashSet<string>(["root", "project", "target", "configuration", "platform", "android-abi", "ios-sdk", "output"], StringComparer.Ordinal),
                 // 설치 SDK 등록부와 게임 프로젝트 연결(Docs/Design/ProjectFiles.ko.md 10.1·10.2절).
@@ -180,6 +184,11 @@ namespace Rocks.Build.Cli
             if (args[0] == ThirdPartyRecordBlake3Command.Name)
             {
                 return ThirdPartyRecordBlake3Command.Run(options);
+            }
+
+            if (args[0] == ClearCompileStoreCommand.Name)
+            {
+                return ClearCompileStoreCommand.Run(options);
             }
 
             if (args[0] is not ("build" or "test" or "sdk"))
@@ -384,7 +393,7 @@ namespace Rocks.Build.Cli
             FileHashCache.BuildInputs.Attach(Path.Combine(root, "out", ".rocks-file-hashes.json"));
             phases.Mark("prepare.file-hashes");
             var evidence = await BuildEvidence.StartAsync(root, Path.GetRelativePath(Path.Combine(root, "out"), output), toolchain.Environment,
-                phases: phases);
+                phases: phases, chain: snapshots);
             // 나란히 도는 다른 빌드가 방금 읽은 소스를 다시 읽지 않게 바로 저장한다(Docs/Design/UnityBuildPch.ko.md 4.8절).
             FileHashCache.SourceSnapshots.Share();
             phases.Mark("prepare.source-snapshot.share");
@@ -423,6 +432,8 @@ namespace Rocks.Build.Cli
 
                 // 선행 타깃을 자기 규칙으로, 같은 옵션(구성·도구 체인·플랫폼·빌드 방식)으로 따로 빌드한다(3.11절). 목록은 이미 평탄하므로 안쪽
                 // 빌드는 선행 타깃을 다시 펼치지 않는다. 출력은 그 타깃의 기본 출력이고 --output이면 형제 디렉터리다.
+                // 선행 빌드는 바로 이어서 돈다. 소스가 그대로면 git status를 시작에 다시 부르지 않는다. 첫 빌드는 이 빌드의 시작, 그다음은 앞 빌드의 끝의 것을 쓴다.
+                var prerequisiteSnapshots = new EvidenceSnapshotChain { Latest = evidence.AtStart };
                 foreach (TargetRules prerequisite in prerequisiteTargets)
                 {
                     string[] prerequisiteArguments = ["build", .. options.Where(pair => pair.Key is not ("target" or "output" or TestJobsOption))
@@ -433,7 +444,8 @@ namespace Rocks.Build.Cli
                     Console.WriteLine($"Prerequisite target {prerequisite.Name}: building before {targetName}.");
                     var prerequisiteStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     // 선행 빌드는 주 빌드와 같은 컴파일러·플랫폼 옵션이라 같은 툴체인이다(다시 찾지 않는다).
-                    int prerequisiteExit = await RunAsync(prerequisiteArguments, cancellationToken, null, null, prerequisites: false, knownToolchain: toolchain);
+                    int prerequisiteExit = await RunAsync(prerequisiteArguments, cancellationToken, null, null, prerequisites: false, knownToolchain: toolchain,
+                        snapshots: prerequisiteSnapshots);
                     evidence.RecordStep("prerequisite", prerequisiteArguments, prerequisiteExit,
                         System.Diagnostics.Stopwatch.GetElapsedTime(prerequisiteStart));
                     if (prerequisiteExit != 0)
@@ -876,7 +888,7 @@ namespace Rocks.Build.Cli
                         var checkStart = System.Diagnostics.Stopwatch.GetTimestamp();
                         // 제한은 멈춘 검사를 끊는 장치다(CheckTimeLimit). meta는 시험마다 MetaCompiler·Clang을 띄우고 실행 하나가 AST JSON을 두 벌
                         // (에디터·게임 조합) 읽어 CPU를 25초 가까이 쓴다. 3–4코어 CI 러너에서 약 100분 걸리므로 다른 검사보다
-                        // 넉넉히 둔다(탐침 하나의 멈춤은 MetaTests.ProbeTimeout이 끊는다).
+                        // 넉넉히 둔다(탐침 하나의 멈춤은 MetaTests.ProbeTimeLimit이 끊는다).
                         ProcessTimeLimit? checkLimit = check[0] == "meta" ? null : CheckTimeLimit(check[0]);
                         var tested = await ProcessRunner.RunAsync(new("dotnet", command, root, toolchain.Environment, Timeout: MetaCheckLimit,
                             OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine, TimeLimit: checkLimit, Purpose: $"running the {check[0]} checks"), cancellationToken);

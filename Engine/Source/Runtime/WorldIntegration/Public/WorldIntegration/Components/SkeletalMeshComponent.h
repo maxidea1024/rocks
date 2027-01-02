@@ -1434,6 +1434,36 @@ public:
     Result<void> SetAnimationCompositionPaused(AnimationCompositionHandle handle,
                                                bool paused) noexcept;
 
+    // 재생 handle이 leaderMesh의 재생 leader와 같은 자리를 지나가게 한다(6.12절 — UE
+    // MontageSync_Follow). 두 캐릭터가 함께 하는 동작을 한 박자로 움직일 때 쓴다. 부르면 바로
+    // leader의 자리로 간다. leaderMesh는 같은 World의 메시이고 자기 자신이어도 된다. 섹션의 이름과
+    // 시간이 같은 컴포지션끼리 쓴다.
+    //
+    // 사용 예(처치 동작):
+    //   auto attack = attacker.PlayAnimationComposition(attackerComposition);
+    //   auto hit = victim.PlayAnimationComposition(victimComposition);
+    //   if (attack && hit) {
+    //       (void)victim.FollowAnimationComposition(hit.Value(), attacker.Handle(),
+    //                                               attack.Value());
+    //   }
+    //
+    // 따르는 동안 handle의 섹션, 위치, 연결, 배율, 일시정지를 바꾸는 함수는 Unsupported다. 정지는
+    // 된다. 블렌드는 각자의 설정대로 흐른다. 어느 한쪽이 끝나거나 컴포넌트가 사라지면 저절로
+    // 풀리고, handle은 그 자리에서 스스로 재생한다. 이미 따르고 있으면 새 leader로 바뀐다. 로드를
+    // 기다리는 재생도 쓸 수 있다.
+    //
+    // 오류(실패하면 앞의 관계가 그대로다): 어느 쪽이든 끝난 재생이거나 leaderMesh가 이 World의
+    // SkeletalMeshComponent가 아니면 StaleHandle, 어느 쪽이든 끊겼거나 블렌드 아웃 중이면
+    // Unsupported, 자기 자신이면 InvalidArgument, 따르는 관계가 고리가 되면 CycleDetected, 할당
+    // 실패.
+    Result<void> FollowAnimationComposition(AnimationCompositionHandle handle,
+                                            ObjectHandle leaderMesh,
+                                            AnimationCompositionHandle leader) noexcept;
+    // 따르기를 그만두고 지금 자리에서 마지막 배율로 스스로 재생한다. 따르지 않는 재생이면 아무 일도
+    // 하지 않는다.
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> StopFollowingAnimationComposition(AnimationCompositionHandle handle) noexcept;
+
     // 재생의 지금 상태다. 끝난 재생이면 비어 있다.
     Optional<AnimationCompositionStatus>
     FindAnimationComposition(AnimationCompositionHandle handle) const noexcept;
@@ -2594,6 +2624,11 @@ private:
     Result<void> ScriptSetNextAnimationCompositionSection(AnimationCompositionHandle handle,
                                                           StringView section,
                                                           StringView next) noexcept;
+    // leaderMesh는 leader를 재생하는 메시다. null이면 StaleHandle이다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "FollowAnimationComposition")
+    Result<void> ScriptFollowAnimationComposition(AnimationCompositionHandle handle,
+                                                  WeakObjectRef<SkeletalMeshComponent> leaderMesh,
+                                                  AnimationCompositionHandle leader) noexcept;
     // 끝난 재생이면 값이 없다. 섹션 이름을 할당하지 못하면 Warning을 내고 값이 없다.
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "FindAnimationComposition")
     Optional<AnimationCompositionScriptStatus>
