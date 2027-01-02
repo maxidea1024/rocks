@@ -20,7 +20,8 @@ Result<void> MeasurePlantGradient(const PlantSkeleton& skeleton, const PlantSkel
 
 // 줄기가 아닌 가지의 밑동 굵기다. 첫 점은 부모의 점이라 다음 두 점에서 이어 구한다(UE
 // GetBranchPointScale).
-float BranchBaseRadius(const PlantSkeleton& skeleton, const PlantSkeletonTree& tree,
-                       uint32 branch) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API float BranchBaseRadius(const PlantSkeleton& skeleton,
+                                                 const PlantSkeletonTree& tree,
+                                                 uint32 branch) noexcept;
 
 } // namespace rocks::plant
