@@ -871,6 +871,7 @@ TEST(Renderer_ReflectionCaptureWaitsForTextures) {
     inputs.allowCapture = false;
     REQUIRE(table.PlanCaptures(inputs, plan));
     CHECK(plan.waitingForTextures == 0 && !plan.textureWaitStarted);
+    CHECK(plan.waitingForScene == 3);
     inputs.allowCapture = true;
     // 지정 cube는 텍스처와 상관없이 찍는다.
     REQUIRE(table.PlanCaptures(inputs, plan));
@@ -882,7 +883,12 @@ TEST(Renderer_ReflectionCaptureWaitsForTextures) {
     inputs.texturesSettling = false;
     REQUIRE(table.PlanCaptures(inputs, plan));
     CHECK(plan.captures.Size() == 2 && plan.shadingRows.Size() == 3);
-    CHECK(plan.waitingForTextures == 0);
+    CHECK(plan.waitingForTextures == 0 && plan.waitingForScene == 0);
+    // 모두 찍은 뒤에는 장면이 다시 적재해도 기다리는 capture가 없다.
+    inputs.allowCapture = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.waitingForScene == 0);
+    inputs.allowCapture = true;
     REQUIRE(table.PlanCaptures(inputs, plan));
     CHECK(plan.captures.IsEmpty());
 

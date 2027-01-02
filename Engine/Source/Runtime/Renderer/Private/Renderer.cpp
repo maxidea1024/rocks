@@ -3638,16 +3638,6 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
     const uint32 polyteWaiting = WaitingPolyteMeshes();
     const bool sceneReady =
         scene.WaitingSections() == 0 && scene.PendingLoads() == 0 && polyteWaiting == 0;
-    if (!sceneReady && !capturesDeferredReported_ && table.LiveCount() > 0) {
-        capturesDeferredReported_ = true;
-        Log::Info(LogRenderer,
-                  "Reflection captures wait for the scene to load: {Sections} sections wait for "
-                  "materials, {Loads} instances or cubemaps and {Polyte} Polyte meshes are still "
-                  "loading",
-                  scene.WaitingSections(), scene.PendingLoads(), polyteWaiting);
-    }
-
-    capturesDeferredReported_ = capturesDeferredReported_ && !sceneReady;
     ReflectionCapturePlanInputs inputs;
     inputs.skyLightPresent = ReflectionCaptureExcludesSky(sky);
     inputs.skyDistanceThreshold = sky.skyDistanceThreshold;
@@ -3676,6 +3666,20 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
         return planned;
     }
 
+    // 찍을 것이 없으면 장면이 적재 중이어도 적지 않는다. 큰 월드에서는 메시가 계속 드나든다.
+    const bool sceneWaits = capturePlan_.waitingForScene != 0;
+    if (sceneWaits && !capturesDeferredReported_) {
+        Log::Info(LogRenderer,
+                  "{Count} reflection captures wait for the scene to load: {Sections} sections "
+                  "wait for materials, {Loads} instances or cubemaps and {Polyte} Polyte meshes "
+                  "are still loading",
+                  capturePlan_.waitingForScene, scene.WaitingSections(), scene.PendingLoads(),
+                  polyteWaiting);
+    }
+
+    // 텍스처를 기다리는 동안 장면이 다시 적재해도 같은 줄을 되풀이하지 않는다.
+    capturesDeferredReported_ =
+        sceneWaits || (capturesDeferredReported_ && capturePlan_.waitingForTextures != 0);
     if (capturePlan_.textureWaitStarted) {
         Log::Info(LogRenderer,
                   "{Count} reflection captures wait for their first picture until the textures "
