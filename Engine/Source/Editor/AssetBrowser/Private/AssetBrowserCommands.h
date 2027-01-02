@@ -27,5 +27,33 @@ inline constexpr TextLiteral AssetBrowserPreviewAssetsToolTipText =
     Loc("AssetBrowser.Commands.PreviewAssetsToolTip",
         "Loads the selected assets and previews them if possible");
 inline constexpr ui::KeyChord AssetBrowserPreviewAssetsChord{.key = input::Key::Space};
+// 아래 여섯은 UE FContentBrowserCommands(18–30행)와 글로벌 FindInContentBrowser의 이름과 키다.
+inline constexpr TextLiteral AssetBrowserOpenCommandText =
+    Loc("AssetBrowser.Commands.Open", "Open Assets or Folders");
+inline constexpr TextLiteral AssetBrowserOpenCommandToolTipText =
+    Loc("AssetBrowser.Commands.OpenToolTip",
+        "Opens the selected assets or folders, depending on the selection");
+inline constexpr TextLiteral AssetBrowserNewFolderCommandText =
+    Loc("AssetBrowser.Commands.NewFolder", "Create New Folder");
+inline constexpr TextLiteral AssetBrowserNewFolderCommandToolTipText =
+    Loc("AssetBrowser.Commands.NewFolderToolTip", "Creates new folder in selected path");
+inline constexpr TextLiteral AssetBrowserParentFolderCommandText =
+    Loc("AssetBrowser.Commands.ParentFolder", "Go Up to Parent Folder");
+inline constexpr TextLiteral AssetBrowserParentFolderCommandToolTipText =
+    Loc("AssetBrowser.Commands.ParentFolderToolTip",
+        "Opens the folder that contains the currently open one");
+inline constexpr TextLiteral AssetBrowserSaveCommandText =
+    Loc("AssetBrowser.Commands.Save", "Save Selected Item");
+inline constexpr TextLiteral AssetBrowserSaveCommandToolTipText =
+    Loc("AssetBrowser.Commands.SaveToolTip", "Save the selected item");
+inline constexpr TextLiteral AssetBrowserShowInFolderCommandText =
+    Loc("AssetBrowser.Commands.ShowInFolder", "Show in Folder View");
+inline constexpr TextLiteral AssetBrowserShowInFolderCommandToolTipText =
+    Loc("AssetBrowser.Commands.ShowInFolderToolTip",
+        "Selects the folder that contains this asset in the Asset Browser sources panel.");
+inline constexpr TextLiteral AssetBrowserCopyPathCommandText =
+    Loc("AssetBrowser.Commands.CopyPath", "Copy Selected Path");
+inline constexpr TextLiteral AssetBrowserCopyPathCommandToolTipText =
+    Loc("AssetBrowser.Commands.CopyPathToolTip", "Copy the paths of the selected items");
 
 } // namespace rocks::editor

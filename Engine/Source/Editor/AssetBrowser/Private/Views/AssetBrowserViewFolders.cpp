@@ -3,6 +3,7 @@
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserCommands.h"
 #include "../AssetBrowserLog.h"
+#include "../Model/AssetBrowserIcons.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserFolderRow.h"
 #include "AssetBrowserMenus.h"
@@ -18,6 +19,7 @@
 #include <AssetDatabase/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellContentSaving.h>
 #include <Localization/Loc.h>
@@ -25,6 +27,7 @@
 #include <Platform/RevealInFileManager.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -40,8 +43,6 @@ namespace {
 
 constexpr TextLiteral FolderAddImportText =
     Loc("AssetBrowser.Menu.AddImportContent", "Add/Import Content");
-constexpr TextLiteral FolderShowInExplorerText =
-    Loc("AssetBrowser.Menu.ShowInExplorer", "Show in Explorer");
 constexpr TextLiteral FolderShowInExplorerToolTipText =
     Loc("AssetBrowser.Menu.ShowInExplorerToolTip",
         "Finds this folder on disk and shows it in the file manager.");
@@ -584,6 +585,7 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
                                self->CreateFolderAt(singleKey, fromTree, user);
                            }),
                        .canExecute = FolderMenuEnabled(enabled),
+                       .icon = AssetNewFolderIcon,
                        .toolTip = Text::Format(enabled ? AssetBrowserNewFolderToolTipText
                                                        : AssetBrowserNewFolderCannotText,
                                                {{"Folder", folder}})});
@@ -598,7 +600,8 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
                     return Result<void>::Success();
                 });
             if (fill) {
-                menu.AddSubMenu(FolderAddImportText, Move(fill.Value()));
+                menu.AddSubMenu(FolderAddImportText, Move(fill.Value()),
+                                {.icon = ui::icons::PlusCircle});
             } else {
                 Log::Warning(LogAssetBrowser,
                              "The Asset Browser could not add the Add/Import Content submenu "
@@ -608,16 +611,18 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
         }
 
         menu.AddEntry(
-            FolderShowInExplorerText,
+            AssetBrowserShowInExplorerText,
             {.execute = Delegate<void()>::CreateLambda([self, singleKey]() noexcept {
                  self->ShowFolderInExplorer(self->FolderOfKey(singleKey));
              }),
              .canExecute = FolderMenuEnabled(singleKey != 0 && CanShowFolderInExplorer(single)),
+             .icon = AssetShowOnDiskIcon,
              .toolTip = FolderShowInExplorerToolTipText});
         menu.AddEntry(AssetBrowserCopyPathText,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self]() noexcept { self->CopyFolderPaths(); }),
                        .canExecute = FolderMenuEnabled(!folders.IsEmpty()),
+                       .icon = ui::icons::Copy,
                        .toolTip = FolderCopyPathToolTipText});
         // Rename은 폴더 하나일 때다(All 행에는 없다). 트리면 트리 행, 자산 보기면 카드에서
         // 편집한다.
@@ -633,6 +638,7 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
                                    }
                                }),
                            .canExecute = FolderMenuEnabled(enabled),
+                           .icon = AssetRenameIcon,
                            .toolTip = FolderRenameToolTipText},
                           ShortcutOf(GenericRenameCommand));
         }
@@ -656,6 +662,7 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
                                }
                            }),
                            .canExecute = FolderMenuEnabled(CanSaveFolders(folders.View())),
+                           .icon = ui::icons::SaveAll,
                            .toolTip = FolderSaveAllToolTipText});
         }
 
@@ -671,6 +678,7 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
                                }
                            }),
                            .canExecute = FolderMenuEnabled(CanDeleteFolders(folders.View())),
+                           .icon = ui::icons::Delete,
                            .toolTip = FolderDeleteToolTipText},
                           ShortcutOf(GenericDeleteCommand));
         }
@@ -679,6 +687,7 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self]() noexcept { self->ShowFolderReferences(); }),
                        .canExecute = FolderMenuEnabled(CanShowFolderReferences()),
+                       .icon = panel_icons::ReferenceViewer,
                        .toolTip = FolderReferenceToolTipText});
         break;
     }
@@ -704,7 +713,8 @@ void AssetBrowserView::FillFolderAddMenu(ui::MenuBuilder& menu, uint64 folderKey
                            self->OpenImportDialog();
                        }
                    }),
-                   .canExecute = FolderMenuEnabled(CanImportInto(path))});
+                   .canExecute = FolderMenuEnabled(CanImportInto(path)),
+                   .icon = AssetImportIcon});
     menu.BeginSection(AssetBrowserCreateBasicHeadingText);
     FillNewAssetEntries(menu, true, folderKey);
     menu.BeginSection(AssetBrowserCreateAdvancedHeadingText);

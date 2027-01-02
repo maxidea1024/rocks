@@ -281,26 +281,52 @@ private:
     // 명령 셋이다(33.14절 4). 정의는 한 번 만든다(다시 시작하면 같은 정의를 올린다). 패널 내용은
     // 열 때 지으므로 보기가 범위 목록을 만들 때 이미 올라와 있다.
     Result<void> RegisterCommands(ModuleStartContext& context) noexcept {
-        if (commandSet_.Find(AssetBrowserReferenceViewerCommand) == nullptr) {
-            if (auto added = commandSet_.Add(
-                    AssetBrowserReferenceViewerCommand, AssetBrowserReferenceViewerCommandText,
-                    AssetBrowserReferenceViewerToolTipText,
-                    {.primary = AssetBrowserReferenceViewerChord, .secondary = {}},
-                    AssetBrowserCommandsCategoryText);
-                !added) {
-                Log::Error(LogAssetBrowser,
-                           "The Asset Browser commands could not be defined ({Error})",
-                           ErrorCodeName(added.Error()));
-                return added;
+        const struct {
+            Guid id;
+            const TextLiteral& label;
+            const TextLiteral& toolTip;
+            ui::CommandChords chords;
+        } definitions[] = {
+            {AssetBrowserReferenceViewerCommand,
+             AssetBrowserReferenceViewerCommandText,
+             AssetBrowserReferenceViewerToolTipText,
+             {.primary = AssetBrowserReferenceViewerChord, .secondary = {}}},
+            {AssetBrowserPreviewAssetsCommand,
+             AssetBrowserPreviewAssetsCommandText,
+             AssetBrowserPreviewAssetsToolTipText,
+             {.primary = AssetBrowserPreviewAssetsChord, .secondary = {}}},
+            {AssetBrowserOpenCommand,
+             AssetBrowserOpenCommandText,
+             AssetBrowserOpenCommandToolTipText,
+             {.primary = {.key = input::Key::Enter},
+              .secondary = {.key = input::Key::E, .control = true}}},
+            {AssetBrowserNewFolderCommand,
+             AssetBrowserNewFolderCommandText,
+             AssetBrowserNewFolderCommandToolTipText,
+             {.primary = {.key = input::Key::N, .shift = true, .control = true}, .secondary = {}}},
+            {AssetBrowserParentFolderCommand,
+             AssetBrowserParentFolderCommandText,
+             AssetBrowserParentFolderCommandToolTipText,
+             {.primary = {.key = input::Key::Backspace, .control = true}, .secondary = {}}},
+            {AssetBrowserSaveCommand,
+             AssetBrowserSaveCommandText,
+             AssetBrowserSaveCommandToolTipText,
+             {.primary = {.key = input::Key::S, .control = true}, .secondary = {}}},
+            {AssetBrowserShowInFolderCommand,
+             AssetBrowserShowInFolderCommandText,
+             AssetBrowserShowInFolderCommandToolTipText,
+             {.primary = {.key = input::Key::B, .control = true}, .secondary = {}}},
+            {AssetBrowserCopyPathCommand,
+             AssetBrowserCopyPathCommandText,
+             AssetBrowserCopyPathCommandToolTipText,
+             {.primary = {.key = input::Key::C, .shift = true, .control = true}, .secondary = {}}}};
+        for (const auto& definition : definitions) {
+            if (commandSet_.Find(definition.id) != nullptr) {
+                continue;
             }
-        }
 
-        if (commandSet_.Find(AssetBrowserPreviewAssetsCommand) == nullptr) {
-            if (auto added = commandSet_.Add(
-                    AssetBrowserPreviewAssetsCommand, AssetBrowserPreviewAssetsCommandText,
-                    AssetBrowserPreviewAssetsToolTipText,
-                    {.primary = AssetBrowserPreviewAssetsChord, .secondary = {}},
-                    AssetBrowserCommandsCategoryText);
+            if (auto added = commandSet_.Add(definition.id, definition.label, definition.toolTip,
+                                             definition.chords, AssetBrowserCommandsCategoryText);
                 !added) {
                 Log::Error(LogAssetBrowser,
                            "The Asset Browser commands could not be defined ({Error})",
