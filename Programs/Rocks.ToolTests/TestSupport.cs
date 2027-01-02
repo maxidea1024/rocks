@@ -230,7 +230,15 @@ internal sealed class TestSuite
                 new { schema = 1, seed, repeat = 1, failures, tests = entries }, new JsonSerializerOptions { WriteIndented = true }));
         }
 
-        output.WriteLine($"{tests.Count} test cases, {failures} failures");
+        // 프로그램이 없어 확인하지 못한 시험은 까닭이 모두 같다. 시험마다 되풀이하지 않고 한 번만 알린다. 통과는 아니므로 실패로 센다.
+        var missing = results.Where(result => result.Missing is not null).GroupBy(result => result.Missing!.Message, StringComparer.Ordinal).ToList();
+        foreach (var group in missing)
+        {
+            errorOutput.WriteLine($"{group.Count()} test cases are not verified: {group.Key}");
+        }
+
+        string reasons = string.Concat(missing.Select(group => $" ({group.Count()} because {group.First().Missing!.Tool} was not found)"));
+        output.WriteLine($"{tests.Count} test cases, {failures} failures{reasons}");
         return failures == 0 ? 0 : 1;
     }
 
@@ -238,9 +246,15 @@ internal sealed class TestSuite
     {
         long started = Stopwatch.GetTimestamp();
         string? error = null;
+        MissingToolException? missing = null;
         try
         {
             await tests[name].Action();
+        }
+        catch (MissingToolException failure)
+        {
+            missing = failure;
+            error = failure.Message;
         }
         catch (Exception failure) when (failure is not OutOfMemoryException)
         {
@@ -250,19 +264,19 @@ internal sealed class TestSuite
         long duration = checked(Stopwatch.GetElapsedTime(started).Ticks * 100);
         lock (outputLock)
         {
-            output.WriteLine($"[{(error is null ? "PASS" : "FAIL")}] {name}");
-            if (error is not null)
+            output.WriteLine($"[{(error is null ? "PASS" : "FAIL")}] {name}{(missing is null ? "" : $" (needs {missing.Tool})")}");
+            if (error is not null && missing is null)
             {
                 errorOutput.WriteLine(error);
             }
         }
 
-        return new TestResult(name, duration, error);
+        return new TestResult(name, duration, error, missing);
     }
 
     private sealed record TestCase(Func<Task> Action, bool Exclusive);
 
-    private sealed record TestResult(string Name, long DurationNs, string? Error);
+    private sealed record TestResult(string Name, long DurationNs, string? Error, MissingToolException? Missing);
 }
 
 internal sealed class Options
