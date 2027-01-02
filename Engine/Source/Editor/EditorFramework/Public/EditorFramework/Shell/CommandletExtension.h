@@ -36,6 +36,8 @@ struct CommandletExtension {
     // ShellCommandletContext::IsStopRequested를 묻는 명령이다(55.3절). 이런 명령을 돌리는 동안에만
     // 첫 Ctrl-C가 요청이 되고 두 번째가 프로세스를 끝낸다. 거짓이면 첫 Ctrl-C가 바로 끝낸다. 묻지
     // 않으면서 켜면 첫 Ctrl-C에 아무 반응이 없다.
+    // 셸이 프로젝트를 여는 동안 온 요청은 run이 처음 물을 때 알려지므로, run은 시작하자마자 한 번
+    // 묻는다.
     bool stopsOnRequest = false;
     // 등록이 남은 동안 run의 코드를 보존한다.
     ModuleLease lease{};
