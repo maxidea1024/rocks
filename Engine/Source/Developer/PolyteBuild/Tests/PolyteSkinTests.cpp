@@ -380,8 +380,9 @@ TEST(PolyteEncode_NodeBonesCoverTheChildren) {
     SystemAllocator allocator;
     TestMesh mesh(allocator);
     MakeSphere(mesh, 120, 240);
-    // 본이 여덟이면 모든 목록이 들고, 40개면 위쪽 칸은 넘친다.
-    const uint32 cases[] = {8, 40};
+    // 본이 여덟이면 모든 목록이 들고, 20개면 위쪽 칸은 넘치지만 아래쪽 칸 몇은 든다. 더 많으면 드는
+    // 칸이 하나뿐이라 page를 나누는 자리가 조금만 바뀌어도 없어진다.
+    const uint32 cases[] = {8, 20};
     for (const uint32 boneCount : cases) {
         TestSkin skin(allocator);
         skin.Fill(mesh, 2, boneCount);
