@@ -60,6 +60,8 @@ class ConstructionContext;
 class StringBuilderBase;
 class ObjectSlotHold;
 class WorldCreationPermit;
+struct ChildActorConfigure;
+class ChildActorComponent;
 class PhysicsScene;
 class NavigationSystem;
 class WorldSaveSource;
@@ -832,7 +834,8 @@ public:
     void RestoreSpawnedActors(ObjectHandle level) noexcept;
 
     // actor를 World 상태에 담는지다: Actor::SavesWithWorld를 켰고 스크립트 host가 막지 않았다
-    // (ScriptObjectHost::MaySaveWithWorld). 오류: actor에 닿지 못한 오류.
+    // (ScriptObjectHost::MaySaveWithWorld). 자식 Actor는 부모가 다시 만드므로 늘 거짓이다. 오류:
+    // actor에 닿지 못한 오류.
     Result<bool> SavesActor(ObjectHandle actor) noexcept;
 
     // object(Actor나 Component)에 저장된 값을 되돌렸다고 스크립트 host에 알린다. 저장 상태 접점이
@@ -1815,6 +1818,25 @@ public:
     // 저장하지 않는 Actor(SpawnParams::transient)인지다. 레코드가 없으면 거짓이다. 저장할 결과를
     // World에서 만드는 도구(조명 굽기)는 이런 Actor를 건너뛴다: 카메라가 온 길에 따라 있고 없다.
     bool IsTransientActor(ObjectHandle actor) const noexcept;
+
+    // --- 자식 Actor(Docs/Design/EngineRuntime 47장) ---
+
+    // actor를 자식으로 만든 ChildActorComponent와 그 소유 Actor다(Actor::ParentComponent·
+    // ParentActor). 자식이 아니거나 그 컴포넌트가 이미 정리됐으면 null handle이다.
+    ObjectHandle ParentComponentOf(ObjectHandle actor) const noexcept;
+    ObjectHandle ParentActorOf(ObjectHandle actor) const noexcept;
+    // component의 자식 Actor다(ChildActorComponent::ChildActor). 없으면 null handle이다.
+    ObjectHandle ChildActorOf(ObjectHandle component) const noexcept;
+    // actor의 ChildActorComponent들이 만든 Actor를 out 뒤에 더한다(UE AActor::GetAllChildActors).
+    // includeDescendants면 자식의 자식까지, 가까운 것부터다. 오류: 이 World에 없는 Actor면
+    // StaleHandle, 할당 실패(그때까지 더한 것은 남는다).
+    //
+    // 사용 예(전차와 그 부품을 모두 무시하는 추적):
+    //   Array<ObjectHandle> ignored(allocator);
+    //   (void)ignored.TryPushBack(tank);
+    //   (void)world.CollectChildActors(tank, true, ignored);
+    Result<void> CollectChildActors(ObjectHandle actor, bool includeDescendants,
+                                    Array<ObjectHandle>& out) const noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
     // Actor의 편집기 임시 숨김 사본이다(Actor::IsTemporarilyHiddenInEditor). 레코드가 없으면
@@ -3670,6 +3692,7 @@ private:
     friend class Component;
     friend class SceneComponent;
     friend class PrimitiveComponent;
+    friend class ChildActorComponent;
 
     // Actor 하나에서 한 타입의 AddComponent 이름 다음 번호다(componentNameCounters_).
     struct ComponentNameCounter {
@@ -3746,6 +3769,11 @@ private:
         bool startAnnounced = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
         bool discardOnDestroy = false;
+        // 이 Actor를 자식으로 만든 ChildActorComponent다. 없으면 null이다. 정리가 끝날 때까지
+        // 남는다.
+        ObjectHandle parentComponent;
+        // 자식 Actor를 만든 적이 있다. 거짓이면 컴포넌트를 훑지 않는다.
+        bool hasChildActors = false;
         // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ChangeQueuedBit — 큐를 바꿀 때 지운다).
         uint8 changeQueued = 0;
         // Level 배열에서의 위치다(파괴가 끝 원소와 바꿔 O(1)로 뗀다 — 게임 World의 Level 배열
@@ -3840,6 +3868,8 @@ private:
     struct ComponentRecord {
         ObjectHandle component;
         ObjectHandle actor;
+        // ChildActorComponent가 만든 Actor다. 파괴를 요청하면 비운다.
+        ObjectHandle childActor;
         // 복제 클래스다(IsReplicatedClass).
         bool netClass = false;
         // Component의 ticks_ 사본이다(등록 때 맞춘다). 이미 해제된 handle이 남아도 해제는 세대로
@@ -4370,6 +4400,37 @@ private:
     // Component를 시작한다(OnStart -> Playing -> Tick 등록). 시작 대상이 아니면 아무것도 하지
     // 않는다.
     void StartComponent(ObjectHandle component) noexcept;
+    // 깨어난 Actor를 시작한다. 아직 준비되지 않아 시작 목록에 남아야 하면 참이다.
+    bool StartActor(ObjectHandle actor) noexcept;
+
+    // --- 자식 Actor(WorldChildActors.cpp, 47장) ---
+
+    // component의 자식을 (다시) 만든다(ChildActorComponent::CreateChildActor).
+    Result<ObjectHandle> MakeChildActor(ObjectHandle component,
+                                        const ChildActorConfigure& configure) noexcept;
+    // 등록이 끝난 컴포넌트의 자식을 만든다. 실패는 로그로 남긴다.
+    void MakeRegisteredChildActor(ObjectHandle component) noexcept;
+    // owner에 type의 자식을 두어도 고리나 깊이 한도에 걸리지 않는지다.
+    Result<void> CheckChildActorChain(ObjectHandle owner, TypeId type) noexcept;
+    // 깨어난 child의 루트를 component에 붙인다. 루트가 없으면 만든다.
+    Result<void> AttachChildActor(ObjectHandle child, ObjectHandle component,
+                                  const Vec3d& classScale) noexcept;
+    // actor에 붙은 다른 Actor의 컴포넌트다. actor가 만든 자식과 없어지는 Actor는 뺀다.
+    Result<void> ListActorsAttachedTo(ObjectHandle actor, Array<ObjectHandle>& out) noexcept;
+    Result<void> AppendChildActors(ObjectHandle actor, Array<ObjectHandle>& out) const noexcept;
+    // 게임이 component의 자식을 없앤다.
+    Result<void> ReleaseChildActor(ObjectHandle component) noexcept;
+    // 부모가 없어지면서 자식의 파괴를 함께 요청한다.
+    void DestroyChildActorOf(ObjectHandle component, EndPlayReason reason) noexcept;
+    void DestroyChildActorsOf(ObjectHandle actor, EndPlayReason reason) noexcept;
+    // 파괴가 요청된 child를 그 컴포넌트에서 뺀다.
+    void ForgetChildActor(const ActorRecord& child) noexcept;
+    // 재생성한 child를 옛 Actor의 컴포넌트에 잇는다.
+    void RelinkChildActor(ObjectHandle child, ObjectHandle component) noexcept;
+    // 부모 Actor가 아직 시작하지 않은 자식인지다.
+    bool WaitsForParentStart(const ActorRecord& record) const noexcept;
+    // 막 시작한 component의 자식을 시작한다.
+    void StartChildActorOf(ObjectHandle component) noexcept;
     // 다음 프레임 시작에 시작하도록 큐에 넣는다(중복 없이).
     void QueueComponentStart(ObjectHandle component) noexcept;
     void ProcessStarts() noexcept;
@@ -4952,6 +5013,8 @@ private:
         // 옛 Actor가 그 Level의 레벨 스크립트였다(LevelScript 11.7절 — LevelScript 파생만 채우고 새
         // Actor가 Level의 levelScript가 된다).
         bool levelScript = false;
+        // 옛 Actor를 자식으로 만든 ChildActorComponent다(47.4절).
+        ObjectHandle parentComponent;
         // 자리를 채운 새 Actor다(채우지 않았거나 되돌렸으면 null — 32.78절 c6a4-D2).
         ObjectHandle fresh;
     };

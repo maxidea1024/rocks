@@ -577,7 +577,8 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
                 return fail(owner.Error());
             }
 
-            if (owner.Value() == actor) {
+            // 이 Actor가 만든 자식 Actor는 새 Actor가 다시 만든다(EngineRuntime 47.4절).
+            if (owner.Value() == actor || ParentActorOf(owner.Value()) == actor) {
                 continue;
             }
 
@@ -937,6 +938,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         const LevelRecord* levelEntry = FindLevelRecord(entry->level);
         slot.worldSettings = levelEntry != nullptr && levelEntry->worldSettings == actor;
         slot.levelScript = levelEntry != nullptr && levelEntry->levelScript == actor;
+        slot.parentComponent = entry->parentComponent;
         static_cast<void>(regenerationSlots_.TryPushBack(Move(slot))); // 예약했다
     }
 
@@ -1287,6 +1289,7 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     filled.ledgerInstance = 0;
     filled.filled = true;
     filled.fresh = spawned.Value();
+    RelinkChildActor(spawned.Value(), filled.parentComponent);
     // 루트를 나중에 정해도 레코드를 보고 따라간다. 새 것의 배치는 처음 보는 것이다.
     (void)TrackActorTransform(spawned.Value(), filled.transformTracking);
     MarkActorMoved(spawned.Value());
@@ -1561,6 +1564,12 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
     }
 
     for (usize position = 0; position < children.Size(); ++position) {
+        // 이 컴포넌트가 만든 자식 Actor는 새 컴포넌트가 다시 만든다(EngineRuntime 47.4절).
+        if (const ObjectHandle child = ChildActorOf(component);
+            !child.IsNull() && GetOwningActor(children[position]) == child) {
+            continue;
+        }
+
         auto added = record.children.TryEmplaceBack(record.children.GetAllocator());
         if (!added) {
             return fail(added.Error());

@@ -1666,6 +1666,8 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
         return RejectLevelScriptDestroy(actor);
     }
 
+    // 자식 Actor를 먼저 넣는다(47.4절). 부모보다 먼저 정리되어 부모에서 떼어 옮길 것이 없다.
+    DestroyChildActorsOf(actor, reason);
     // 용량은 Spawn에서 확보했다.
     auto queued = destroyActors_.TryPushBack(actor);
     if (!queued) {
@@ -1684,6 +1686,7 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
 
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
+    ForgetChildActor(*record);
     ++moveMarks_;
     placedRevision_ += record->fromLevel ? 1 : 0;
     // 파괴는 프레임 끝까지 미뤄지지만 Entity 색인에서는 요청 때 뺀다 — 같은 값으로 다시 만들기(삭제

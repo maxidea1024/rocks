@@ -4,7 +4,7 @@
 
 ## 47. 자식 Actor 컴포넌트(CM5)
 
-설계일 2027-01-02, 개정 2(2027-01-02, 교차 검증 반영 — 47.11절). 코드는 없다. 47.3절의 템플릿, 47.4절의 등록 중 스폰, 47.7절의 주소는 Prefab 담당의 의견(2027-01-02)을 반영했다.
+설계일 2027-01-02, 개정 3(2027-01-02, 47.11절). CHA1은 코드까지 썼고 네이티브 빌드와 시험 실행은 아직이다. 47.3절의 템플릿, 47.4절의 등록 중 스폰, 47.7절의 주소는 Prefab 담당의 의견(2027-01-02)을 반영했다.
 
 [컴포넌트 카탈로그](../ComponentCatalog/03-RequiredComponents.ko.md) CM5의 `ChildActorComponent`다(UE `UChildActorComponent`). Actor 안에 다른 클래스의 Actor를 하나 넣는다. 전차 위의 포탑, 문 옆의 단말기처럼 제 수명과 Tick을 가진 부품이 대표 쓰임이다.
 
@@ -27,7 +27,7 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8), `CAC.cpp` = `E
 | `setsChildOwner`(bool) | false | `bSetOwner` — 자식의 owner를 이 컴포넌트의 Actor로 둔다 |
 | 템플릿 값 | 없음 | `ChildActorTemplate` — 47.3절 |
 
-- 자식을 가리키는 값은 저장하지 않는 `WeakObjectRef<Actor>`다. 자식을 살려 두는 강한 간선은 Level의 `spawnedActors`가 쥔다.
+- 부모와 자식의 연결은 객체의 필드가 아니라 World의 장부에 둔다. 컴포넌트 레코드의 `childActor`와 자식 레코드의 `parentComponent`다. 객체를 빌리지 않고 읽을 수 있고, 저장이나 복제에 섞이지 않는다. 자식을 살려 두는 강한 간선은 Level의 `spawnedActors`가 쥔다.
 - UE `bChildActorIsTransient`는 두지 않는다. Rocks의 자식은 늘 저장하지 않는다(47.4절).
 
 ### 47.3 템플릿
@@ -60,7 +60,7 @@ UE처럼 템플릿 Actor를 컴포넌트의 안쪽 객체로 저장하지 않는
 8. 자식의 루트를 이 컴포넌트에 붙인다. 위치와 회전은 이 컴포넌트에 맞추고 월드 scale을 지킨다(UE `SnapToTargetNotIncludingScale`의 scale 규칙은 KeepWorld다). 3에서 준 scale이 남으므로 부모의 scale이 자식에 곱해진다. 부모 scale에 0이 있으면 월드 scale을 되돌릴 수 없으므로 클래스 루트의 상대 scale을 쓴다.
 9. `childActorCreated` 이벤트를 부른다.
 
-**붙이는 길.** UE는 붙이는 동안만 자식 루트의 Mobility를 컴포넌트의 것으로 바꾼다. Rocks에서는 이 방법을 쓸 수 없다. `AttachTo`가 초기화된 Actor의 Movable이 아닌 컴포넌트를 거부해서, Static 부모의 값으로 바꾸는 순간 막힌다. 그래서 Mobility를 바꾸지 않고, World만 쓰는 부착 경로로 두 검사(움직일 수 있는지, Static 자식과 Static 아닌 부모)를 건너뛴다. 부착을 잇고 상대 값을 쓴 뒤 통지하는 순서는 `RestoreAttachment`와 같다.
+**붙이는 길.** UE는 붙이는 동안만 자식 루트의 Mobility를 컴포넌트의 것으로 바꾼다. Rocks에서는 이 방법을 쓸 수 없다. `AttachTo`가 초기화된 Actor의 Movable이 아닌 컴포넌트를 거부해서, Static 부모의 값으로 바꾸는 순간 막힌다. 그래서 Mobility를 바꾸지 않고 `SceneComponent::RestoreAttachment`로 잇는다. 레벨 편입과 재생성이 쓰는 경로이고, 움직일 수 있는지와 Static 자식의 부모를 검사하지 않는다.
 
 자식을 만들지 못한 것은 부모의 실패가 아니다. 등록 실패로 돌려주면 World가 이 컴포넌트를 Actor에서 없애기 때문이다. 자식을 정리하고 Warning을 남긴다. 부모는 자식 없이 산다. UE도 `SpawnActor`가 null이면 그대로 지나간다.
 
@@ -76,13 +76,13 @@ UE처럼 템플릿 Actor를 컴포넌트의 안쪽 객체로 저장하지 않는
 
 **저장하지 않는 자식.** UE의 자식은 레벨에 저장된다. 편집기에서는 읽은 뒤 템플릿이 있으면 저장한 것을 버리고 다시 만들고(`PostLoad`의 `bNeedsRecreate`), 쿠킹된 게임은 저장된 자식을 그대로 쓴다. Rocks는 저장하지 않고 늘 다시 만든다. 자식 클래스의 기본값을 바꾸면 놓인 레벨도 따라온다.
 
-**저장 게임.** `savesWithWorld`를 켠 클래스가 자식이면 `SpawnedActorKeeper`가 자식을 따로 저장했다가 되살려 둘이 된다. CHA1에서 그 훑기가 자식 Actor를 건너뛰게 한다.
+**저장 게임.** `savesWithWorld`를 켠 클래스가 자식이면 `SpawnedActorKeeper`가 자식을 따로 저장했다가 되살려 둘이 된다. 그래서 `World::SavesActor`가 자식에는 거짓을 돌려준다.
 
 **재생성(Sparks reload).**
 
 - 부착 기록(`CaptureActorRegeneration`)에서 컴포넌트가 만든 자식을 뺀다. 넣으면 옛 자식이 새 부모에 다시 붙고, 새 부모도 자식을 만든다.
-- 부모와 자식이 함께 대상이면 자식은 목록에서 뺀다. 새 부모가 만든다.
-- 자식만 대상이면 컴포넌트의 자식 참조와 자식의 부모 참조를 `RemapRegenerationHandles`로 옮긴다.
+- 부모와 자식이 함께 대상이면 자식은 끝내기만 하고 다시 만들지 않는다. 새 부모가 만든다. ScriptRuntime은 World를 모르므로 `ScriptRegenerationHandler::MakerOf`로 누가 만든 객체인지 묻는다. 이때 자식의 스크립트 값은 옮기지 않는다.
+- 자식만 대상이면 재생성 자리(`RegenerationSlot`)가 부모 컴포넌트를 기억했다가 새 자식을 잇는다.
 
 ### 47.5 시작, 활성, 숨김
 
@@ -102,7 +102,7 @@ UE처럼 템플릿 Actor를 컴포넌트의 안쪽 객체로 저장하지 않는
 | `ParentActor()` | `GetParentActor` |
 | `World::CollectChildActors(actor, includeDescendants, out)` | `GetAllChildActors` |
 
-부모 컴포넌트는 저장하지 않는 `WeakObjectRef`다. 부모 컴포넌트가 죽으면 자식이 아닌 Actor가 된다.
+Sparks에서는 `IsChildActor`, `ParentComponent`, `ParentActor`로 부른다. 부모 컴포넌트가 죽으면 자식이 아닌 Actor가 된다.
 
 이 함수가 생기면 함께 고칠 자리:
 
@@ -117,7 +117,7 @@ UE처럼 템플릿 Actor를 컴포넌트의 안쪽 객체로 저장하지 않는
 - 부모의 `entityGuid`는 쓰지 않는다. 같은 레벨을 여러 번 편입하면 그 값이 겹친다.
 - 자식의 자식은 부모도 `transient`다. 영속 ID가 있는 가장 가까운 Actor에서 시작해 경로를 잇는다.
 - 저장 게임은 부모를 되살린 뒤 이 주소로 자식을 찾아 값을 쓴다. [SaveGame](../SaveGame.ko.md)이 이 주소를 받게 하는 일은 CHA4에서 맞춘다.
-- UE는 복제하는 자식을 클라이언트에서 만들지 않는다. 서버가 만든 자식이 복제되어 오고, 컴포넌트가 그 참조를 받는다(`IsChildActorReplicated`). 자식 클래스가 복제하지 않으면 양쪽이 저마다 만든다. Rocks도 이 규칙을 따른다. CHA4 전까지 복제하는 클래스는 클라이언트에서 만들지 않는 것까지만 지킨다. 받은 자식에 부모 컴포넌트를 적는 시점은 [GameNetworking](../GameNetworking/README.ko.md)과 맞춘다.
+- UE는 복제하는 자식을 클라이언트에서 만들지 않는다. 서버가 만든 자식이 복제되어 오고, 컴포넌트가 그 참조를 받는다(`IsChildActorReplicated`). 자식 클래스가 복제하지 않으면 양쪽이 저마다 만든다. Rocks도 이 규칙을 따른다. CHA4 전까지 복제하는 클래스는 클라이언트에서 만들지 않는 것까지만 지킨다. 이때 `CreateChildActor`는 `Unsupported`를 돌려준다. 받은 자식에 부모 컴포넌트를 적는 시점은 [GameNetworking](../GameNetworking/README.ko.md)과 맞춘다.
 
 ### 47.8 편집기
 
@@ -157,3 +157,4 @@ UE처럼 템플릿 Actor를 컴포넌트의 안쪽 객체로 저장하지 않는
 |---|---|---|
 | 1 | 2027-01-02 | 초안 |
 | 2 | 2027-01-02 | 교차 검증과 Prefab 담당의 검토를 반영: 파괴를 요청할 때로 옮김, `RehomeChildren` 예외를 뺌, 붙이는 길, 스폰 Transform과 scale, 시작 규칙, 숨김, 재생성, 저장 진단, 템플릿을 공개 전에 적용 |
+| 3 | 2027-01-02 | CHA1 구현에서 정한 것: 연결을 World 장부에 둠, `RestoreAttachment`로 붙임, `SavesActor`, `MakerOf`와 재생성 자리 |
