@@ -5914,6 +5914,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::ground",
+      "id": "d24a22134f6942228b508e2bbbc7ff84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::note",
+      "id": "683591ac8c4548859b7e47faaab3fbba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::score",
+      "id": "edcc706e41f4463591867c1942126e36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::speed",
+      "id": "83bf12867c184994aa5edec109a7d750",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::stamina",
+      "id": "d7e55617753f403aba75d3b2665b0dab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedSlot::count",
       "id": "75738cf0fcb04ad4a224325341e81e5d",
       "aliases": [],
@@ -10643,6 +10678,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedReferences",
       "id": "79959d1a938c4ff599c86ab1fc5505a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedRunner",
+      "id": "f77e614baa2440979d44206cda0f88f3",
       "aliases": [],
       "retired": false
     },

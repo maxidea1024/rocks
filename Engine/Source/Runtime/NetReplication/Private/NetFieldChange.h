@@ -53,7 +53,7 @@ struct NetFieldChange {
     uint32 number = 0; // 복제 번호
     // 알리는 순서다: 부분, 필드. 알리기 직전에 정한다.
     uint64 order = 0;
-    // Initial이나 Update다. 끝내기 전의 부분에 처음 쓴 값이 Initial이다.
+    // 끝내기 전의 부분에 처음 쓴 값이 Initial이고, 예측을 고친 것이 Reconcile이다.
     NetApplyKind kind = NetApplyKind::Update;
     // 받은 값을 다 썼고 changed가 맞다. 거짓이면 메모리나 Busy 때문에 중간에 멈춘 것이고, 다 쓸
     // 때까지 before와 previous를 쥔다.

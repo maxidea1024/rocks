@@ -242,6 +242,14 @@ NetStateRef NetClientReplication::StateOf(NetObjectId id, usize part) const noex
                : NetStateRef{};
 }
 
+NetStateRef NetClientReplication::StateOf(const NetObjectReference& reference) const noexcept {
+    const Slot* slot = FindSlot(reference.object.Index());
+    const Part* part = slot != nullptr && slot->generation == reference.object.Generation()
+                           ? FindPart(*slot, reference.part)
+                           : nullptr;
+    return part != nullptr ? part->ref : NetStateRef{};
+}
+
 bool NetClientReplication::HasReceived(NetObjectId id, ObjectHandle object,
                                        Span<const PathStep> path) const noexcept {
     const Slot* slot = FindSlot(id.Index());
@@ -1129,6 +1137,14 @@ Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index
     if (!fields.IsEmpty() && slot.parts[part].made && IsPartPlace(slot, part)) {
         ++progress_;
         slot.parts[part].placePending = slot.finished;
+    }
+
+    if (slot.parts[part].predicted) {
+        for (usize word = 0; word < NetFieldMask::WordCount; ++word) {
+            if ((fields.words[word] & schema.PredictedFields().words[word]) != 0) {
+                predictedTick_ = math::Max(predictedTick_, readServerTick_);
+            }
+        }
     }
 
     const NetAudience audience = slot.controlling ? NetAudience::Controller : NetAudience::Observer;
