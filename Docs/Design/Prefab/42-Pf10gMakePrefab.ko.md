@@ -102,14 +102,14 @@ Result<Guid> MakePrefabFromActorsRecorded(EditorAssetSession& assets, Transactio
 | 경우 | 까닭 |
 |---|---|
 | 빈 목록, 다른 Level이 섞임 | `Empty`, `SeveralLevels` |
-| WorldSettings, 레벨 스크립트 Actor, 저장하지 않는 Actor | `Unsaveable` |
+| WorldSettings, 레벨 스크립트 Actor, 저장하지 않는 Actor, 자식 Actor | `Unsaveable` |
 | 지형, 칠한 식생 등 native 편집 데이터가 있음 | `NativeData` |
 | 읽기 전용 Level | `ReadOnlyLevel` |
 | 밖을 가리키는 객체 참조나 `SoftEntityId` | `OutsideReference` |
 | 밖에서 가리키는데 옮기거나 기록할 수 없는 모양, 이벤트 연결 | `FixedReference` |
 | 밖의 부모가 만든 기울임 | `Shear` |
-| 부착된 인스턴스, 인스턴스에 붙은 본문 Actor | `NestedAttachment` |
-| 중첩으로 넣을 수 없는 인스턴스 | `PlacedPrefabRefusal`을 함께 준다 |
+| 부착된 인스턴스, 인스턴스에 붙은 본문 Actor, 고른 것의 자식 Actor에 붙은 다른 Actor(자식은 저장하지 않는다) | `NestedAttachment` |
+| 중첩으로 넣을 수 없는 인스턴스 | `Instance`. `PlacedPrefabRefusal`을 함께 준다 |
 | 고른 것의 일부만 지울 수 있음(지형 구역처럼 주인이 있는 Actor) | `PartOfAnother` |
 
 16.45.14절은 밖을 가리키는 객체 참조만 거부한다고 했다. 본문 인코딩은 밖을 가리키는 `SoftEntityId`도 거부하므로 같이 거부한다.
