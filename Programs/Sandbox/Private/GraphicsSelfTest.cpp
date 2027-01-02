@@ -627,6 +627,19 @@ uint32 RunPolyteChecks(const char* name, graphics::Device& device, Allocator& al
     return failed;
 }
 
+// 가상 그림자 검사 전부다. NamedRendererChecks의 이름 VIRTUALSHADOW다. Polyte를 그리는 것은
+// RunPolyteChecks에 있다.
+uint32 RunVirtualShadowChecks(const char* name, graphics::Device& device,
+                              Allocator& allocator) noexcept {
+    uint32 failed = 0;
+    failed += RunVirtualShadowPagesChecks(name, device, allocator);
+    failed += RunVirtualShadowRequestChecks(name, device, allocator);
+    failed += RunVirtualShadowMaskChecks(name, device, allocator);
+    failed += RunVirtualShadowMeshChecks(name, device, allocator);
+    failed += RunVirtualShadowTerrainChecks(name, device, allocator);
+    return failed;
+}
+
 // 이름으로 하나씩 고를 수 있는 렌더러 검사다(--self-test-scenes, Renderer 22.11절).
 struct NamedRendererCheck {
     const char* name;
@@ -640,6 +653,7 @@ constexpr NamedRendererCheck NamedRendererChecks[] = {
     {"FRAMEINTERPOLATION", &RunFrameInterpolationChecks},
     {"FRAMEGENERATION", &RunFrameGenerationChecks},
     {"POLYTE", &RunPolyteChecks},
+    {"VIRTUALSHADOW", &RunVirtualShadowChecks},
 };
 
 uint32 RunNamedRendererChecks(const char* backend, graphics::Device& device,
@@ -739,11 +753,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunGlobalDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunRadiaSceneChecks(name, device, result.triangle.GetAllocator());
         failures += RunRaySceneChecks(name, device, result.triangle.GetAllocator());
-        failures += RunVirtualShadowPagesChecks(name, device, result.triangle.GetAllocator());
-        failures += RunVirtualShadowRequestChecks(name, device, result.triangle.GetAllocator());
-        failures += RunVirtualShadowMaskChecks(name, device, result.triangle.GetAllocator());
-        failures += RunVirtualShadowMeshChecks(name, device, result.triangle.GetAllocator());
-        failures += RunVirtualShadowTerrainChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteChecks(name, device, result.triangle.GetAllocator());
         // TLV5b 표지 pass가 기대는 PS storage image 쓰기(52.11절 TLV5b1)다.
         failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());

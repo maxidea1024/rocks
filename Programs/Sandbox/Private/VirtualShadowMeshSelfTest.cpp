@@ -7,6 +7,7 @@
 #include "PolyteTestRenderer.h"
 #include "PolyteTestShape.h"
 #include "SandboxShaders.h"
+#include "VirtualShadowTestHzb.h"
 #include "VirtualShadowTestPass.h"
 #include "VirtualShadowTestReads.h"
 #include "VirtualShadowTestStage.h"
@@ -206,10 +207,10 @@ public:
             uint32 blockers) noexcept
         : test_(test), shaders_(shaders), renderer_(test, device, allocator, shaders),
           stage_(test, renderer_, allocator), pass_(test, allocator),
-          reads_(test, renderer_, allocator), meshes_(allocator), shape_(allocator),
-          scene_(allocator), instances_(instances), blockers_(blockers), runs_(allocator),
-          blockerRuns_(allocator), words_(allocator), table_(allocator), flags_(allocator),
-          items_(allocator), expected_(allocator) {
+          reads_(test, renderer_, allocator), hzb_(test, renderer_), meshes_(allocator),
+          shape_(allocator), scene_(allocator), instances_(instances), blockers_(blockers),
+          runs_(allocator), blockerRuns_(allocator), words_(allocator), table_(allocator),
+          flags_(allocator), items_(allocator), expected_(allocator) {
     }
 
     bool Open() noexcept;
@@ -244,6 +245,7 @@ private:
     VirtualShadowTestStage stage_;
     VirtualShadowTestPass pass_;
     VirtualShadowTestReads reads_;
+    VirtualShadowTestHzb hzb_;
     render::VirtualShadowMeshGpu meshes_;
     PolyteTestShape shape_;
     Array<ShaderFloat4> scene_;
@@ -560,8 +562,9 @@ bool MeshRun::AddPasses(const render::SceneGpuFrame& frame) noexcept {
         auto blockers = meshes_.AddView(frame, inputs);
         if (!test_.Check(blockers.IsOk(), "the occluder list is made") ||
             !AddDraws(frame, *pages, scene.Value(), blockers.Value()) ||
-            (buildsHzb_ && !test_.Check(stage_.Pages().BuildHzb(frame, true).IsOk(),
-                                        "the occlusion texture is built"))) {
+            (buildsHzb_ && (!hzb_.AddMarks(frame, *pages, VirtualShadowTestStage::PoolPages) ||
+                            !test_.Check(stage_.Pages().BuildHzb(frame, true).IsOk(),
+                                         "the occlusion texture is built")))) {
             return false;
         }
 
@@ -873,6 +876,7 @@ void MeshRun::Close() noexcept {
     // 읽기의 경우는 막는 구가 없는 장면이 모두 본다.
     reads_.CheckTotals(blockers_ == 0);
     reads_.Close();
+    hzb_.Close();
     meshes_.Release(renderer_.Device(), renderer_.Retired());
     stage_.Close();
     renderer_.Close();
