@@ -5,6 +5,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
 #include <Shared/PolyteLayout.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 namespace rocks::render {
 
@@ -61,6 +62,7 @@ void RendererPolyte::ApplyCapacity() noexcept {
 }
 
 Result<void> RendererPolyte::Update(uint64 frame) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.PolyteStreaming");
     streaming_.CollectReleased();
     const bool requested = settings_.enabled && streaming_.HasMeshes();
     const bool usable = HasDeviceSupport();
@@ -94,6 +96,7 @@ Result<void> RendererPolyte::Update(uint64 frame) noexcept {
 
 Result<void> RendererPolyte::UpdateSections(RenderScene& scene, const RenderMeshTable& meshes,
                                             const RenderMaterialTable& materials) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.PolyteSections");
     PolyteSectionTable* table = FindSections(scene.Id());
     if (table == nullptr) {
         auto created = UniquePtr<SceneSections>::TryMake(*allocator_, *allocator_, scene.Id());

@@ -4,6 +4,7 @@
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 namespace rocks::render {
 
@@ -1572,6 +1573,7 @@ Result<void> RenderGraph::Execute() noexcept {
     if (state.failure != ErrorCode::None) {
         outcome = Result<void>::Failure(state.failure);
     } else if (state.mode == GraphMode::Deferred) {
+        ROCKS_TRACE_CPU_SCOPE("RenderGraph.Compile");
         outcome = CompileGraph(arena_, state);
         // 그래프 상수의 장치 버퍼를 만든다(병렬 기록 전, 소유 스레드 — 9.11절 8항).
         if (outcome) {
