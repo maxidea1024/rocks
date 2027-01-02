@@ -86,17 +86,21 @@ inline constexpr Guid EditorViewportToggleVirtualTexturePrimitivesCommand{
     EditorViewportCommandDomain, 46};
 // 스냅이다(Docs/Design/RocksStrata 42.11절 3 — UE LocationGridSnap·RotationGridSnap·ScaleGridSnap·
 // ToggleCurrentTRSSnap·SurfaceSnapping·RotateToSurfaceNormal, 격자 한 칸 줄이기·키우기,
-// EnableActorSnap). CurrentSnapToggle과 SurfaceSnapping의 키는 EditorViewportSnapKeys가 받는다.
+// EnableActorSnap, ToggleSocketSnapping, HoldToEnableVertexSnapping, EnableVertexSnap).
+// CurrentSnapToggle, SurfaceSnapping, VertexSnapHold의 키는 EditorViewportSnapKeys가 받는다.
 inline constexpr Guid EditorViewportLocationGridSnapCommand{EditorViewportCommandDomain, 47};
 inline constexpr Guid EditorViewportRotationGridSnapCommand{EditorViewportCommandDomain, 48};
 inline constexpr Guid EditorViewportScaleGridSnapCommand{EditorViewportCommandDomain, 49};
 inline constexpr Guid EditorViewportCurrentSnapToggleCommand{EditorViewportCommandDomain, 50};
 inline constexpr Guid EditorViewportSurfaceSnappingCommand{EditorViewportCommandDomain, 51};
 inline constexpr Guid EditorViewportRotateToSurfaceNormalCommand{EditorViewportCommandDomain, 52};
+inline constexpr Guid EditorViewportVertexSnapHoldCommand{EditorViewportCommandDomain, 53};
 inline constexpr Guid EditorViewportDecrementLocationGridCommand{EditorViewportCommandDomain, 54};
 inline constexpr Guid EditorViewportIncrementLocationGridCommand{EditorViewportCommandDomain, 55};
 inline constexpr Guid EditorViewportDecrementRotationGridCommand{EditorViewportCommandDomain, 56};
 inline constexpr Guid EditorViewportIncrementRotationGridCommand{EditorViewportCommandDomain, 57};
 inline constexpr Guid EditorViewportActorSnappingCommand{EditorViewportCommandDomain, 58};
+inline constexpr Guid EditorViewportSocketSnappingCommand{EditorViewportCommandDomain, 59};
+inline constexpr Guid EditorViewportVertexSnappingCommand{EditorViewportCommandDomain, 60};
 
 } // namespace rocks::editor

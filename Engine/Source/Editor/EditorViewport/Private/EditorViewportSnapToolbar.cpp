@@ -29,6 +29,8 @@ constexpr ui::VectorImageKey LocationIcon = ui::VectorImageKey::FromPath("Viewpo
 constexpr ui::VectorImageKey RotationIcon = ui::VectorImageKey::FromPath("Viewport/SnapRotation");
 constexpr ui::VectorImageKey ScaleIcon = ui::VectorImageKey::FromPath("Viewport/SnapScale");
 constexpr ui::VectorImageKey ActorIcon = ui::VectorImageKey::FromPath("Viewport/SnapActor");
+constexpr ui::VectorImageKey SocketIcon = ui::VectorImageKey::FromPath("Viewport/SnapSocket");
+constexpr ui::VectorImageKey VertexIcon = ui::VectorImageKey::FromPath("Viewport/SnapVertex");
 constexpr ui::VectorImageKey GizmoScaleIcon = ui::VectorImageKey::FromPath("Viewport/GizmoScale");
 constexpr ui::VectorImageKey PreserveScaleIcon =
     ui::VectorImageKey::FromPath("Viewport/PreserveScale");
@@ -64,6 +66,8 @@ constexpr TextLiteral ActorLabel = Loc("EditorViewport.Toolbar.ActorSnap", "Acto
 constexpr TextLiteral ActorHeading = Loc("EditorViewport.Toolbar.ActorSnapping", "Actor Snapping");
 constexpr TextLiteral ActorDistanceLabel =
     Loc("EditorViewport.Toolbar.ActorSnapDistance", "Snap Distance");
+constexpr TextLiteral SocketLabel = Loc("EditorViewport.Toolbar.SocketSnap", "Socket");
+constexpr TextLiteral VertexLabel = Loc("EditorViewport.Toolbar.VertexSnap", "Vertex");
 constexpr TextLiteral GizmoScaleLabel = Loc("EditorViewport.Toolbar.GizmoScale", "Gizmo Scale");
 constexpr TextLiteral PreserveScaleLabel =
     Loc("EditorViewport.Toolbar.PreserveNonUniformScale", "Preserve Non-Uniform Scale");
@@ -292,6 +296,16 @@ Result<void> FillSnapping(ui::MenuBuilder& menu, Allocator& allocator,
         menu.AddCommandSubMenu(EditorViewportActorSnappingCommand, commands,
                                MakeSnapMenu(allocator, target, &FillActor),
                                ui::MenuCheckKind::Check, ActorIcon, Text(ActorLabel));
+    }
+
+    if (commands.IsMapped(EditorViewportSocketSnappingCommand)) {
+        menu.AddCommand(EditorViewportSocketSnappingCommand, commands, ui::MenuCheckKind::Check,
+                        SocketIcon, Text(SocketLabel));
+    }
+
+    if (commands.IsMapped(EditorViewportVertexSnappingCommand)) {
+        menu.AddCommand(EditorViewportVertexSnappingCommand, commands, ui::MenuCheckKind::Check,
+                        VertexIcon, Text(VertexLabel));
     }
 
     return Result<void>::Success();

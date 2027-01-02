@@ -30,8 +30,9 @@ public sealed class LevelEditor : EngineModuleRules
     // UiWorld: the debug text element drawn over the level viewport (section 37.19).
     // SparksTools: the level script commands find script files and check new ones (Docs/Design/LevelScript section 11.10 LS4c4).
     // EngineAssets: the build-navigation command waits until the meshes of a level are loaded (Docs/Design/Navigation section 14.12).
+    // AssetRuntime and Mesh: vertex snapping reads the mesh vertices of the level (section 42.11 item 6).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
          "PlatformWindow", "Config", "ReflectionText", "Gameplay", "LevelAssets", "SettingsEditor", "EditorViewport", "RenderData", "ObjectSerialization",
-         "Renderer", "WorldIntegration", "UiWorld", "SparksTools", "EngineAssets"];
+         "Renderer", "WorldIntegration", "UiWorld", "SparksTools", "EngineAssets", "AssetRuntime", "Mesh"];
 }
