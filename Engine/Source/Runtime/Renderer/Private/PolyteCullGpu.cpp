@@ -434,6 +434,7 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
         lists_.shadowTable = shadows->pages->table;
         lists_.shadowRecords = shadows->pages->records;
         lists_.shadowRowPages = shadows->rowPages;
+        lists_.notesLodPending = shadows->notesLodPending;
     }
 
     return engine_compute::AddRawClear(graph, Span<const GraphBufferView>(&state, 1), 0,
@@ -496,9 +497,9 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     constants.polyteCapacity =
         shader::ShaderUint4{lists_.capacity.nodes, lists_.capacity.clusters,
                             lists_.capacity.visible, lists_.meshes->requests.count};
-    constants.polyteShadowPool =
-        shader::ShaderUint4{lists_.shadowRowPages, lists_.meshes->revision, lists_.postCapacity,
-                            lists_.findsFlat ? 1u : 0u};
+    constants.polyteShadowPool = shader::ShaderUint4{
+        lists_.shadowRowPages, lists_.notesLodPending ? lists_.meshes->revision : 0u,
+        lists_.postCapacity, lists_.findsFlat ? 1u : 0u};
     PolyteCullRecorder recorder(frame, parameters, constants);
     if (phase == layout::PolyteCullPost) {
         recorder.DispatchCounted(shaders_.arguments, layout::PolyteArgsPostInstances, true,

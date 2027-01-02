@@ -39,8 +39,9 @@ private:
     uint32 keptRuns_ = 0;
 };
 
-// CPU가 정한 요청 하나다. 맵 하나의 mip 하나에서 페이지 사각형(끝을 포함)이다. 받는 곳 mask는 켜지
-// 않는다. mask로 거르는 맵이면 읽을 칸을 VirtualShadowCellMark로 따로 켠다.
+// CPU가 정한 요청 하나다. 맵 하나의 mip 하나에서 페이지 사각형(끝을 포함)이다. mask로 거르는 맵이면
+// 거친 페이지는 받는 곳 mask의 칸을 모두 켜고, 화소가 읽는 페이지는 읽을 칸을
+// VirtualShadowCellMark로 따로 켠다.
 struct VirtualShadowPageMark {
     uint32 map = 0;
     uint32 mip = 0;
@@ -80,8 +81,10 @@ struct VirtualShadowPageRun {
     Vec3d camera = {};
     // 지난 페이지를 모두 다시 그린다(VirtualShadowPagesInputs::redrawAll). 프레임의 첫 실행만 본다.
     bool redrawAll = false;
-    // 지금까지 올라온 Polyte page의 번호다(VirtualShadowPagesInputs::polyteRevision). 프레임의 첫
-    // 실행만 본다.
+    // 더 자세한 Polyte를 기다리는 페이지를 다시
+    // 그리는가(VirtualShadowSettings::invalidateOnLodDelta)와, 지금까지 올라온 Polyte page의
+    // 번호다(VirtualShadowPagesInputs::polyteRevision). 프레임의 첫 실행만 본다.
+    bool invalidateOnLodDelta = false;
     uint32 polyteRevision = 0;
     // 받는 곳 mask의 칸이다. 이 화면의 방향광 맵만 가리킨다.
     Span<const VirtualShadowCellMark> cells = {};

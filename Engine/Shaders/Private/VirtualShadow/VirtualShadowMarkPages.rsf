@@ -1,7 +1,14 @@
 // CPU가 정한 자리를 표시한다(엔진 셰이더 타입 VirtualShadowMarkPagesCompute — Docs/Design/VirtualShadows 3.4절의 거친
-// 페이지와 10.10절의 반투명). 플래그가 있으면 페이지를 요청하고, 없으면 받는 곳 mask로 거르는 맵의 칸을 켠다.
+// 페이지와 10.10절의 반투명). 플래그가 있으면 페이지를 요청하고, 없으면 받는 곳 mask로 거르는 맵의 칸을 켠다. 거친 페이지는
+// 어디를 읽을지 모르므로 칸을 모두 켠다.
 #include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowReceiverMask.rsh"
+
+void AddVirtualShadowMask(VirtualShadowPageMap map, uint cell, uint2 bits) {
+    const uint address = (map.mask + cell * VirtualShadowMaskWords) * 4u;
+    virtualShadowFlags.InterlockedOr(address, bits.x);
+    virtualShadowFlags.InterlockedOr(address + 4u, bits.y);
+}
 
 [numthreads(64, 1, 1)]
 void VirtualShadowMarkPagesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
@@ -18,19 +25,21 @@ void VirtualShadowMarkPagesCompute(uint3 groupId : SV_GroupID, uint groupIndex :
     const uint2 lowPage = low / VirtualShadowMaskCells;
     const uint2 highPage = high / VirtualShadowMaskCells;
     const VirtualShadowPageMap map = LoadVirtualShadowMap(mark.x);
+    const bool masked = VirtualShadowCullsByMask(map);
     [loop] for (uint y = lowPage.y; y <= highPage.y; ++y) {
         [loop] for (uint x = lowPage.x; x <= highPage.x; ++x) {
             const uint cell = VirtualShadowCellOf(map.firstMip, mip, uint2(x, y));
             if (flags != 0u) {
                 virtualShadowRequests.InterlockedOr((map.table + cell) * 4u, flags);
-            } else if (VirtualShadowCullsByMask(map)) {
+                if (masked && (flags & VirtualShadowRequestDetail) == 0u) {
+                    AddVirtualShadowMask(map, cell, uint2(~0u, ~0u));
+                }
+            } else if (masked) {
                 const uint2 origin = uint2(x, y) * VirtualShadowMaskCells;
                 const uint2 bits =
                     VirtualShadowMaskBits(max(low, origin) - origin,
                                           min(high, origin + (VirtualShadowMaskCells - 1u)) - origin);
-                const uint address = (map.mask + cell * VirtualShadowMaskWords) * 4u;
-                virtualShadowFlags.InterlockedOr(address, bits.x);
-                virtualShadowFlags.InterlockedOr(address + 4u, bits.y);
+                AddVirtualShadowMask(map, cell, bits);
             }
         }
     }

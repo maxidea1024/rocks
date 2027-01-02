@@ -65,8 +65,11 @@ struct VirtualShadowPagesInputs {
     // 때에야 실패해 무엇이 빠졌는지 모를 때와(9.6절), 캐시를 끌 때(9.9절) 쓴다. 페이지의 자리는
     // 그대로 두므로, 아직 실행하지 않은 화면은 Previous를 전과 같이 읽는다.
     bool redrawAll = false;
+    // 더 자세한 Polyte를 기다리는 페이지를 다시
+    // 그리는가다(VirtualShadowSettings::invalidateOnLodDelta).
+    bool invalidateOnLodDelta = false;
     // 지금까지 올라온 Polyte page의 번호다. 이 프레임의 culling이 읽는 PolyteBinding::revision과
-    // 같아야 한다. 바뀌면 성긴 단계로 그린 페이지를 차례로 다시 그린다(9.6절).
+    // 같아야 한다. 위의 것이 참이면, 바뀔 때 성긴 단계로 그린 페이지를 차례로 다시 그린다(9.6절).
     uint32 polyteRevision = 0;
     // 막는 물체의 HZB를 둔다(11장). 끄면 텍스처를 놓는다. 켜면 화면마다 BuildHzb를 부른다.
     bool occlusion = false;

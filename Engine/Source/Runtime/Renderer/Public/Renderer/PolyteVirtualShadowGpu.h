@@ -40,6 +40,8 @@ struct PolyteVirtualShadowDrawInputs {
     // pages를 준 쪽이다. pages의 hzb가 있으면 있어야 한다. 그린 페이지의 HZB를 여기서 다시 만든다.
     VirtualShadowPagesGpu* pageManager = nullptr;
     uint32 poolPages = 0;
+    // PolyteVirtualShadowInputs의 같은 이름과 같다.
+    bool notesLodPending = false;
     Span<const PolyteVirtualShadowLight> lights;
     // 페이지를 요청한 화면의 View 상수가 든 공유 상수다. 머티리얼 칸이 있으면 View는
     // MakeVirtualShadowViewConstants의 결과이고 Scene 상수도 든다. 그래프를 실행할 때까지 살아야

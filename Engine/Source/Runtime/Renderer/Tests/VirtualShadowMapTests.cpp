@@ -378,6 +378,36 @@ TEST(VirtualShadowDetail_WorldOffsetRanges) {
     CHECK(VirtualShadowWorldOffsetRange(3, -4) == 0.25);
 }
 
+// 단계를 읽는 점은 모두 그 단계의 깊이 끝보다 광원에 가깝다. 빛의 방향으로 그만큼 떨어진 점이
+// 끝이다.
+TEST(VirtualShadowDetail_DynamicDepthEndHoldsTheReadPoints) {
+    RandomStream random(71);
+    const RenderLightDesc sun = RandomLight(random, RenderLightKind::Directional);
+    const Vec3d camera(4.0e5, -7.0e5, 3.0e4);
+    for (uint32 round = 0; round < 4000; ++round) {
+        const int32 level = static_cast<int32>(6 + random.NextUInt32Below(12));
+        const double bias = random.NextFloatInRange(0.0f, 2.0f);
+        // 깊이 중심은 카메라에서 벗어나 있을 수 있다.
+        const double radius = VirtualShadowClipmapRadius(level);
+        const double depth = VirtualShadowCameraDepth(sun, camera) +
+                             random.NextFloatInRange(-100.0f, 100.0f) * radius;
+        const VirtualShadowProjection projection =
+            MakeVirtualShadowClipmapLevel(sun, camera, level, depth).projection;
+        const double end = VirtualShadowDynamicDepthEnd(projection, camera, level, bias);
+        const Vec3d offset(random.NextFloatInRange(-1.0f, 1.0f),
+                           random.NextFloatInRange(-1.0f, 1.0f),
+                           random.NextFloatInRange(-1.0f, 1.0f));
+        const Vec3d point = camera + offset * radius;
+        if (VirtualShadowClipmapLevelAt((point - camera).Length(), bias) <= level) {
+            CHECK(VirtualShadowClipOf(projection, point).z > end);
+        }
+
+        const double reach = radius * platform::PlatformMath::Pow(2.0, -bias);
+        const Vec3d edge = camera + projection.axisZ * reach;
+        CHECK(Near(VirtualShadowClipOf(projection, edge).z, end, 1.0e-9));
+    }
+}
+
 // 화면 화소와 그림자 texel의 크기가 맞는다: 치우침이 화면 값 하나뿐이면 texel은 화소의 0.5–4배
 // 안이다. 원근은 거리에, 직교는 거리와 상관없이 화소 크기에 따른다.
 TEST(VirtualShadowDetail_TexelsMatchPixels) {
@@ -664,6 +694,7 @@ TEST(VirtualShadowSettings_FromCVars) {
         {"render.virtual_shadows.enabled", "true"},
         {"render.virtual_shadows.cache", "false"},
         {"render.virtual_shadows.occlusion", "false"},
+        {"render.virtual_shadows.invalidate_on_lod_delta", "true"},
         {"render.virtual_shadows.max_pages", "1024"},
         {"render.virtual_shadows.max_page_age", "30"},
         {"render.virtual_shadows.clipmap.first_level", "7"},
@@ -690,6 +721,7 @@ TEST(VirtualShadowSettings_FromCVars) {
     expected.enabled = true;
     expected.cache = false;
     expected.occlusion = false;
+    expected.invalidateOnLodDelta = true;
     expected.maxPages = 1024;
     expected.maxPageAge = 30;
     expected.firstClipmapLevel = 7;

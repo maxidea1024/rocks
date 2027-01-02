@@ -28,6 +28,12 @@ constinit CVar<bool> OcclusionVar =
         .Help("Skip the objects that nearer Polyte meshes hide completely from the light. The "
               "shadows stay the same (UE r.Shadow.Virtual.UseHZB).");
 
+constinit CVar<bool> InvalidateOnLodDeltaVar =
+    cvar::Var("render.virtual_shadows.invalidate_on_lod_delta", Defaults.invalidateOnLodDelta)
+        .Help("Draw a shadow page again when finer Polyte geometry for it has streamed in. Off "
+              "keeps the coarser shadow until something else redraws the page, which costs much "
+              "less while the camera moves (UE r.Nanite.VSMInvalidateOnLODDelta).");
+
 constinit CVar<int32> MaxPagesVar =
     cvar::Var("render.virtual_shadows.max_pages", static_cast<int32>(Defaults.maxPages))
         .Help("Pages of 128 x 128 texels in the shadow pool. A page takes 128 KiB. Shadows get "
@@ -136,12 +142,12 @@ constinit CVar<float> ScreenRayLengthVar =
 Result<void> RegisterVirtualShadowCVars(config::ConfigContext& context) noexcept {
     namespace cvars = virtual_shadow_cvars_detail;
     return context.Register(
-        cvars::EnabledVar, cvars::CacheVar, cvars::OcclusionVar, cvars::MaxPagesVar,
-        cvars::MaxPageAgeVar, cvars::MaxSmallLightUpdatesVar, cvars::FirstLevelVar,
-        cvars::LastLevelVar, cvars::DirectionalBiasVar, cvars::DirectionalMovingBiasVar,
-        cvars::LocalBiasVar, cvars::LocalMovingBiasVar, cvars::NormalBiasVar,
-        cvars::DirectionalRaysVar, cvars::LocalRaysVar, cvars::DirectionalSamplesVar,
-        cvars::LocalSamplesVar, cvars::ScreenRayLengthVar);
+        cvars::EnabledVar, cvars::CacheVar, cvars::OcclusionVar, cvars::InvalidateOnLodDeltaVar,
+        cvars::MaxPagesVar, cvars::MaxPageAgeVar, cvars::MaxSmallLightUpdatesVar,
+        cvars::FirstLevelVar, cvars::LastLevelVar, cvars::DirectionalBiasVar,
+        cvars::DirectionalMovingBiasVar, cvars::LocalBiasVar, cvars::LocalMovingBiasVar,
+        cvars::NormalBiasVar, cvars::DirectionalRaysVar, cvars::LocalRaysVar,
+        cvars::DirectionalSamplesVar, cvars::LocalSamplesVar, cvars::ScreenRayLengthVar);
 }
 
 VirtualShadowSettings VirtualShadowSettingsFromCVars() noexcept {
@@ -150,6 +156,7 @@ VirtualShadowSettings VirtualShadowSettingsFromCVars() noexcept {
     settings.enabled = cvars::EnabledVar.Get();
     settings.cache = cvars::CacheVar.Get();
     settings.occlusion = cvars::OcclusionVar.Get();
+    settings.invalidateOnLodDelta = cvars::InvalidateOnLodDeltaVar.Get();
     settings.maxPages = static_cast<uint32>(cvars::MaxPagesVar.Get());
     settings.maxPageAge = static_cast<uint32>(cvars::MaxPageAgeVar.Get());
     settings.maxSmallLightUpdates = static_cast<uint32>(cvars::MaxSmallLightUpdatesVar.Get());

@@ -46,6 +46,10 @@ struct VirtualShadowSettings {
     // 막는 Polyte 물체에 온전히 가려진 것을 그림자에 그리지 않는다. 그림은 같다. 풀 2048페이지에
     // 43 MiB를 더 쓴다. 다시 켜면 남아 있는 페이지는 새로 그릴 때부터 거른다.
     bool occlusion = true;
+    // 필요한 Polyte page가 덜 올라와 성기게 그린 페이지를, page가 올라오면 다시 그린다. 끄면 다른
+    // 까닭으로 다시 그릴 때까지 성긴 채로 쓴다. 켜면 카메라가 움직이는 동안 많은 페이지를 거듭
+    // 그린다.
+    bool invalidateOnLodDelta = false;
     // 풀의 페이지 수다. 페이지 하나가 두 층에 128 KiB를 쓴다.
     uint32 maxPages = 4096;
     // 화소가 읽지 않는 페이지를 풀에 남기는 프레임 수다(1 이상). 길면 다시 본 곳을 새로 그리지

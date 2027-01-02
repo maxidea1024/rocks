@@ -176,8 +176,8 @@ VirtualShadowOverlap FindVirtualShadowBoxPages(uint row, uint mapNumber, Virtual
     return overlap;
 }
 
-// 투영한 상자가 그릴 페이지와 겹치는가다. 동적 층에 그리는 물체는 화면이 읽는 칸(받는 곳 mask)에 닿아야 한다. 정적 층은 다음
-// 프레임도 쓰므로 가리지 않는다(10.10절).
+// 투영한 상자가 그릴 페이지와 겹치는가다. 동적 층에 그리는 물체는 화면이 읽는 칸(받는 곳 mask)에 닿아야 하고, 그 맵을 읽는
+// 표면들보다 광원에 가까운 데가 있어야 한다. 정적 층은 다음 프레임도 쓰므로 가리지 않는다(10.10절).
 VirtualShadowOverlap FindVirtualShadowBoxOverlap(uint row, uint mapNumber, VirtualShadowPageMap map, uint mip,
                                                  HzbBox box) {
     const bool toStatic = VirtualShadowDrawsStaticLayer(row, map);
@@ -187,7 +187,9 @@ VirtualShadowOverlap FindVirtualShadowBoxOverlap(uint row, uint mapNumber, Virtu
         const uint4 pages = overlap.pages * VirtualShadowPageTexels;
         const uint2 low = max(overlap.texels.xy, pages.xy);
         const uint2 high = min(overlap.texels.zw, pages.zw + (VirtualShadowPageTexels - 1u));
-        overlap.visible = ReadsVirtualShadowTexels(map, uint4(low, high));
+        const bool always = (row & PolyteAlwaysVisible) != 0u;
+        const float end = LoadVirtualShadowMapFloat(mapNumber, VirtualShadowMapDynamicDepthEnd);
+        overlap.visible = (always || box.rectMax.z > end) && ReadsVirtualShadowTexels(map, uint4(low, high));
     }
 
     return overlap;

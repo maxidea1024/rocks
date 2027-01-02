@@ -453,11 +453,13 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
         int32 worldOffsetShift = VirtualShadowOrthographicShift;
         if (view.view.projection == ViewProjection::Orthographic) {
             maps.SetDetailBias(added.Value(), setting + screen + poolBias_);
+            maps.SetDynamicDepthEnd(added.Value(), 0.0);
         } else {
             const double bias = VirtualShadowClipmapBias(setting, screen, poolBias_);
             worldOffsetShift = VirtualShadowWorldOffsetShift(bias);
             maps.SetDetailBias(added.Value(), bias);
             maps.SetWorldOffsetShift(added.Value(), worldOffsetShift);
+            maps.SetDynamicDepthEnd(added.Value(), bias);
         }
 
         if (TracesRays(view, table.IdOf(row))) {
@@ -699,9 +701,8 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
             return finished;
         }
 
-        if (auto marked = AppendVirtualShadowCoarseMarks(maps, static_cast<uint32>(number),
-                                                         inputs.views[view.viewIndex].view,
-                                                         settings_.maxPages, view.marks);
+        if (auto marked = AppendVirtualShadowCoarseMarks(
+                maps, static_cast<uint32>(number), inputs.views[view.viewIndex].view, view.marks);
             !marked) {
             return marked;
         }

@@ -50,6 +50,10 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapWorldOffsetRange = 34u;
 // 빛이 지나는 표면의 화소가 켜는 반지름(float, texel)이다. 광선을 더 넓게 쏜다.
 // VirtualShadowMapMaskRadius보다 작지 않다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapThickMaskRadius = 35u;
+// 동적 층에 그리는 물체의 먼 끝의 깊이(float)다. 물체의 가장 가까운 깊이가 이보다 크지 않으면 이
+// 맵을 읽는 표면보다 모두 광원에서 멀어 그림자를 드리울 것이 없다. 받는 곳 mask로 거르는 맵만
+// 본다(10.10절).
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapDynamicDepthEnd = 36u;
 
 // 맵의 플래그다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapClipmap = 1u << 0u;
@@ -192,12 +196,6 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodMinPages = 64u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodRetryFrames = 64u;
 // 이번에 볼 페이지를 셰이더에 주는 word다: 첫 페이지(0), 페이지 수(16).
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodWindowCountShift = 16u;
-
-// ---- 거친 페이지의 차례(9.4절) ----
-// 이 단계부터 거친 페이지의 낡은 동적 층을 프레임마다 두 단계씩만 다시 그린다.
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowFirstTurnLevel = 17u;
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowTurnLevels = 2u;
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowTurnCount = 3u;
 
 // ---- 페이지의 차례: 시작 자리 한 칸 뒤에 페이지 번호가 이어진다 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowOrderHead = 0u;

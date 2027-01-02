@@ -1,6 +1,7 @@
 #include <Renderer/VirtualShadowDetail.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
@@ -54,6 +55,12 @@ int32 VirtualShadowWorldOffsetShift(double bias) noexcept {
 
 double VirtualShadowWorldOffsetRange(int32 level, int32 shift) noexcept {
     return platform::PlatformMath::Pow(4.0, static_cast<double>(level + shift));
+}
+
+double VirtualShadowDynamicDepthEnd(const VirtualShadowProjection& projection, const Vec3d& camera,
+                                    int32 level, double bias) noexcept {
+    const double reach = platform::PlatformMath::Pow(2.0, static_cast<double>(level) + 1.0 - bias);
+    return VirtualShadowClipOf(projection, camera + projection.axisZ * reach).z;
 }
 
 int32 VirtualShadowClipmapLevelAt(double distance, double bias) noexcept {

@@ -621,6 +621,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     inputs.invalidations = invalidations_.View();
     inputs.redrawAll = redrawAll_;
     inputs.polyteRevision = polyteRevision_;
+    inputs.invalidateOnLodDelta = true;
     inputs.occlusion = occlusion_;
     if (!Check(pages_.BeginFrame(frame, inputs).IsOk(), "the frame begins")) {
         return false;
@@ -1122,12 +1123,16 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
     bool ok = true;
     for (uint32 view = 0; ok && view < viewCount_; ++view) {
         ViewMarks& target = views_[view];
-        ok = Check(reference
-                       .Run({&maps_, view, target.marks.View(), target.numbers, frame_,
-                             invalidations_.View(), camera_, redrawAll_, polyteRevision_,
-                             target.cells.View(), Screen(), newHzb_})
-                       .IsOk(),
-                   "the reference runs");
+        render::VirtualShadowPageRun run{&maps_, view, target.marks.View(), target.numbers, frame_};
+        run.invalidations = invalidations_.View();
+        run.camera = camera_;
+        run.redrawAll = redrawAll_;
+        run.invalidateOnLodDelta = true;
+        run.polyteRevision = polyteRevision_;
+        run.cells = target.cells.View();
+        run.screen = Screen();
+        run.resetHzb = newHzb_;
+        ok = Check(reference.Run(run).IsOk(), "the reference runs");
         if (ok) {
             (void)CompareInit(reference, target, modes);
             ok = FollowView(reference, target, view == 0, fill);
@@ -1286,7 +1291,7 @@ uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocato
         test.RunCase({"a larger pool, short lived pages", 640, 3, 10});
         test.SkipList();
         test.RunCase({"after a list the GPU did not see", 640, 1000, 6});
-        test.RunCase({"coarse levels take turns", 512, 1000, 10, 15, 19});
+        test.RunCase({"levels with coarse pages", 512, 1000, 10, 15, 19});
     }
 
     test.Close();

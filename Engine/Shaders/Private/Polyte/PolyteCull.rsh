@@ -8,8 +8,9 @@
 //
 // POLYTE_VIRTUAL_SHADOWS면 가상 그림자의 view(맵과 mip의 짝 — Docs/Design/VirtualShadows 5.2절)를 고른다. 후보는
 // 인스턴스의 구간이고(PolyteMapRunViewBits), 상자는 그릴 페이지와의 겹침까지 본다. 단계가 PolyteCullAll이 아니면 polyteHzb는 페이지마다의
-// HZB(11장)다. polyteShadowPool = (풀의 가로 페이지 수, 지금까지 올라온 Polyte page의 번호, 보류할 수 있는 인스턴스의
-// 수, 1이면 변위가 사라진 cluster를 가려낸다)이다. 뒤의 둘은 다른 view에서도 쓴다.
+// HZB(11장)다. polyteShadowPool = (풀의 가로 페이지 수, 지금까지 올라온 Polyte page의 번호(0이면 더 자세한 단계를
+// 기다리는 페이지를 적지 않는다), 보류할 수 있는 인스턴스의 수, 1이면 변위가 사라진 cluster를 가려낸다)이다. 뒤의 둘은 다른
+// view에서도 쓴다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

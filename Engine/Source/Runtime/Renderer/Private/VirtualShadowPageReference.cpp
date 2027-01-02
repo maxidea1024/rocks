@@ -234,6 +234,13 @@ Result<void> VirtualShadowPageReference::Mark(const VirtualShadowPageRun& run) n
                 Request& request = requests_[CellOf(map, mark.mip, x, y)];
                 request.requested = true;
                 request.detail = request.detail || mark.detail;
+                if (!mark.detail && CullsByVirtualShadowMask(map)) {
+                    // 거친 페이지는 어디를 읽을지 모른다.
+                    const uint32 words =
+                        map.mask + (y * SideOf(0) + x) * layout::VirtualShadowMaskWords;
+                    flags_[words] = NumericLimits<uint32>::Max();
+                    flags_[words + 1] = NumericLimits<uint32>::Max();
+                }
             }
         }
     }
@@ -298,7 +305,8 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
     const Span<const VirtualShadowMap> maps = run.maps->Maps();
     const bool first = run.numbers.run == run.numbers.frameFirst;
     const VirtualShadowPageWindow lodWindow =
-        VirtualShadowLodWindowOf(pageCount_, run.maps->Serial());
+        run.invalidateOnLodDelta ? VirtualShadowLodWindowOf(pageCount_, run.maps->Serial())
+                                 : VirtualShadowPageWindow{};
     Array<uint32> groups[layout::VirtualShadowGroupCount] = {Array<uint32>(order_.GetAllocator()),
                                                              Array<uint32>(order_.GetAllocator()),
                                                              Array<uint32>(order_.GetAllocator())};
@@ -380,21 +388,15 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
                 }
             }
 
-            // 낡은 동적 층은 이 페이지를 맡은 실행이 다시 그린다. 성긴 거친 페이지는 세 프레임에 한
-            // 번이다.
-            const bool isOwner = map.clipmap ? map.view == run.view : first;
-            const int32 fromFirst =
-                map.level - static_cast<int32>(layout::VirtualShadowFirstTurnLevel);
-            const bool waits =
-                map.clipmap && fromFirst >= 0 && page.coarseRequest && !request.detail &&
-                static_cast<uint32>(fromFirst) / layout::VirtualShadowTurnLevels %
-                        layout::VirtualShadowTurnCount !=
-                    static_cast<uint32>(run.maps->Serial() % layout::VirtualShadowTurnCount);
+            // 낡은 동적 층은 화소가 읽을 때만 다시 그린다. 거친 페이지는 낡은 채로 쓴다. 화면들이
+            // 함께 쓰는 페이지는 프레임에 한 번만 그린다.
+            const bool redrawsStale =
+                (request.detail || !page.staticValid) && page.drawn != run.frame;
             if (map.frozen) {
                 const bool valid = page.staticValid && page.dynamicValid;
                 page.staticValid = valid;
                 page.dynamicValid = valid;
-            } else if (page.dynamicStale && isOwner && !waits) {
+            } else if (page.dynamicStale && redrawsStale) {
                 page.dynamicStale = false;
                 page.dynamicValid = false;
             }
@@ -703,8 +705,9 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
         }
 
         if (drawDynamic) {
-            // 받는 곳 mask로 거른 페이지에는 이번 화면이 읽는 칸의 물체만 있다.
-            page.dynamicValid = !CullsByVirtualShadowMask(map);
+            // 받는 곳 mask로 거른 페이지에는 이번 화면이 읽는 칸의 물체만 있다. 거친 페이지는 칸이
+            // 모두 켜져 있다.
+            page.dynamicValid = page.coarseRequest || !CullsByVirtualShadowMask(map);
             page.dynamicStale = false;
             page.staticLodPending = page.staticLodPending && !drawStatic;
             page.dynamicLodPending = false;

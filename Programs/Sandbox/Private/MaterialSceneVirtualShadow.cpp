@@ -83,8 +83,8 @@ constexpr float FogDistance = 2500.0f;
 constexpr double VolumeHeight = 110.0;
 constexpr double VolumeVoxelSize = 10.0;
 
-// 구름과 하늘의 부분이다. 가상 그림자의 거친 페이지는 카메라에서 약 1.9 km까지 덮으므로, 보이는
-// 매질을 모두 그 안에 둔다.
+// 구름과 하늘의 부분이다. 가상 그림자의 거친 페이지는 원점 둘레의 카메라에서 약 2.6 km까지
+// 덮으므로, 보이는 매질을 모두 그 안에 둔다.
 constexpr double CmPerKm = 100000.0;
 constexpr double CloudBottomKm = 0.6;
 constexpr double CloudHeightKm = 0.6;

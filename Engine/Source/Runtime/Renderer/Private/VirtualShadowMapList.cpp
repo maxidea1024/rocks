@@ -211,6 +211,7 @@ Result<uint32> VirtualShadowMapList::AddClipmap(uint64 lightKey, uint32 view, ui
     added.key = lightKey;
     added.viewKey = viewKey;
     added.view = view;
+    added.camera = camera;
     added.mapCount = count;
     added.firstMap = static_cast<uint32>(maps_.Size());
     added.firstLevel = static_cast<uint32>(clipmaps_.Size());
@@ -278,6 +279,16 @@ void VirtualShadowMapList::SetWorldOffsetShift(uint32 light, int32 shift) noexce
     for (uint32 number = 0; number < target.mapCount; ++number) {
         VirtualShadowMap& map = maps_[target.firstMap + number];
         map.worldOffsetRange = VirtualShadowWorldOffsetRange(map.level, shift);
+    }
+}
+
+void VirtualShadowMapList::SetDynamicDepthEnd(uint32 light, double bias) noexcept {
+    const Light& target = lights_[light];
+    ROCKS_ASSERT(target.clipmap);
+    for (uint32 number = 0; number < target.mapCount; ++number) {
+        VirtualShadowMap& map = maps_[target.firstMap + number];
+        map.dynamicDepthEnd =
+            VirtualShadowDynamicDepthEnd(map.projection, target.camera, map.level, bias);
     }
 }
 
@@ -628,21 +639,24 @@ uint32 VirtualShadowMapList::FirstReadMap(uint32 light) const noexcept {
 }
 
 bool VirtualShadowMapList::KeepsCoarsePages(const Light& previous) const noexcept {
-    // 가장 넓은 거친 페이지(4 × 4)의 자리다. 풀이 작아 좁게 둔 프레임에는 조금 엄격할 뿐이다.
-    constexpr int32 FirstPage =
-        static_cast<int32>(virtual_shadow_layout::VirtualShadowMapPages / 2) - 2;
-    constexpr int32 LastPage = FirstPage + 3;
-    const auto stays = [](int32 shift) noexcept {
-        return FirstPage + shift >= 0 &&
-               LastPage + shift < static_cast<int32>(virtual_shadow_layout::VirtualShadowMapPages);
+    // 거친 페이지는 2 × 2다.
+    const auto stays = [](int32 page, int32 shift) noexcept {
+        return page + shift >= 0 &&
+               page + 1 + shift < static_cast<int32>(virtual_shadow_layout::VirtualShadowMapPages);
     };
     for (uint32 step = 0; step < previous.mapCount; ++step) {
+        const VirtualShadowClipmapLevel& level = previousClipmaps_[previous.firstLevel + step];
         const bool coarse =
-            previousClipmaps_[previous.firstLevel + step].level >= VirtualShadowFirstCoarseLevel ||
-            step + 1 == previous.mapCount;
+            step + 1 == previous.mapCount || (level.level >= VirtualShadowFirstCoarseLevel &&
+                                              level.level <= VirtualShadowLastCoarseLevel);
+        if (!coarse) {
+            continue;
+        }
+
+        const IntVec2 page = VirtualShadowPagesAround(level.projection, previous.camera);
         const VirtualShadowMapRemap& remap = remaps_[previous.firstMap + step];
-        if (coarse && (remap.map == virtual_shadow_layout::VirtualShadowNone ||
-                       !stays(remap.shift.x) || !stays(remap.shift.y))) {
+        if (remap.map == virtual_shadow_layout::VirtualShadowNone ||
+            !stays(page.x, remap.shift.x) || !stays(page.y, remap.shift.y)) {
             return false;
         }
     }

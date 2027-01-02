@@ -33,6 +33,8 @@ struct PolyteVirtualShadowInputs {
     const VirtualShadowPageBuffers* pages = nullptr;
     // 풀의 가로 페이지 수(VirtualShadowPoolRowPages)다.
     uint32 rowPages = 0;
+    // 필요한 page가 덜 올라와 성기게 그린 페이지를 기록에 적는다(9.6절).
+    bool notesLodPending = false;
     // 그릴 인스턴스의 구간과 그 묶음이다(PolyteVirtualShadowBatch).
     Span<const InstanceRun> runs;
     Span<const uint32> runBatches;
@@ -218,6 +220,7 @@ private:
         GraphBuffer shadowTable;
         GraphBuffer shadowRecords;
         uint32 shadowRowPages = 0;
+        bool notesLodPending = false;
         uint32 candidateCount = 0;
         // 보류할 수 있는 인스턴스의 수다.
         uint32 postCapacity = 0;

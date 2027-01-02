@@ -269,7 +269,8 @@ bool VirtualShadowTestStage::AddMark(uint32 number, Span<const PolyteShadowSpher
 // 빠뜨리지 않는지 본다.
 bool VirtualShadowTestStage::AddCells(const render::VirtualShadowPageMark& mark) noexcept {
     using namespace virtual_shadow_test_stage;
-    if (!render::CullsByVirtualShadowMask(maps_.Maps()[mark.map])) {
+    // 거친 페이지의 칸은 셰이더가 모두 켠다.
+    if (!mark.detail || !render::CullsByVirtualShadowMask(maps_.Maps()[mark.map])) {
         return true;
     }
 
@@ -297,6 +298,13 @@ uint64 VirtualShadowTestStage::LitCells(const render::VirtualShadowMap& map, uin
     }
 
     const uint32 number = static_cast<uint32>(&map - maps_.Maps().Data());
+    for (const render::VirtualShadowPageMark& mark : marks_) {
+        if (!mark.detail && mark.map == number && pageX >= mark.firstX && pageX <= mark.lastX &&
+            pageY >= mark.firstY && pageY <= mark.lastY) {
+            return NumericLimits<uint64>::Max();
+        }
+    }
+
     uint64 bits = 0;
     for (const render::VirtualShadowCellMark& mark : cells_) {
         for (uint32 cell = 0; cell < VirtualShadowMaskCells * VirtualShadowMaskCells; ++cell) {
@@ -360,6 +368,7 @@ VirtualShadowTestStage::AddPages(const render::SceneGpuFrame& frame) noexcept {
     inputs.occlusion = occlusion_;
     const render::PolyteBinding* const meshes = renderer_.Binding();
     inputs.polyteRevision = meshes == nullptr ? 0u : meshes->revision;
+    inputs.invalidateOnLodDelta = true;
     if (!test_.Check(render::PrepareLightGridPipelines(frame.shaders, frame.cache, scans_).IsOk(),
                      "the scan pipelines are created") ||
         !test_.Check(pages_.BeginFrame(frame, inputs).IsOk(), "the page frame begins")) {
@@ -473,8 +482,8 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
             }
 
             // 이번에 요청하지 않은 페이지의 버려진 층에는 지난 물체가 남아 있다. 다음에 요청하면
-            // 지우고 다시 그리므로 아무도 읽지 않는다. 받는 곳 mask로 거르는 맵은 그린 층도 늘
-            // 버려진 것으로 적는다.
+            // 지우고 다시 그리므로 아무도 읽지 않는다. 받는 곳 mask로 거르는 맵에서 화소가 읽는
+            // 페이지는 그린 층도 늘 버려진 것으로 적는다.
             const uint32 valid = layer == VirtualShadowPoolStaticLayer ? VirtualShadowStaticValid
                                                                        : VirtualShadowDynamicValid;
             if ((state & valid) == 0) {
@@ -482,7 +491,9 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
                     continue;
                 }
 
-                unprepared += render::CullsByVirtualShadowMask(maps[number]) ? 0u : 1u;
+                const bool partial = render::CullsByVirtualShadowMask(maps[number]) &&
+                                     (state & VirtualShadowCoarseRequest) == 0;
+                unprepared += partial ? 0u : 1u;
             }
 
             const uint32* const texels =

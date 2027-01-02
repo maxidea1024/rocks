@@ -17,6 +17,7 @@
 | VS8 | 풀이 찰 때의 bias, `shadowCacheBehavior`, 아주 작은 광원의 미루기, 품질 묶음, 통계와 시각화. VS8a–e로 나눈다([13.1절](13-PressureQuality.ko.md)) | spot 1000개 장면이 풀 2048쪽 안에 든다 |
 | VS9 | 측정과 기본값, 먼 clipmap 미리 거르기의 필요 | 7.4절의 표 |
 | VS10 | 인스턴스를 구간으로 올리기. VS10a–c로 나눈다([14.7절](14-InstanceRuns.ko.md)) | 편 집합이 인스턴스마다 구한 것과 같고, CPU 시간과 올리는 양이 줄었다 |
+| VS11 | UE 5.8.4와 다르게 일하던 곳을 UE대로 바꾸기. VS11a: 페이지의 규칙(VSD33–36). 그다음은 지난 HZB로 먼저 거르기와 장면의 칸을 GPU가 거르기, 마지막은 머티리얼과 변위를 그림자의 compute 래스터로 그리기다 | 자기 시험이 기준 구현과 같고, 같은 카메라에서 그림자의 GPU 시간이 앞 단계보다 줄었다 |
 
 VS1–VS6까지가 쓸 수 있는 첫 묶음이다. 그 전에는 설정을 켤 수 없다. 켜면 그림자가 빠지는 중간 상태를 내놓지 않는다.
 
@@ -67,6 +68,7 @@ CPU 기준 구현은 시험 폴더에 둔다. 셰이더의 식을 옮긴 것이 
 | `screen_ray_length` | 0.015 | 0–0.1 | `ScreenRayLength` | VS7 |
 | `max_small_light_updates` | 1 | 0–1024 | `MaxDistantUpdatePerFrame` | VS8c |
 | `occlusion` | 켬 | | `UseHZB`, `NonNanite.UseHZB` | VS7e |
+| `invalidate_on_lod_delta` | 끔 | | `r.Nanite.VSMInvalidateOnLODDelta` | VS11a |
 
 기본은 품질 묶음 `quality.shadow`(13.5절)의 기본 등급인 "매우 높음"의 값이다. 묶음이 바꾸는 값은 다음과 같고 UE `BaseScalability`와 같다.
 
