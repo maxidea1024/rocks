@@ -1,10 +1,13 @@
 #include "RendererMaterialDraw.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialTextureFit.h>
+#include <RenderBase/ComputePipelineState.h>
 #include <RenderBase/ShaderSet.h>
+#include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
@@ -155,6 +158,58 @@ TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& v
     }
 
     return slots;
+}
+
+Result<void> FindMaterialOutputSlots(const shader::ShaderBindingLayout& layout,
+                                     Span<const char* const> outputs, Span<uint32> slots) noexcept {
+    for (uint32& slot : slots) {
+        slot = NoMaterialBindingSlot;
+    }
+
+    auto names = ComputeBindingNames(layout);
+    if (!names) {
+        return Result<void>::Failure(names.Error());
+    }
+
+    for (uint32 slot = 0; slot < graphics::MaxPipelineNamedSlots; ++slot) {
+        const StringView buffer = names.Value().writableBuffers[slot];
+        const StringView name = !buffer.IsEmpty() ? buffer : names.Value().writableTextures[slot];
+        if (name.IsEmpty()) {
+            continue;
+        }
+
+        bool known = false;
+        for (usize output = 0; output < outputs.Size() && !known; ++output) {
+            known = name == outputs[output];
+            if (known) {
+                slots[output] = slot;
+            }
+        }
+
+        if (!known) {
+            Log::Error(LogRenderer,
+                       "Renderer material compute shader writes {Resource}, which its pass does "
+                       "not bind",
+                       name);
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void BindMaterialOutput(GraphPassContext& pass, const MaterialDraw& material, uint32 output,
+                        GraphBufferView view) noexcept {
+    if (!view.IsNull() && material.outputSlots[output] != NoMaterialBindingSlot) {
+        pass.Commands().SetWritableBufferView(material.outputSlots[output], pass.View(view));
+    }
+}
+
+void BindMaterialOutput(GraphPassContext& pass, const MaterialDraw& material, uint32 output,
+                        GraphTextureView view) noexcept {
+    if (!view.IsNull() && material.outputSlots[output] != NoMaterialBindingSlot) {
+        pass.Commands().SetWritableTexture(material.outputSlots[output], pass.View(view));
+    }
 }
 
 // 머티리얼 상수·파라미터 컬렉션·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하거나

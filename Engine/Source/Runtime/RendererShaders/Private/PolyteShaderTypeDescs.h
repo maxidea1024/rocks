@@ -225,6 +225,9 @@ inline constexpr shader::ShaderTypeDesc TessellateTrianglesComputeDesc =
 inline constexpr shader::ShaderTypeDesc TessellateSplitComputeDesc =
     MakeComputeType(PolyteTessellateSplitComputeType, "/Engine/Private/Polyte/PolyteTessellate.rsf",
                     TessellateLayouts);
+inline constexpr shader::ShaderTypeDesc TessellateRefitRowsComputeDesc =
+    MakeComputeType(PolyteTessellateRefitRowsComputeType,
+                    "/Engine/Private/Polyte/PolyteTessellate.rsf", TessellateLayouts);
 inline constexpr shader::ShaderTypeDesc TessellateRowsComputeDesc =
     MakeComputeType(PolyteTessellateRowsComputeType, "/Engine/Private/Polyte/PolyteTessellate.rsf",
                     TessellateLayouts);

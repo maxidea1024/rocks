@@ -61,124 +61,6 @@ constexpr const char* GlobalFieldPageObjectsLabel = "GlobalDistanceFieldPageObje
 constexpr uint32 GlobalFieldLayeredTables = 3;
 constexpr uint32 MaxGlobalFieldObjectsPerCell = 8192;
 
-graphics::PipelineBindingNames GlobalFieldObjectsNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldObjectsName;
-    names.writableBuffers[0] = GlobalFieldObjectsOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldPageTilesNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalFieldUpdateBoxesName;
-    names.writableBuffers[0] = GlobalFieldCellsOutputName;
-    names.writableBuffers[1] = GlobalFieldPagesOutputName;
-    names.writableBuffers[2] = GlobalFieldArgumentsOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldObjectGridNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldObjectsName;
-    names.bufferViews[1] = GlobalFieldObjectsName;
-    names.bufferViews[2] = GlobalFieldCellsName;
-    names.writableBuffers[0] = GlobalFieldCellObjectsOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldPagesNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldObjectsName;
-    names.bufferViews[1] = DistanceFieldAssetsName;
-    names.bufferViews[2] = DistanceFieldIndirectionName;
-    names.bufferViews[3] = GlobalFieldPagesName;
-    names.bufferViews[4] = GlobalFieldCellObjectsName;
-    names.bufferViews[5] = GlobalFieldTerrainPagesName;
-    names.writableBuffers[0] = GlobalFieldPageTableOutputName;
-    names.writableBuffers[1] = GlobalFieldFreePagesOutputName;
-    names.writableBuffers[2] = GlobalFieldReturnedOutputName;
-    names.writableBuffers[3] = GlobalFieldCompositeOutputName;
-    names.writableBuffers[4] = GlobalFieldArgumentsOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldReturnArgumentsNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalFieldReturnedName;
-    names.writableBuffers[0] = GlobalFieldFreePagesOutputName;
-    names.writableBuffers[1] = GlobalFieldArgumentsOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldReturnNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalFieldReturnedName;
-    names.writableBuffers[0] = GlobalFieldFreePagesOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldInitializeNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableBuffers[0] = GlobalFieldFreePagesOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldCompositeNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldObjectsName;
-    names.bufferViews[1] = DistanceFieldAssetsName;
-    names.bufferViews[2] = DistanceFieldIndirectionName;
-    names.bufferViews[3] = GlobalFieldCompositeName;
-    names.bufferViews[4] = GlobalFieldCellObjectsName;
-    names.writableBuffers[0] = GlobalFieldPageTableOutputName;
-    names.writableTextures[1] = GlobalFieldPageAtlasOutputName;
-    names.writableTextures[2] = GlobalFieldCoverageAtlasOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldPageObjectsNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldObjectsName;
-    names.bufferViews[1] = DistanceFieldAssetsName;
-    names.bufferViews[2] = DistanceFieldIndirectionName;
-    names.bufferViews[3] = GlobalFieldCompositeName;
-    names.bufferViews[4] = GlobalFieldCellObjectsName;
-    names.bufferViews[5] = GlobalDistanceFieldPageTableName;
-    names.writableBuffers[0] = GlobalFieldPageObjectsOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldMipNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalDistanceFieldPageTableName;
-    names.writableTextures[0] = GlobalFieldMipOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldMipPropagateNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = GlobalFieldMipOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldSampleNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalDistanceFieldClipmapsName;
-    names.bufferViews[1] = GlobalDistanceFieldPageTableName;
-    names.bufferViews[2] = GlobalFieldSampleInputsName;
-    names.writableBuffers[0] = GlobalFieldSampleResultsName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldTraceNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalDistanceFieldClipmapsName;
-    names.bufferViews[1] = GlobalDistanceFieldPageTableName;
-    names.bufferViews[2] = GlobalFieldTraceInputsName;
-    names.writableBuffers[0] = GlobalFieldTraceResultsName;
-    return names;
-}
-
 // raw 버퍼 하나와 그 view들이다. counter는 앞의 word 하나만 덮는 쓰기 view다.
 struct GlobalFieldBuffer {
     GraphBuffer buffer;
@@ -305,69 +187,64 @@ Result<void> OpenGlobalDistanceFieldShaders(Allocator& allocator, ShaderSet& sha
                                             GlobalDistanceFieldShaders& out) noexcept {
     GlobalDistanceFieldShaders opened;
     Result<void> result = Result<void>::Success();
-    const auto open =
-        [&](const shader::ShaderTypeName& type, const shader::ShaderParameterLayout& layout,
-            const graphics::PipelineBindingNames& names, PostShaderPass& pass) noexcept {
-            if (!result) {
-                return;
-            }
+    const auto open = [&](const shader::ShaderTypeName& type,
+                          const shader::ShaderParameterLayout& layout,
+                          PostShaderPass& pass) noexcept {
+        if (!result) {
+            return;
+        }
 
-            auto made = post_pass::OpenPass(allocator, shaders, type, 0, layout, names);
-            if (!made) {
-                result = Result<void>::Failure(made.Error());
-                return;
-            }
+        auto made = post_pass::OpenPass(allocator, shaders, type, 0, layout);
+        if (!made) {
+            result = Result<void>::Failure(made.Error());
+            return;
+        }
 
-            pass = Move(made.Value());
-        };
+        pass = Move(made.Value());
+    };
     open(GlobalDistanceFieldObjectsComputeType,
-         shader::ShaderParameterLayoutOf<GlobalDistanceFieldObjectsParameters>(),
-         GlobalFieldObjectsNames(), opened.objects);
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldObjectsParameters>(), opened.objects);
     open(GlobalDistanceFieldPageTilesComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldPageTilesParameters>(),
-         GlobalFieldPageTilesNames(), opened.pageTiles);
+         opened.pageTiles);
     open(GlobalDistanceFieldObjectGridComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldObjectGridParameters>(),
-         GlobalFieldObjectGridNames(), opened.objectGrid);
+         opened.objectGrid);
     open(GlobalDistanceFieldPagesComputeType,
-         shader::ShaderParameterLayoutOf<GlobalDistanceFieldPagesParameters>(),
-         GlobalFieldPagesNames(), opened.pages);
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldPagesParameters>(), opened.pages);
     open(GlobalDistanceFieldReturnArgumentsComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldReturnArgumentsParameters>(),
-         GlobalFieldReturnArgumentsNames(), opened.returnArguments);
+         opened.returnArguments);
     open(GlobalDistanceFieldReturnComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldReturnParameters>(),
-         GlobalFieldReturnNames(), opened.returnPages);
+         opened.returnPages);
     open(GlobalDistanceFieldInitializeComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldInitializeParameters>(),
-         GlobalFieldInitializeNames(), opened.initialize);
+         opened.initialize);
     open(GlobalDistanceFieldCompositeComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldCompositeParameters>(),
-         GlobalFieldCompositeNames(), opened.composite);
+         opened.composite);
     open(GlobalDistanceFieldPageObjectsComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldPageObjectsParameters>(),
-         GlobalFieldPageObjectsNames(), opened.pageObjects);
+         opened.pageObjects);
     open(GlobalDistanceFieldTerrainPagesComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldTerrainPagesParameters>(),
-         GlobalFieldTerrainPagesNames(), opened.terrainPages);
+         opened.terrainPages);
     open(GlobalDistanceFieldTerrainCompositeComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldTerrainCompositeParameters>(),
-         GlobalFieldTerrainCompositeNames(), opened.terrainComposite);
+         opened.terrainComposite);
     open(GlobalDistanceFieldTerrainObjectsComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldTerrainObjectsParameters>(),
-         GlobalFieldTerrainObjectsNames(), opened.terrainObjects);
+         opened.terrainObjects);
     open(GlobalDistanceFieldMipComputeType,
-         shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipParameters>(), GlobalFieldMipNames(),
-         opened.mip);
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipParameters>(), opened.mip);
     open(GlobalDistanceFieldMipPropagateComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipPropagateParameters>(),
-         GlobalFieldMipPropagateNames(), opened.mipPropagate);
+         opened.mipPropagate);
     open(GlobalDistanceFieldSampleComputeType,
-         shader::ShaderParameterLayoutOf<GlobalDistanceFieldSampleParameters>(),
-         GlobalFieldSampleNames(), opened.sample);
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldSampleParameters>(), opened.sample);
     open(GlobalDistanceFieldTraceSampleComputeType,
-         shader::ShaderParameterLayoutOf<GlobalDistanceFieldTraceSampleParameters>(),
-         GlobalFieldTraceNames(), opened.trace);
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldTraceSampleParameters>(), opened.trace);
     if (!result) {
         return result;
     }
@@ -731,8 +608,8 @@ Result<void> GlobalDistanceFieldGpu::ResetPages(const SceneGpuFrame& frame,
     constants.initializeControl = shader::ShaderUint4{pages, 0u, 0u, 0u};
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.initialize.entry,
-        *shaders_.initialize.map, GlobalFieldInitializeNames(), parameters, constants,
-        GraphTextureView{}, WrapGroupCount(GroupsFor(pages, GlobalDistanceFieldPageGroupSize)),
+        *shaders_.initialize.map, parameters, constants,
+        WrapGroupCount(GroupsFor(pages, GlobalDistanceFieldPageGroupSize)),
         GlobalFieldInitializePassName);
 }
 
@@ -823,13 +700,11 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
         table + tableOffset, tableOffset, GlobalFieldReadTable(layout) + tableOffset, update.layer};
     constants.counts = shader::ShaderUint4{objectCount, static_cast<uint32>(update.boxes.Size()),
                                            cellObjects, layout.AtlasPages()};
-    const auto dispatch = [&](const PostShaderPass& pass,
-                              const graphics::PipelineBindingNames& names, const auto* parameters,
+    const auto dispatch = [&](const PostShaderPass& pass, const auto* parameters,
                               ComputeGroupCount groups, TraceScopeName& name,
                               const engine_compute::IndirectGroups& indirect) noexcept {
         return engine_compute::AddDispatch(graph, frame.cache, frame.shaders, pass.entry, *pass.map,
-                                           names, parameters, constants, GraphTextureView{}, groups,
-                                           name, indirect);
+                                           parameters, constants, groups, name, indirect);
     };
 
     // ---- 객체 고르기 ----
@@ -842,7 +717,7 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
         parameters->distanceFieldObjects.view = update.scene.objects;
         parameters->globalFieldObjectsOutput.view = objectList.Value().write;
         if (auto added =
-                dispatch(shaders_.objects, GlobalFieldObjectsNames(), parameters,
+                dispatch(shaders_.objects, parameters,
                          WrapGroupCount(GroupsFor(objectCount, GlobalDistanceFieldObjectGroupSize)),
                          GlobalFieldObjectsPassName, {});
             !added) {
@@ -878,7 +753,7 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
     tiles->globalFieldCellsOutput.view = cellList.Value().write;
     tiles->globalFieldPagesOutput.view = pageList.Value().write;
     tiles->globalFieldArgumentsOutput.view = selectArguments.Value().write;
-    if (auto added = dispatch(shaders_.pageTiles, GlobalFieldPageTilesNames(), tiles,
+    if (auto added = dispatch(shaders_.pageTiles, tiles,
                               ComputeGroupCount{cellsPerAxis, cellsPerAxis, cellsPerAxis},
                               GlobalFieldPageTilesPassName, {});
         !added) {
@@ -890,9 +765,9 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
     grid->globalFieldObjects.view = objectList.Value().read;
     grid->globalFieldCells.view = cellList.Value().read;
     grid->globalFieldCellObjectsOutput.view = cellObjectList.Value().write;
-    if (auto added = dispatch(shaders_.objectGrid, GlobalFieldObjectGridNames(), grid,
-                              ComputeGroupCount{}, GlobalFieldObjectGridPassName,
-                              {selectArguments.Value().buffer, GlobalDistanceFieldCellArguments});
+    if (auto added =
+            dispatch(shaders_.objectGrid, grid, ComputeGroupCount{}, GlobalFieldObjectGridPassName,
+                     {selectArguments.Value().buffer, GlobalDistanceFieldCellArguments});
         !added) {
         return added;
     }
@@ -922,9 +797,9 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
     allocate->globalFieldReturnedOutput.view = returnedList.Value().write;
     allocate->globalFieldCompositeOutput.view = compositeList.Value().write;
     allocate->globalFieldArgumentsOutput.view = pageArguments.Value().write;
-    if (auto added = dispatch(shaders_.pages, GlobalFieldPagesNames(), allocate,
-                              ComputeGroupCount{}, GlobalFieldPagesPassName,
-                              {selectArguments.Value().buffer, GlobalDistanceFieldPageArguments});
+    if (auto added =
+            dispatch(shaders_.pages, allocate, ComputeGroupCount{}, GlobalFieldPagesPassName,
+                     {selectArguments.Value().buffer, GlobalDistanceFieldPageArguments});
         !added) {
         return added;
     }
@@ -934,9 +809,8 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
     returnArguments->globalFieldArgumentsOutput.view = pageArguments.Value().write;
     if (auto added = engine_compute::AddDispatch(
             graph, frame.cache, frame.shaders, shaders_.returnArguments.entry,
-            *shaders_.returnArguments.map, GlobalFieldReturnArgumentsNames(), returnArguments,
-            engine_compute::NoConstants{}, GraphTextureView{}, ComputeGroupCount{1, 1, 1},
-            GlobalFieldReturnArgumentsPassName);
+            *shaders_.returnArguments.map, returnArguments, engine_compute::NoConstants{},
+            ComputeGroupCount{1, 1, 1}, GlobalFieldReturnArgumentsPassName);
         !added) {
         return added;
     }
@@ -945,8 +819,7 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
     returned->globalFieldFreePagesOutput.view = freeWrite.Value();
     if (auto added = engine_compute::AddDispatch(
             graph, frame.cache, frame.shaders, shaders_.returnPages.entry,
-            *shaders_.returnPages.map, GlobalFieldReturnNames(), returned,
-            engine_compute::NoConstants{}, GraphTextureView{}, ComputeGroupCount{},
+            *shaders_.returnPages.map, returned, engine_compute::NoConstants{}, ComputeGroupCount{},
             GlobalFieldReturnPassName,
             {pageArguments.Value().buffer, GlobalDistanceFieldReturnArguments});
         !added) {
@@ -960,10 +833,9 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
     composite->globalFieldPageTableOutput.view = tableWrite.Value();
     composite->globalFieldPageAtlasOutput.view = atlasWrite.Value();
     composite->globalFieldCoverageAtlasOutput.view = coverageWrite.Value();
-    if (auto added =
-            dispatch(shaders_.composite, GlobalFieldCompositeNames(), composite,
-                     ComputeGroupCount{}, GlobalFieldCompositePassName,
-                     {pageArguments.Value().buffer, GlobalDistanceFieldCompositeArguments});
+    if (auto added = dispatch(
+            shaders_.composite, composite, ComputeGroupCount{}, GlobalFieldCompositePassName,
+            {pageArguments.Value().buffer, GlobalDistanceFieldCompositeArguments});
         !added) {
         return added;
     }
@@ -1004,10 +876,9 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
     pageObjects->globalFieldCellObjects.view = cellObjectList.Value().read;
     pageObjects->globalDistanceFieldPageTable.view = tableRead.Value();
     pageObjects->globalFieldPageObjectsOutput.view = objectsWrite.Value();
-    if (auto added =
-            dispatch(shaders_.pageObjects, GlobalFieldPageObjectsNames(), pageObjects,
-                     ComputeGroupCount{}, GlobalFieldPageObjectsPassName,
-                     {pageArguments.Value().buffer, GlobalDistanceFieldPageObjectArguments});
+    if (auto added = dispatch(
+            shaders_.pageObjects, pageObjects, ComputeGroupCount{}, GlobalFieldPageObjectsPassName,
+            {pageArguments.Value().buffer, GlobalDistanceFieldPageObjectArguments});
         !added || !hasTerrain) {
         return added;
     }
@@ -1060,10 +931,9 @@ Result<void> GlobalDistanceFieldGpu::UpdateMip(const SceneGpuFrame& frame, uint3
     first->globalDistanceFieldPageAtlas.sampler =
         post_pass::BilinearSampler(graphics::AddressMode::Clamp);
     first->globalFieldMipOutput.view = mipWrite.Value();
-    if (auto added =
-            engine_compute::AddDispatch(frame.graph, frame.cache, frame.shaders, shaders_.mip.entry,
-                                        *shaders_.mip.map, GlobalFieldMipNames(), first, constants,
-                                        GraphTextureView{}, groups, GlobalFieldMipPassName);
+    if (auto added = engine_compute::AddDispatch(frame.graph, frame.cache, frame.shaders,
+                                                 shaders_.mip.entry, *shaders_.mip.map, first,
+                                                 constants, groups, GlobalFieldMipPassName);
         !added) {
         return added;
     }
@@ -1082,8 +952,7 @@ Result<void> GlobalDistanceFieldGpu::UpdateMip(const SceneGpuFrame& frame, uint3
         constants.mipControl.z = toScratch ? 0u : slab;
         if (auto added = engine_compute::AddDispatch(
                 frame.graph, frame.cache, frame.shaders, shaders_.mipPropagate.entry,
-                *shaders_.mipPropagate.map, GlobalFieldMipPropagateNames(), parameters, constants,
-                GraphTextureView{}, groups, GlobalFieldMipPassName);
+                *shaders_.mipPropagate.map, parameters, constants, groups, GlobalFieldMipPassName);
             !added) {
             return added;
         }
@@ -1185,8 +1054,7 @@ Result<void> GlobalDistanceFieldGpu::RecordSample(const SceneGpuFrame& frame, Re
     constants.sampleControl = shader::ShaderUint4{count, 0u, 0u, 0u};
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.sample.entry, *shaders_.sample.map,
-        GlobalFieldSampleNames(), parameters, constants, GraphTextureView{},
-        WrapGroupCount(GroupsFor(count, GlobalDistanceFieldPageGroupSize)),
+        parameters, constants, WrapGroupCount(GroupsFor(count, GlobalDistanceFieldPageGroupSize)),
         GlobalFieldSamplePassName);
 }
 
@@ -1214,8 +1082,7 @@ Result<void> GlobalDistanceFieldGpu::RecordTrace(const SceneGpuFrame& frame, Ren
     constants.sampleControl = shader::ShaderUint4{count, 0u, 0u, 0u};
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.trace.entry, *shaders_.trace.map,
-        GlobalFieldTraceNames(), parameters, constants, GraphTextureView{},
-        WrapGroupCount(GroupsFor(count, GlobalDistanceFieldPageGroupSize)),
+        parameters, constants, WrapGroupCount(GroupsFor(count, GlobalDistanceFieldPageGroupSize)),
         GlobalFieldTracePassName);
 }
 

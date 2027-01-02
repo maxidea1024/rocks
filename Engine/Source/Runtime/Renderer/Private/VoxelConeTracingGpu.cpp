@@ -25,19 +25,13 @@ TraceScopeName VoxelAmbientOcclusionUpsamplePassName("Renderer.VoxelAmbientOcclu
 TraceScopeName VoxelTranslucencyVolumePassName("Renderer.VoxelTranslucencyVolume");
 TraceScopeName VoxelGatherMaterialPassName("Renderer.VoxelGatherMaterial");
 TraceScopeName VoxelInjectLightPassName("Renderer.VoxelInjectLight");
-constexpr char VoxelRadianceTargetName[] = "voxelRadianceAtlas";
-constexpr char VoxelLightsName[] = "voxelLights";
 // 광원 하나의 float4 수(셰이더 VoxelInjectLightFloat4s)다.
 constexpr usize VoxelInjectLightFloat4s = 4;
 // 태양 그림자 맵 한 단계의 float4 수(셰이더 VoxelInjectSunLevelFloat4s — 36.6e절 BW5e)다.
 constexpr usize VoxelInjectSunLevelFloat4s = 4;
 // 모으기 CS 자원 이름(VoxelGatherParameters 쓰기 멤버)이다.
-constexpr const char* VoxelGatherTargetNames[VoxelMaterialAtlasCount] = {
-    "voxelAlbedoAtlas", "voxelNormalAtlas", "voxelEmissiveAtlas"};
 constexpr uint32 VoxelGatherGroupsPerAxis = VoxelBrickSize / 4;
 // voxel AO 자원 이름(VoxelAmbientOcclusionParameters 멤버)·group 한 변·법선 출처 표지다.
-constexpr char VoxelOcclusionTargetName[] = "voxelOcclusionTarget";
-constexpr char VoxelLevelsName[] = "voxelLevels";
 constexpr uint32 VoxelAmbientOcclusionGroupSide = 8;
 constexpr uint32 VoxelNormalFromGBuffer = 0;
 constexpr uint32 VoxelNormalFromDepth = 1;
@@ -62,12 +56,6 @@ constexpr shader::ShaderTypeName VoxelizeTypes[VoxelizeShaders::Count] = {
     VoxelClearBrickComputeType, VoxelizeOpacityComputeType};
 constexpr const char* VoxelizeLabels[VoxelizeShaders::Count] = {"brick clear", "opacity"};
 
-// 자원 이름(VoxelizeParameters 멤버 — HLSL 이름)이다.
-constexpr char VoxelPositionsName[] = "voxelPositions";
-constexpr char VoxelIndicesName[] = "voxelIndices";
-constexpr char VoxelInstancesName[] = "voxelInstances";
-constexpr char VoxelBrickAtlasName[] = "voxelBrickAtlas";
-
 // clear CS 그룹(4³ 스레드 — brick 16³)과 voxel화 CS 그룹 크기(삼각형 64개)다.
 constexpr uint32 VoxelClearGroupsPerAxis = VoxelBrickSize / 4;
 constexpr uint32 VoxelizeThreadsPerGroup = 64;
@@ -81,26 +69,12 @@ constexpr uint32 VoxelIndexBytes32 = 4;
 // 상수의 byte offset은 32 bit다(raw view 주소).
 constexpr uint64 VoxelMaxConstantOffset = 0xFFFF'FFFFull;
 
-graphics::PipelineBindingNames VoxelizeBindingNames(uint32 index) noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = VoxelBrickAtlasName;
-    if (index == VoxelOpacityIndex) {
-        names.bufferViews[0] = VoxelPositionsName;
-        names.bufferViews[1] = VoxelIndicesName;
-        names.bufferViews[2] = VoxelInstancesName;
-    }
-
-    return names;
-}
-
 Result<graphics::PipelineHandle> VoxelizePipeline(PipelineCache& cache, ShaderSet& shaders,
                                                   const VoxelizeShaders& opened,
                                                   uint32 index) noexcept {
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entries[index];
-    request.state.bindings = VoxelizeBindingNames(index);
-    request.state.drawConstantBytes = sizeof(VoxelizeConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer voxel {Pass} pipeline could not be created: {Error}",
@@ -134,7 +108,9 @@ void ExecuteVoxelize(GraphPassContext& pass, const VoxelizeRecord& record) noexc
     for (usize index = 0; index < record.commandCount; ++index) {
         const VoxelizeCommand& command = record.commands[index];
         const bool bound =
-            commands.SetDrawConstants(graphics::DrawConstantBytes(command.constants)).IsOk() &&
+            record.resourceMap
+                ->SetDrawConstants(commands, graphics::DrawConstantBytes(command.constants))
+                .IsOk() &&
             pass.SetParameters(*record.resourceMap, command.parameters).IsOk();
         if (!bound) {
             if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
@@ -188,16 +164,6 @@ Result<GraphBufferView> RawViewOnce(RenderGraph& graph, Span<VoxelRawView> views
     return view;
 }
 
-graphics::PipelineBindingNames VoxelAmbientOcclusionBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VoxelLevelsName;
-    names.writableTextures[0] = VoxelOcclusionTargetName;
-    names.writableTextures[1] = "voxelIrradianceTarget";
-    names.writableTextures[2] = "voxelSpecularTarget";
-    names.writableTextures[3] = "voxelDepthTarget";
-    return names;
-}
-
 // voxel AO pass 람다가 값으로 잡는 기록이다.
 struct VoxelAmbientOcclusionRecord {
     explicit VoxelAmbientOcclusionRecord(const SharedConstantBindings& source) noexcept
@@ -226,7 +192,9 @@ void ExecuteVoxelAmbientOcclusion(GraphPassContext& pass,
     graphics::CommandContext& commands = pass.Commands();
     commands.SetPipeline(record.pipeline);
     const bool constants =
-        commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+        record.resourceMap
+            ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.constants))
+            .IsOk();
     const bool bound = record.bindings.Apply(commands, record.slotMap) &&
                        pass.SetParameters(*record.resourceMap, record.parameters).IsOk() &&
                        constants;
@@ -240,15 +208,6 @@ void ExecuteVoxelAmbientOcclusion(GraphPassContext& pass,
     }
 
     commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
-}
-
-graphics::PipelineBindingNames VoxelGatherBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
-        names.writableTextures[index] = VoxelGatherTargetNames[index];
-    }
-
-    return names;
 }
 
 // 모으기 dispatch 하나다.
@@ -278,8 +237,9 @@ void ExecuteVoxelGather(GraphPassContext& pass, const VoxelGatherRecord& record)
     }
 
     for (usize index = 0; index < record.commandCount; ++index) {
-        if (!commands
-                 .SetDrawConstants(graphics::DrawConstantBytes(record.commands[index].constants))
+        if (!record.resourceMap
+                 ->SetDrawConstants(commands,
+                                    graphics::DrawConstantBytes(record.commands[index].constants))
                  .IsOk()) {
             if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                 Log::Error(LogRenderer, "Renderer voxel material gather constants could not be "
@@ -292,14 +252,6 @@ void ExecuteVoxelGather(GraphPassContext& pass, const VoxelGatherRecord& record)
         commands.Dispatch(VoxelGatherGroupsPerAxis, VoxelGatherGroupsPerAxis,
                           VoxelGatherGroupsPerAxis);
     }
-}
-
-graphics::PipelineBindingNames VoxelInjectBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VoxelLevelsName;
-    names.bufferViews[1] = VoxelLightsName;
-    names.writableTextures[0] = VoxelRadianceTargetName;
-    return names;
 }
 
 struct VoxelInjectRecord {
@@ -324,7 +276,8 @@ void ExecuteVoxelInject(GraphPassContext& pass, const VoxelInjectRecord& record)
     }
 
     for (usize index = 0; index < record.commandCount; ++index) {
-        if (!commands.SetDrawConstants(graphics::DrawConstantBytes(record.commands[index]))
+        if (!record.resourceMap
+                 ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.commands[index]))
                  .IsOk()) {
             if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                 Log::Error(LogRenderer, "Renderer voxel light injection constants could not be "
@@ -347,10 +300,9 @@ Result<void> OpenVoxelInject(Allocator& allocator, ShaderSet& shaders,
     if (auto bounce = shaders.FindEntry(VoxelBounceComputeType.hash, shader::NoVertexInputType);
         bounce) {
         const char* bounceReason = nullptr;
-        const shader::ShaderBindingLayout* bounceStages[] = {shaders.BindingLayout(bounce.Value())};
-        auto bounceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<VoxelInjectParameters>(), bounceStages,
-            VoxelInjectBindingNames(), &bounceReason);
+        auto bounceMap = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<VoxelInjectParameters>(),
+            shaders.BindingLayout(bounce.Value()), &bounceReason);
         if (!bounceMap) {
             Log::Error(LogRenderer, "Renderer voxel bounce resource map failed: {Reason}",
                        bounceReason != nullptr ? bounceReason : "no reason");
@@ -380,10 +332,9 @@ Result<void> OpenVoxelInject(Allocator& allocator, ShaderSet& shaders,
     }
 
     const char* reason = nullptr;
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
-    auto resourceMap = ShaderResourceMap::Build(
-        allocator, shader::ShaderParameterLayoutOf<VoxelInjectParameters>(), stages,
-        VoxelInjectBindingNames(), &reason);
+    auto resourceMap = ShaderResourceMap::BuildCompute(
+        allocator, shader::ShaderParameterLayoutOf<VoxelInjectParameters>(),
+        shaders.BindingLayout(entry.Value()), &reason);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer voxel light injection resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
@@ -420,8 +371,6 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = bounce ? opened.bounceEntry : opened.entry;
-    request.state.bindings = VoxelInjectBindingNames();
-    request.state.drawConstantBytes = sizeof(VoxelInjectConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -654,10 +603,9 @@ Result<void> OpenVoxelGather(Allocator& allocator, ShaderSet& shaders,
     }
 
     const char* reason = nullptr;
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
-    auto resourceMap = ShaderResourceMap::Build(
-        allocator, shader::ShaderParameterLayoutOf<VoxelGatherParameters>(), stages,
-        VoxelGatherBindingNames(), &reason);
+    auto resourceMap = ShaderResourceMap::BuildCompute(
+        allocator, shader::ShaderParameterLayoutOf<VoxelGatherParameters>(),
+        shaders.BindingLayout(entry.Value()), &reason);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer voxel material gather resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
@@ -693,8 +641,6 @@ Result<void> AddVoxelGatherMaterialPass(RenderGraph& graph, PipelineCache& cache
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entry;
-    request.state.bindings = VoxelGatherBindingNames();
-    request.state.drawConstantBytes = sizeof(VoxelGatherConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -814,9 +760,9 @@ Result<void> OpenVoxelAmbientOcclusionEntry(Allocator& allocator, ShaderSet& sha
         return Result<void>::Failure(slotMap.Error());
     }
 
-    auto resourceMap = ShaderResourceMap::Build(
-        allocator, shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionParameters>(), stages,
-        VoxelAmbientOcclusionBindingNames(), &reason);
+    auto resourceMap = ShaderResourceMap::BuildCompute(
+        allocator, shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionParameters>(),
+        shaders.BindingLayout(entry.Value()), &reason);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer {Shader} resource map failed: {Reason}", label,
                    reason != nullptr ? reason : "no reason");
@@ -873,8 +819,6 @@ Result<void> AddVoxelUpsamplePass(RenderGraph& graph, PipelineCache& cache, Shad
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.upsampleEntry;
-    request.state.bindings = VoxelAmbientOcclusionBindingNames();
-    request.state.drawConstantBytes = sizeof(VoxelAmbientOcclusionConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -949,8 +893,6 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entry;
-    request.state.bindings = VoxelAmbientOcclusionBindingNames();
-    request.state.drawConstantBytes = sizeof(VoxelAmbientOcclusionConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -1455,10 +1397,9 @@ Result<void> OpenVoxelize(Allocator& allocator, ShaderSet& shaders, VoxelizeShad
             return Result<void>::Failure(entry.Error());
         }
 
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
-        auto resourceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<VoxelizeParameters>(), stages,
-            VoxelizeBindingNames(index), &reason);
+        auto resourceMap = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<VoxelizeParameters>(),
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!resourceMap) {
             Log::Error(LogRenderer, "Renderer voxel {Type} resource map failed: {Reason}",
                        VoxelizeTypes[index].name, reason != nullptr ? reason : "no reason");

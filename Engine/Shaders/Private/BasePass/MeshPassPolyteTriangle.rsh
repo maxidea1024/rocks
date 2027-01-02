@@ -43,7 +43,7 @@ void LoadMeshPassPolyteTexCoords(inout VertexInputAttributes input, PolyteAttrib
 float4 MeshPassPolyteUvDensities(uint row, uint section) {
     const uint start =
         (uint)sceneResources_instanceData[row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].w;
-    const uint first = start - 1u - PolyteSectionDensityWords * (section + 1u);
+    const uint first = start - 1u - PolyteSectionValueWords * (section + 1u);
     const uint2 words = uint2(polyteSections[first], polyteSections[first + 1u]);
     return float4(f16tof32(words.x & 0xFFFFu), f16tof32(words.x >> 16u), f16tof32(words.y & 0xFFFFu),
                   f16tof32(words.y >> 16u));

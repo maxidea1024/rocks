@@ -39,23 +39,6 @@ constexpr const char* TargetLabels[RuntimeVirtualTextureMaxTargets] = {
 constexpr const char* LayerLabels[VirtualTextureMaxLayers] = {
     "RuntimeVirtualTextureLayer0", "RuntimeVirtualTextureLayer1", "RuntimeVirtualTextureLayer2"};
 
-graphics::PipelineBindingNames CompressBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "runtimeVirtualTextureSmallBlocks";
-    names.writableTextures[1] = "runtimeVirtualTextureLargeBlocks0";
-    names.writableTextures[2] = "runtimeVirtualTextureLargeBlocks1";
-    names.writableTextures[3] = "runtimeVirtualTextureLargeBlocks2";
-    return names;
-}
-
-graphics::PipelineBindingNames PagePackBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "runtimeVirtualTextureLayer0";
-    names.writableTextures[1] = "runtimeVirtualTextureLayer1";
-    names.writableTextures[2] = "runtimeVirtualTextureLayer2";
-    return names;
-}
-
 void BindTargets(const RuntimeVirtualTexturePageTextures& textures,
                  RuntimeVirtualTextureTargetResources& out) noexcept {
     out.target0.texture = textures.textures[0];
@@ -143,11 +126,9 @@ RuntimeVirtualTexturePageGpu::StoreShaderFor(const RuntimeVirtualTextureShape& s
     auto opened =
         isCompressed
             ? OpenPass(*allocator_, *shaders_, type, permutation,
-                       shader::ShaderParameterLayoutOf<RuntimeVirtualTextureCompressParameters>(),
-                       CompressBindingNames())
+                       shader::ShaderParameterLayoutOf<RuntimeVirtualTextureCompressParameters>())
             : OpenPass(*allocator_, *shaders_, type, permutation,
-                       shader::ShaderParameterLayoutOf<RuntimeVirtualTexturePackParameters>(),
-                       PagePackBindingNames());
+                       shader::ShaderParameterLayoutOf<RuntimeVirtualTexturePackParameters>());
     if (!opened) {
         if (IsPersistentError(opened.Error())) {
             shader.error = opened.Error();
@@ -181,8 +162,6 @@ Result<void> RuntimeVirtualTexturePageGpu::Open(PipelineCache& cache,
     ComputePipelineRequest request;
     request.set = shaders_;
     request.computeEntry = shader->pass.entry;
-    request.state.bindings =
-        IsCompressed(shape.layout) ? CompressBindingNames() : PagePackBindingNames();
     const auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         if (IsPersistentError(pipeline.Error())) {
@@ -273,10 +252,10 @@ Result<void> RuntimeVirtualTexturePageGpu::Compress(
         static_cast<uint32>(used.x / BlockSide), static_cast<uint32>(used.y / BlockSide),
         static_cast<uint32>(RuntimeVirtualTextureCompressGroupWidth),
         static_cast<uint32>(RuntimeVirtualTextureCompressGroupHeight));
-    return AddComputeParametersPass(
-        graph, cache, *shaders_, shader.entry, *shader.map, CompressBindingNames(), parameters,
-        static_cast<const NoComputeRootConstants*>(nullptr), groups, CompressPassName,
-        "runtime virtual texture compression", failures_.Counter());
+    return AddComputeParametersPass(graph, cache, *shaders_, shader.entry, *shader.map, parameters,
+                                    static_cast<const NoComputeRootConstants*>(nullptr), groups,
+                                    CompressPassName, "runtime virtual texture compression",
+                                    failures_.Counter());
 }
 
 Result<void> RuntimeVirtualTexturePageGpu::Pack(PipelineCache& cache, RenderGraph& graph,
@@ -308,10 +287,10 @@ Result<void> RuntimeVirtualTexturePageGpu::Pack(PipelineCache& cache, RenderGrap
     constexpr uint32 GroupSize = static_cast<uint32>(RuntimeVirtualTexturePackGroupSize);
     const ComputeGroupCount groups = GroupCountFor(
         static_cast<uint32>(used.x), static_cast<uint32>(used.y), GroupSize, GroupSize);
-    return AddComputeParametersPass(
-        graph, cache, *shaders_, shader.entry, *shader.map, PagePackBindingNames(), parameters,
-        static_cast<const NoComputeRootConstants*>(nullptr), groups, PackPassName,
-        "runtime virtual texture packing", failures_.Counter());
+    return AddComputeParametersPass(graph, cache, *shaders_, shader.entry, *shader.map, parameters,
+                                    static_cast<const NoComputeRootConstants*>(nullptr), groups,
+                                    PackPassName, "runtime virtual texture packing",
+                                    failures_.Counter());
 }
 
 Result<void> RuntimeVirtualTexturePageGpu::AddStorePasses(

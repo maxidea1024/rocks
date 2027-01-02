@@ -244,8 +244,8 @@ Result<PolyteVisibilityTarget> PolyteRasterGpu::CreateTarget(const SceneGpuFrame
 
     parameters->polyteVisibility.view = made.Value().write;
     auto cleared = engine_compute::AddDispatch(
-        graph, frame.cache, frame.shaders, shaders_.clear.entry, *shaders_.clear.map,
-        polyte_raster::BindingNames(), parameters, PolyteRasterConstants{}, GraphTextureView{},
+        graph, frame.cache, frame.shaders, shaders_.clear.entry, *shaders_.clear.map, parameters,
+        PolyteRasterConstants{},
         ComputeGroupCount{GroupsFor(static_cast<uint32>(size.x), polyte_raster::ClearGroupSide),
                           GroupsFor(static_cast<uint32>(size.y), polyte_raster::ClearGroupSide), 1},
         polyte_raster::ClearPassName);
@@ -311,9 +311,8 @@ Result<GraphBuffer> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
         shader::ShaderUint4{static_cast<uint32>(target.size.x), static_cast<uint32>(target.size.y),
                             culled.capacity.visible, polyte_raster::PackOrigin(inputs.depthOrigin)};
     auto added = engine_compute::AddDispatch(
-        graph, frame.cache, frame.shaders, shaders_.software.entry, *shaders_.software.map,
-        polyte_raster::BindingNames(), draw, constants, GraphTextureView{}, ComputeGroupCount{},
-        polyte_raster::SoftwarePassName,
+        graph, frame.cache, frame.shaders, shaders_.software.entry, *shaders_.software.map, draw,
+        constants, ComputeGroupCount{}, polyte_raster::SoftwarePassName,
         engine_compute::IndirectGroups{arguments.Value(),
                                        polyte_layout::PolyteRasterDispatchOffset});
     if (!added) {

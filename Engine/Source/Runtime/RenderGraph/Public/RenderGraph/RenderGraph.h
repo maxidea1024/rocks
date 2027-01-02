@@ -93,14 +93,28 @@ public:
         return GraphPass{pass_};
     }
 
+    // pass 안의 일부 그리기만 따로 잴 GPU 계측 장부다. 계측하지 않는 그래프, compute 기록, 병렬
+    // 기록에서는 null이다.
+    //
+    // 사용 예:
+    //   if (GpuTrace* trace = pass.Trace(); trace != nullptr) {
+    //       GpuScope scope(*trace, pass.Commands(), MaskedDrawsName);
+    //       ... 그리기 ...
+    //   }
+    GpuTrace* Trace() const noexcept {
+        return trace_;
+    }
+
 private:
-    GraphPassContext(RenderGraph& graph, graphics::CommandContext& commands, uint32 pass) noexcept
-        : graph_(graph), commands_(commands), pass_(pass) {
+    GraphPassContext(RenderGraph& graph, graphics::CommandContext& commands, uint32 pass,
+                     GpuTrace* trace) noexcept
+        : graph_(graph), commands_(commands), pass_(pass), trace_(trace) {
     }
 
     RenderGraph& graph_;
     graphics::CommandContext& commands_;
     uint32 pass_;
+    GpuTrace* trace_;
 
     friend class RenderGraph;
     friend class GraphExecutionAccess;

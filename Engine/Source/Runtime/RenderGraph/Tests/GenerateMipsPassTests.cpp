@@ -1,4 +1,4 @@
-#include "../../RenderBase/Tests/MipShaderLayout.h"
+#include "../../RenderBase/Tests/UtilityShaderLayout.h"
 #include "../../RenderBase/Tests/RegistryShaderSet.h"
 #include "GraphTestSupport.h"
 
@@ -42,7 +42,7 @@ struct MipBench : GraphBench {
         }
 
         auto made = UniquePtr<RegistryShaderSet>::TryMake(allocator, allocator, device, registry,
-                                                          &FillMipLayout);
+                                                          &FillUtilityLayout);
         auto pipelines = UniquePtr<PipelineCache>::TryMake(allocator, allocator, device);
         if (made && pipelines) {
             shaders = Move(made.Value());

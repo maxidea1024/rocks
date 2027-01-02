@@ -77,8 +77,8 @@ inline constexpr shader::ShaderTypeDesc FillComputeDesc =
         FrameInterpolationFillComputeType,
         "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationFill.rsf");
 inline constexpr shader::ShaderTypeDesc VisualizeComputeDesc =
-    MakeCompute<FrameInterpolationVisualizeParameters>(
+    shader::CreatedOnUse(MakeCompute<FrameInterpolationVisualizeParameters>(
         FrameInterpolationVisualizeComputeType,
-        "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationVisualize.rsf");
+        "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationVisualize.rsf"));
 
 } // namespace rocks::render::frame_interpolation

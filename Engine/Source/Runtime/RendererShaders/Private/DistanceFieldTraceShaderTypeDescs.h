@@ -68,17 +68,17 @@ MakeType(shader::ShaderTypeName name, StringView source, uint32 stage,
 }
 
 inline constexpr shader::ShaderTypeDesc TraceSampleComputeDesc =
-    MakeType(DistanceFieldTraceSampleComputeType, TraceSampleSource, shader::ShaderStageCompute,
-             TraceSampleLayouts);
-inline constexpr shader::ShaderTypeDesc GlobalTraceSampleComputeDesc =
+    shader::CreatedOnUse(MakeType(DistanceFieldTraceSampleComputeType, TraceSampleSource,
+                                  shader::ShaderStageCompute, TraceSampleLayouts));
+inline constexpr shader::ShaderTypeDesc GlobalTraceSampleComputeDesc = shader::CreatedOnUse(
     MakeType(GlobalDistanceFieldTraceSampleComputeType, GlobalTraceSampleSource,
-             shader::ShaderStageCompute, GlobalTraceSampleLayouts);
+             shader::ShaderStageCompute, GlobalTraceSampleLayouts));
 inline constexpr shader::ShaderTypeDesc VisualizeGlobalComputeDesc =
-    MakeType(DistanceFieldVisualizeGlobalComputeType, VisualizeGlobalSource,
-             shader::ShaderStageCompute, VisualizeGlobalLayouts);
+    shader::CreatedOnUse(MakeType(DistanceFieldVisualizeGlobalComputeType, VisualizeGlobalSource,
+                                  shader::ShaderStageCompute, VisualizeGlobalLayouts));
 inline constexpr shader::ShaderTypeDesc VisualizeMeshComputeDesc =
-    MakeType(DistanceFieldVisualizeMeshComputeType, VisualizeMeshSource, shader::ShaderStageCompute,
-             VisualizeMeshLayouts);
+    shader::CreatedOnUse(MakeType(DistanceFieldVisualizeMeshComputeType, VisualizeMeshSource,
+                                  shader::ShaderStageCompute, VisualizeMeshLayouts));
 inline constexpr shader::ShaderTypeDesc VisualizeApplyPixelDesc =
     MakeType(DistanceFieldVisualizeApplyPixelType, VisualizeApplySource, shader::ShaderStagePixel,
              VisualizeApplyLayouts);

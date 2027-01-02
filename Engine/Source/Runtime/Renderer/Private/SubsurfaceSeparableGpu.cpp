@@ -36,23 +36,8 @@ static_assert(SubsurfaceBurleySetupCsIndex + 1 == SubsurfaceSeparableShaders::Co
 constexpr shader::ShaderTypeName SubsurfaceSeparableTypes[SubsurfaceSeparableShaders::Count] = {
     SubsurfaceSetupComputeType, SubsurfaceSeparableComputeType, SubsurfaceBurleySetupComputeType};
 
-// 자원 이름(SubsurfaceSeparableParameters 멤버 — HLSL 이름)이다.
-constexpr char TileListName[] = "tileList";
-constexpr char TargetName[] = "subsurfaceTarget";
-constexpr char TileTypeFlagsName[] = "tileTypeFlags";
-constexpr char ProfileIdTargetName[] = "burleyProfileIdTarget";
 // 결과 텍스처 형식이다(UE PF_FloatRGBA).
 constexpr graphics::PixelFormat SubsurfaceTextureFormat = graphics::PixelFormat::RGBA16Float;
-
-graphics::PipelineBindingNames SubsurfaceSeparableBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = TileListName;
-    names.writableTextures[0] = TargetName;
-    names.writableTextures[1] = ProfileIdTargetName;
-    // 쓰기 텍스처와 쓰기 버퍼는 같은 쓰기 slot 번호를 나눠 쓴다(slot 0·1은 텍스처).
-    names.writableBuffers[2] = TileTypeFlagsName;
-    return names;
-}
 
 // pass 람다가 값으로 잡는 기록이다.
 struct SubsurfaceSeparableRecord {
@@ -79,7 +64,9 @@ void ExecuteSubsurfaceSeparable(GraphPassContext& pass,
     graphics::CommandContext& commands = pass.Commands();
     commands.SetPipeline(record.pipeline);
     const bool constants =
-        commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+        record.resourceMap
+            ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.constants))
+            .IsOk();
     const bool bound = record.bindings.Apply(commands, record.slotMap) &&
                        pass.SetParameters(*record.resourceMap, record.parameters) && constants;
     if (!bound) {
@@ -102,8 +89,6 @@ SubsurfaceSeparablePipeline(PipelineCache& cache, ShaderSet& shaders,
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entries[index];
-    request.state.bindings = SubsurfaceSeparableBindingNames();
-    request.state.drawConstantBytes = sizeof(SubsurfaceSeparableConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer subsurface {Type} pipeline could not be created: {Error}",
@@ -211,9 +196,9 @@ Result<void> OpenSubsurfaceSeparable(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(slotMap.Error());
         }
 
-        auto resourceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<SubsurfaceSeparableParameters>(), stages,
-            SubsurfaceSeparableBindingNames(), &reason);
+        auto resourceMap = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<SubsurfaceSeparableParameters>(),
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!resourceMap) {
             Log::Error(LogRenderer, "Renderer subsurface {Type} resource map failed: {Reason}",
                        SubsurfaceSeparableTypes[index].name,

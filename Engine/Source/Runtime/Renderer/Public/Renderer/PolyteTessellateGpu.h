@@ -73,6 +73,7 @@ private:
         PostShaderPass arguments;
         PostShaderPass triangles;
         PostShaderPass split;
+        PostShaderPass refitRows;
         PostShaderPass rows;
         PostShaderPass list;
     };

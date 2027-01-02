@@ -390,6 +390,26 @@ TEST(Renderer_PolyteTessellationSplitCount) {
     CHECK(SplitCount(4096) == 8);
 }
 
+// 조금만 넘쳐도 다시 나눈 수가 용량에 들어야 한다. 배율이 1에 가까우면 factor를 올린 값이 그대로라
+// 줄지 않는다.
+TEST(Renderer_PolyteTessellationRefitFits) {
+    CHECK(RefitScale(1.0f) == 0.5f);
+    CHECK(RefitScale(2.0f) == 0.25f);
+    CHECK(RefitScale(100.0f) == 0.125f);
+    EdgeFactorView view;
+    view.nearDepth = 1.0f;
+    const Vec3 from(0.0f, 0.0f, 0.0f);
+    const Vec3 to(1.0f, 0.0f, 0.0f);
+    // 한 토막보다 긴 변은 길이가 얼마든 작은 삼각형이 절반 아래로 준다.
+    for (uint32 tenth = 11; tenth <= 400; ++tenth) {
+        view.scale = static_cast<float>(tenth) * 0.1f;
+        const uint32 before = EdgeFactor(view, from, to, 1.0f, 1.0f);
+        view.scale *= RefitScale(1.0f);
+        const uint32 after = EdgeFactor(view, from, to, 1.0f, 1.0f);
+        CHECK(after * after * 2 <= before * before);
+    }
+}
+
 TEST(Renderer_PolyteTessellationEdgeFactor) {
     EdgeFactorView view;
     view.nearDepth = 10.0f;
@@ -454,6 +474,34 @@ TEST(Renderer_PolyteDisplacementRowFades) {
     displacement.magnitude = -8.0f;
     CHECK(IsNear(PolyteDisplacementRangeOf(displacement).low, -12.0f, 1.0e-6f));
     CHECK(IsNear(PolyteDisplacementRangeOf(displacement).Reach(), 12.0f, 1.0e-6f));
+}
+
+// 변위가 사라지는 깊이다(Docs/Design/Polyte 9.4.2절).
+TEST(Renderer_PolyteFlatDepthFollowsTheFade) {
+    RenderMaterialDisplacement displacement;
+    displacement.magnitude = 8.0f;
+    displacement.center = 0.0f;
+    // 사라지지 않는 변위는 어디서도 평평하지 않다.
+    CHECK(PolyteFlatDepthOf(displacement) == 0.0f);
+
+    displacement.fadeStartSizePixels = 4.0f;
+    displacement.fadeEndSizePixels = 2.0f;
+    CHECK(IsNear(PolyteFlatDepthOf(displacement), 4.0f, 1.0e-6f));
+    constexpr float ViewPixels[] = {37.5f, 1000.0f};
+    for (const float pixels : ViewPixels) {
+        const PolyteDisplacementRow row = MakePolyteDisplacementRow(displacement, pixels);
+        CHECK(IsNear(PolyteFlatDepthOf(displacement) * pixels / row.fadeEnd, 1.0f, 1.0e-5f));
+    }
+
+    // 가장 안쪽이 바탕보다 깊으면 그림자는 평평해지지 않는다.
+    displacement.center = 0.5f;
+    CHECK(IsNear(PolyteFlatDepthOf(displacement), -2.0f, 1.0e-6f));
+    const PolyteDisplacementRow shadowed = MakePolyteDisplacementRow(displacement, 1.0f);
+    CHECK(DisplacementLength(shadowed, 1.0, 0.0, true) != 0.0);
+
+    // 길이가 0인 변위는 섹션 표가 보통 섹션으로 적으므로 깊이가 없다.
+    displacement.magnitude = 0.0f;
+    CHECK(PolyteFlatDepthOf(displacement) == 0.0f);
 }
 
 // 여러 view가 줄 하나를 함께 쓸 때는 픽셀이 하나인 view의 값을 두고 셰이더가 두 깊이에 픽셀 수를

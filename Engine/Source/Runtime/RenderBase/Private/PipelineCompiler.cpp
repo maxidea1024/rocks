@@ -158,7 +158,10 @@ void PipelineCompiler::Run(Worker& worker) noexcept {
             return;
         }
 
+        // 만드는 동안에는 잠금을 놓는다.
+        ++compiling_;
         entry->cache->CompileQueued(*entry, worker.thread, lowersPriority_, made, removed);
+        --compiling_;
         // 장치를 잃으면 나머지도 모두 실패한다. 기다리는 쪽이 멈추지 않게 지운다.
         if (!closed_ && device_.IsLost()) {
             StopLocked(removed);
@@ -199,6 +202,11 @@ uint32 PipelineCompiler::PendingRequired() const noexcept {
 usize PipelineCompiler::QueuedCount() const noexcept {
     platform::LockGuard lock(gate_);
     return queued_;
+}
+
+usize PipelineCompiler::UnfinishedCount() const noexcept {
+    platform::LockGuard lock(gate_);
+    return queued_ + compiling_;
 }
 
 uint32 PipelineCompiler::ThreadCount() const noexcept {

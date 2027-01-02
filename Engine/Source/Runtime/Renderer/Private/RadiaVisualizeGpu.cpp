@@ -46,26 +46,6 @@ TraceScopeName RadiaVisualizeScenePassName("Renderer.RadiaVisualizeScene");
 // 전역 거리장을 추적하는 거리(cm)다(UE r.Lumen.Visualize.MaxTraceDistance).
 constexpr float RadiaVisualizeMaxTraceDistance = 100000.0f;
 
-graphics::PipelineBindingNames RadiaVisualizeSceneNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldObjectsName;
-    names.bufferViews[1] = DistanceFieldAssetsName;
-    names.bufferViews[2] = DistanceFieldIndirectionName;
-    names.bufferViews[3] = GlobalDistanceFieldClipmapsName;
-    names.bufferViews[4] = GlobalDistanceFieldPageTableName;
-    names.bufferViews[5] = GlobalDistanceFieldPageObjectsName;
-    names.bufferViews[6] = RadiaCardsName;
-    names.bufferViews[7] = RadiaMeshCardsName;
-    names.bufferViews[8] = RadiaPagesName;
-    names.bufferViews[9] = RadiaCardPagesName;
-    names.bufferViews[10] = RadiaInstancesName;
-    names.bufferViews[11] = RadiaPageUpdateListName;
-    names.bufferViews[12] = RadiaHeightfieldsName;
-    names.writableTextures[0] = RadiaVisualizeOutputName;
-    names.writableTextures[1] = RadiaFeedbackTargetName;
-    return names;
-}
-
 // 종류가 읽는 atlas다. GeometryNormals는 값을 쓰지 않는다.
 GraphTexture RadiaVisualizeSource(const RadiaVisualizeInputs& inputs) noexcept {
     switch (inputs.mode) {
@@ -166,9 +146,9 @@ Result<void> AddRadiaVisualizeTrace(RenderGraph& graph, PipelineCache& cache, Sh
     }
 
     return engine_compute::AddSharedDispatch(
-        graph, cache, shaders, opened.scene.entry, *opened.scene.map, RadiaVisualizeSceneNames(),
-        parameters.Value(), MakeRadiaVisualizeConstants(inputs), *inputs.bindings,
-        opened.sceneSlots, post_pass::GroupsOf(inputs.renderSize), RadiaVisualizeScenePassName);
+        graph, cache, shaders, opened.scene.entry, *opened.scene.map, parameters.Value(),
+        MakeRadiaVisualizeConstants(inputs), *inputs.bindings, opened.sceneSlots,
+        post_pass::GroupsOf(inputs.renderSize), RadiaVisualizeScenePassName);
 }
 
 } // namespace
@@ -178,8 +158,7 @@ Result<void> OpenRadiaVisualize(Allocator& allocator, ShaderSet& shaders,
                                 RadiaVisualizeShaders& out) noexcept {
     auto scene =
         post_pass::OpenPass(allocator, shaders, RadiaVisualizeSceneComputeType, 0,
-                            shader::ShaderParameterLayoutOf<RadiaVisualizeSceneParameters>(),
-                            RadiaVisualizeSceneNames());
+                            shader::ShaderParameterLayoutOf<RadiaVisualizeSceneParameters>());
     if (!scene) {
         return Result<void>::Failure(scene.Error());
     }

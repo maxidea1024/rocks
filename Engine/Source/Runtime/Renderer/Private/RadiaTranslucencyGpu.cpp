@@ -42,27 +42,6 @@ constexpr float RadiaTranslucencyMinDeviation = 0.01f;
 using RadiaTranslucencyRecorder =
     radia_probe::Recorder<RadiaTranslucencyParameters, RadiaTranslucencyConstants>;
 
-graphics::PipelineBindingNames RadiaTranslucencyNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaWorldProbeTableName;
-    names.bufferViews[1] = RadiaWorldProbeCellsName;
-    names.bufferViews[2] = GlobalDistanceFieldClipmapsName;
-    names.bufferViews[3] = GlobalDistanceFieldPageTableName;
-    names.bufferViews[4] = GlobalDistanceFieldPageObjectsName;
-    names.bufferViews[5] = RadiaCardsName;
-    names.bufferViews[6] = RadiaMeshCardsName;
-    names.bufferViews[7] = RadiaPagesName;
-    names.bufferViews[8] = RadiaCardPagesName;
-    names.bufferViews[9] = RadiaInstancesName;
-    names.bufferViews[10] = RaySceneName;
-    names.bufferViews[11] = RayGeometriesName;
-    names.bufferViews[12] = RayTrianglesName;
-    names.writableTextures[0] = RadiaTranslucencyTargetName;
-    names.writableBuffers[1] = RadiaWorldProbeCellsTargetName;
-    names.writableTextures[2] = RadiaFrontLayerDepthTargetName;
-    return names;
-}
-
 bool HasRadiaTranslucencyInputs(const RadiaTranslucencyInputs& inputs) noexcept {
     if (inputs.trace == nullptr || inputs.layout.IsEmpty()) {
         return false;
@@ -222,7 +201,7 @@ public:
         parameters.Value()->radiaWorldProbeCellsTarget.view = cells;
         RadiaTranslucencyRecorder recorder(frame, parameters.Value(), constants_,
                                            *inputs_.trace->bindings);
-        recorder.Add(shaders_.mark, RadiaTranslucencyNames(), RadiaTranslucencyMarkPassName,
+        recorder.Add(shaders_.mark, RadiaTranslucencyMarkPassName,
                      RadiaTranslucencyCellGroups(inputs_.layout));
         return recorder.Status();
     }
@@ -254,7 +233,7 @@ Result<void> AddRadiaTranslucencyStep(const SceneGpuFrame& frame, const RadiaPro
 
     RadiaTranslucencyRecorder recorder(frame, parameters.Value(), constants,
                                        *inputs.trace->bindings);
-    recorder.Add(pass, RadiaTranslucencyNames(), name, groups);
+    recorder.Add(pass, name, groups);
     return recorder.Status();
 }
 
@@ -390,18 +369,16 @@ Result<void> OpenRadiaTranslucency(Allocator& allocator, ShaderSet& shaders,
                                 {RadiaTranslucencyFilterComputeType, &opened.filter},
                                 {RadiaTranslucencyTemporalComputeType, &opened.temporal},
                                 {RadiaTranslucencyPackComputeType, &opened.pack}};
-    const graphics::PipelineBindingNames names = RadiaTranslucencyNames();
     for (const Request& request : requests) {
         auto made = radia_probe::OpenPass<RadiaTranslucencyParameters>(
-            allocator, shaders, slots, request.type, 0, names, *request.target);
+            allocator, shaders, slots, request.type, 0, *request.target);
         if (!made) {
             return made;
         }
     }
 
     if (auto rays = radia_trace::OpenRayPass<RadiaTranslucencyParameters>(
-            allocator, shaders, slots, RadiaTranslucencyRayTraceComputeType, 0, names,
-            opened.rayTrace);
+            allocator, shaders, slots, RadiaTranslucencyRayTraceComputeType, 0, opened.rayTrace);
         !rays) {
         return rays;
     }

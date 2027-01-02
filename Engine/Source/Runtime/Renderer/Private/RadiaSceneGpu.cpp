@@ -28,18 +28,6 @@ constexpr char RadiaInstancesTable[] = "RadiaInstances";
 // 대조 CS의 묶음 크기다(Radia/RadiaSceneSample.rsf numthreads).
 constexpr uint32 RadiaSceneSampleGroupSize = 64;
 
-graphics::PipelineBindingNames RadiaSceneSampleNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaCardsName;
-    names.bufferViews[1] = RadiaMeshCardsName;
-    names.bufferViews[2] = RadiaPagesName;
-    names.bufferViews[3] = RadiaCardPagesName;
-    names.bufferViews[4] = RadiaInstancesName;
-    names.bufferViews[5] = RadiaSampleInputsName;
-    names.writableBuffers[0] = RadiaSampleResultsName;
-    return names;
-}
-
 // 표 하나를 올리고 이 그래프의 view를 out에 쓴다.
 Result<void> UploadRadiaTable(const SceneGpuFrame& frame, Allocator& allocator,
                               SceneTableBuffer& table, const SceneTableContents& contents,
@@ -61,9 +49,9 @@ Result<void> UploadRadiaTable(const SceneGpuFrame& frame, Allocator& allocator,
 
 Result<void> OpenRadiaSceneShaders(Allocator& allocator, ShaderSet& shaders,
                                    RadiaSceneShaders& out) noexcept {
-    auto sample = post_pass::OpenPass(allocator, shaders, RadiaSceneSampleComputeType, 0,
-                                      shader::ShaderParameterLayoutOf<RadiaSceneSampleParameters>(),
-                                      RadiaSceneSampleNames());
+    auto sample =
+        post_pass::OpenPass(allocator, shaders, RadiaSceneSampleComputeType, 0,
+                            shader::ShaderParameterLayoutOf<RadiaSceneSampleParameters>());
     if (!sample) {
         return Result<void>::Failure(sample.Error());
     }
@@ -215,8 +203,8 @@ Result<void> RadiaSceneGpu::RecordSample(const SceneGpuFrame& frame, RenderScene
     constants.sampleAtlas = shader::ShaderFloat4{inverseAtlasSize, inverseAtlasSize, 0.0f, 0.0f};
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.sample.entry, *shaders_.sample.map,
-        RadiaSceneSampleNames(), parameters, constants, GraphTextureView{},
-        WrapGroupCount(GroupsFor(count, RadiaSceneSampleGroupSize)), RadiaSceneSamplePassName);
+        parameters, constants, WrapGroupCount(GroupsFor(count, RadiaSceneSampleGroupSize)),
+        RadiaSceneSamplePassName);
 }
 
 void RadiaSceneGpu::RemoveScene(RenderSceneId scene, Array<RenderHandle>& retired) noexcept {

@@ -124,6 +124,8 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 
 **섹션의 그림자(개정 92).** 그림자는 래스터 bin을 따로 두지 않는다. `castShadow`를 끈 섹션의 상태에 `PolyteSectionNoShadow`를 켜고, 그림자의 후보(그림자 atlas와 가상 그림자)에는 `PolyteDrawsShadow`를 붙인다. 후보의 bit는 `PolyteDrawsTwoSided`처럼 보이는 cluster까지 그대로 간다. 셰이더는 섹션 상태를 늘 cluster의 bit와 함께 읽는다(`PolyteSectionState`): 둘 다 서 있으면 `PolyteSectionHidden`을 더해 준다. 그래서 고정 기능 칸, 머티리얼 목록, 변위 patch, voxel이 모두 같은 판정으로 빠지고 셰이더 조합도 늘지 않는다. UE Nanite는 그림자 pass에서 `bCastShadow`가 없는 래스터 bin을 건너뛴다(`NaniteCullRaster.cpp:5665`).
 
+**섹션마다의 값.** 줄의 시작 앞에는 섹션마다 word 셋이 거꾸로 있다(`시작 − 1 − 3 × (섹션 + 1)`부터). 처음 둘은 UV 밀도(9.2절)이고 셋째는 변위가 사라지는 깊이(9.4.2절)다.
+
 상태가 바뀌면 그 프리미티브의 줄만 다시 올린다. 메시 데이터와 cluster는 바뀌지 않는다. 대체 메시로 그릴 때와 Polyte로 그릴 때 같은 상태가 같은 결과를 내는 것을 시험한다.
 
 ## 6.4 다른 기능

@@ -38,44 +38,17 @@ bool TouchesUpdate(const Box<double>& bounds, Span<const GlobalDistanceFieldUpda
 }
 
 template <typename Parameters>
-Result<void>
-AddTerrainDispatch(const SceneGpuFrame& frame, const PostShaderPass& pass,
-                   const graphics::PipelineBindingNames& names, const Parameters* parameters,
-                   const GlobalDistanceFieldUpdateConstants& constants, TraceScopeName& name,
-                   const engine_compute::IndirectGroups& groups) noexcept {
+Result<void> AddTerrainDispatch(const SceneGpuFrame& frame, const PostShaderPass& pass,
+                                const Parameters* parameters,
+                                const GlobalDistanceFieldUpdateConstants& constants,
+                                TraceScopeName& name,
+                                const engine_compute::IndirectGroups& groups) noexcept {
     return engine_compute::AddDispatch(frame.graph, frame.cache, frame.shaders, pass.entry,
-                                       *pass.map, names, parameters, constants, GraphTextureView{},
-                                       ComputeGroupCount{}, name, groups);
+                                       *pass.map, parameters, constants, ComputeGroupCount{}, name,
+                                       groups);
 }
 
 } // namespace
-
-graphics::PipelineBindingNames GlobalFieldTerrainPagesNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalFieldTerrainsName;
-    names.bufferViews[1] = GlobalFieldPagesName;
-    names.writableBuffers[0] = GlobalFieldTerrainPagesOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldTerrainCompositeNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalFieldTerrainsName;
-    names.bufferViews[1] = GlobalFieldCompositeName;
-    names.bufferViews[2] = GlobalDistanceFieldPageTableName;
-    names.writableTextures[0] = GlobalFieldPageAtlasOutputName;
-    names.writableTextures[1] = GlobalFieldCoverageAtlasOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames GlobalFieldTerrainObjectsNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalFieldTerrainsName;
-    names.bufferViews[1] = GlobalFieldCompositeName;
-    names.bufferViews[2] = GlobalDistanceFieldPageTableName;
-    names.writableBuffers[0] = GlobalFieldPageObjectsOutputName;
-    return names;
-}
 
 GlobalDistanceFieldTerrainPasses::GlobalDistanceFieldTerrainPasses(
     const SceneGpuFrame& frame, const GlobalDistanceFieldShaders& shaders,
@@ -212,9 +185,9 @@ Result<GraphBufferView> GlobalDistanceFieldTerrainPasses::AddPageMarks(
         BindTerrains(batch, *parameters);
         parameters->globalFieldPages.view = pages;
         parameters->globalFieldTerrainPagesOutput.view = write.Value();
-        if (auto added = AddTerrainDispatch(
-                frame_, shaders_.terrainPages, GlobalFieldTerrainPagesNames(), parameters,
-                BatchConstants(constants, batch), GlobalFieldTerrainPagesPassName, groups);
+        if (auto added = AddTerrainDispatch(frame_, shaders_.terrainPages, parameters,
+                                            BatchConstants(constants, batch),
+                                            GlobalFieldTerrainPagesPassName, groups);
             !added) {
             return Out::Failure(added.Error());
         }
@@ -238,9 +211,9 @@ Result<void> GlobalDistanceFieldTerrainPasses::AddComposite(
         parameters->globalDistanceFieldPageTable.view = targets.pageTable;
         parameters->globalFieldPageAtlasOutput.view = targets.pageAtlas;
         parameters->globalFieldCoverageAtlasOutput.view = targets.coverageAtlas;
-        if (auto added = AddTerrainDispatch(
-                frame_, shaders_.terrainComposite, GlobalFieldTerrainCompositeNames(), parameters,
-                BatchConstants(constants, batch), GlobalFieldTerrainCompositePassName, groups);
+        if (auto added = AddTerrainDispatch(frame_, shaders_.terrainComposite, parameters,
+                                            BatchConstants(constants, batch),
+                                            GlobalFieldTerrainCompositePassName, groups);
             !added) {
             return added;
         }
@@ -263,9 +236,9 @@ Result<void> GlobalDistanceFieldTerrainPasses::AddObjects(
         parameters->globalFieldComposite.view = targets.compositePages;
         parameters->globalDistanceFieldPageTable.view = targets.pageTable;
         parameters->globalFieldPageObjectsOutput.view = targets.pageObjects;
-        if (auto added = AddTerrainDispatch(
-                frame_, shaders_.terrainObjects, GlobalFieldTerrainObjectsNames(), parameters,
-                BatchConstants(constants, batch), GlobalFieldTerrainObjectsPassName, groups);
+        if (auto added = AddTerrainDispatch(frame_, shaders_.terrainObjects, parameters,
+                                            BatchConstants(constants, batch),
+                                            GlobalFieldTerrainObjectsPassName, groups);
             !added) {
             return added;
         }

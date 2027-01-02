@@ -26,23 +26,6 @@ namespace {
 TraceScopeName DistanceFieldVisualizeTracePassName("Renderer.DistanceFieldVisualizeTrace");
 TraceScopeName DistanceFieldVisualizeApplyPassName("Renderer.DistanceFieldVisualizeApply");
 
-graphics::PipelineBindingNames DistanceFieldVisualizeMeshNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldObjectsName;
-    names.bufferViews[1] = DistanceFieldAssetsName;
-    names.bufferViews[2] = DistanceFieldIndirectionName;
-    names.writableTextures[0] = DistanceFieldVisualizeOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames DistanceFieldVisualizeGlobalNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = GlobalDistanceFieldClipmapsName;
-    names.bufferViews[1] = GlobalDistanceFieldPageTableName;
-    names.writableTextures[0] = DistanceFieldVisualizeOutputName;
-    return names;
-}
-
 // 추적 pass 람다가 값으로 잡는 기록이다.
 struct DistanceFieldVisualizeRecord {
     explicit DistanceFieldVisualizeRecord(const SharedConstantBindings& source) noexcept
@@ -71,7 +54,8 @@ void ExecuteDistanceFieldVisualizeTrace(GraphPassContext& pass,
                                         const DistanceFieldVisualizeRecord& record) noexcept {
     graphics::CommandContext& commands = pass.Commands();
     commands.SetPipeline(record.pipeline);
-    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)) ||
+    if (!record.resourceMap->SetDrawConstants(commands,
+                                              graphics::DrawConstantBytes(record.constants)) ||
         !record.bindings.Apply(commands, record.slotMap) ||
         !pass.SetParameters(*record.resourceMap, record.parameters)) {
         ReportDistanceFieldVisualizeFailure(record.failures);
@@ -98,16 +82,15 @@ Result<SharedConstantSlotMap> BuildDistanceFieldVisualizeSlots(ShaderSet& shader
 
 // 추적 CS 하나를 넣는다. parameters에는 거리장 자원이 채워져 있다.
 template <typename Parameters>
-Result<void> AddDistanceFieldVisualizeTrace(
-    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, const PostShaderPass& opened,
-    const SharedConstantSlotMap& slotMap, const graphics::PipelineBindingNames& names,
-    const DistanceFieldVisualizeInputs& inputs, const post_pass::PassTarget& image, IntVec2 size,
-    uint32 objectCount, uint32* failures, Parameters* parameters) noexcept {
+Result<void>
+AddDistanceFieldVisualizeTrace(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                               const PostShaderPass& opened, const SharedConstantSlotMap& slotMap,
+                               const DistanceFieldVisualizeInputs& inputs,
+                               const post_pass::PassTarget& image, IntVec2 size, uint32 objectCount,
+                               uint32* failures, Parameters* parameters) noexcept {
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entry;
-    request.state.bindings = names;
-    request.state.drawConstantBytes = sizeof(DistanceFieldVisualizeConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -212,16 +195,14 @@ Result<void> OpenDistanceFieldVisualize(Allocator& allocator, ShaderSet& shaders
     DistanceFieldVisualizeShaders opened;
     auto global = post_pass::OpenPass(
         allocator, shaders, DistanceFieldVisualizeGlobalComputeType, 0,
-        shader::ShaderParameterLayoutOf<DistanceFieldVisualizeGlobalParameters>(),
-        DistanceFieldVisualizeGlobalNames());
+        shader::ShaderParameterLayoutOf<DistanceFieldVisualizeGlobalParameters>());
     if (!global) {
         return Result<void>::Failure(global.Error());
     }
 
-    auto mesh =
-        post_pass::OpenPass(allocator, shaders, DistanceFieldVisualizeMeshComputeType, 0,
-                            shader::ShaderParameterLayoutOf<DistanceFieldVisualizeMeshParameters>(),
-                            DistanceFieldVisualizeMeshNames());
+    auto mesh = post_pass::OpenPass(
+        allocator, shaders, DistanceFieldVisualizeMeshComputeType, 0,
+        shader::ShaderParameterLayoutOf<DistanceFieldVisualizeMeshParameters>());
     if (!mesh) {
         return Result<void>::Failure(mesh.Error());
     }
@@ -298,10 +279,9 @@ Result<void> AddDistanceFieldVisualizePasses(RenderGraph& graph, PipelineCache& 
         }
 
         FillGlobalDistanceFieldBinding(*inputs.global, *parameters);
-        if (auto added = AddDistanceFieldVisualizeTrace(
-                graph, cache, shaders, opened.global, opened.globalSlots,
-                DistanceFieldVisualizeGlobalNames(), inputs, image.Value(), size, 0u,
-                failures.Value(), parameters);
+        if (auto added = AddDistanceFieldVisualizeTrace(graph, cache, shaders, opened.global,
+                                                        opened.globalSlots, inputs, image.Value(),
+                                                        size, 0u, failures.Value(), parameters);
             !added) {
             return added;
         }
@@ -313,8 +293,7 @@ Result<void> AddDistanceFieldVisualizePasses(RenderGraph& graph, PipelineCache& 
 
         FillDistanceFieldBinding(*inputs.mesh, *parameters);
         if (auto added = AddDistanceFieldVisualizeTrace(
-                graph, cache, shaders, opened.mesh, opened.meshSlots,
-                DistanceFieldVisualizeMeshNames(), inputs, image.Value(), size,
+                graph, cache, shaders, opened.mesh, opened.meshSlots, inputs, image.Value(), size,
                 inputs.mesh->objectCount, failures.Value(), parameters);
             !added) {
             return added;

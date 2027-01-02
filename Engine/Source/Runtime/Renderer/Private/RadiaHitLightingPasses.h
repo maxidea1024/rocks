@@ -34,29 +34,24 @@ struct HitStreams {
     GraphBuffer lights;
 };
 
-// trace가 읽는 버퍼에 Record 단계가 쓰는 두 버퍼를 더한 이름이다.
-graphics::PipelineBindingNames RecordNames(const graphics::PipelineBindingNames& trace) noexcept;
-
 // 단계 셋을 연다. 셰이더 집합에 없거나 장치가 받지 않는 단계는 닫힌 채 두고 성공이다. 오류: 자원
 // map 오류.
 template <typename Parameters>
-Result<void> OpenRayTracePasses(Allocator& allocator, ShaderSet& shaders,
-                                const SharedConstantSlotTable& slots,
-                                const shader::ShaderTypeName& type, const RayStageNames& names,
-                                RadiaRayTracePasses& out) noexcept {
+Result<void>
+OpenRayTracePasses(Allocator& allocator, ShaderSet& shaders, const SharedConstantSlotTable& slots,
+                   const shader::ShaderTypeName& type, RadiaRayTracePasses& out) noexcept {
     struct Stage {
         uint32 permutation;
-        const graphics::PipelineBindingNames& names;
         RadiaProbeShaderPass& target;
     };
 
     RadiaRayTracePasses opened;
-    const Stage stages[] = {{RadiaRayStageTrace, names.trace, opened.trace},
-                            {RadiaRayStageRecord, names.record, opened.record},
-                            {RadiaRayStageResolve, names.resolve, opened.resolve}};
+    const Stage stages[] = {{RadiaRayStageTrace, opened.trace},
+                            {RadiaRayStageRecord, opened.record},
+                            {RadiaRayStageResolve, opened.resolve}};
     for (const Stage& stage : stages) {
         auto made = OpenRayPass<Parameters>(allocator, shaders, slots, type, stage.permutation,
-                                            stage.names, stage.target);
+                                            stage.target);
         if (!made) {
             return made;
         }

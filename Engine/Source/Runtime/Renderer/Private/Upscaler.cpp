@@ -1,5 +1,6 @@
 #include <Renderer/Upscaler.h>
 
+#include "SlottedComputeGpu.h"
 #include "TemporalResolveFlags.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -303,7 +304,7 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
         upsampling ? TemporalUpscalePassName : TemporalMainPassName, GraphPassKind::Compute,
         GraphPassFlags::None, accesses, [dispatch](GraphPassContext& context) noexcept {
             graphics::CommandContext& commands = context.Commands();
-            commands.SetPipeline(dispatch.shaders.pipeline);
+            commands.SetPipeline(dispatch.shaders.pipeline.pipeline);
             commands.SetTexture(graphics::ShaderStage::Compute, dispatch.shaders.sceneColorSlot,
                                 context.Texture(dispatch.sceneColor));
             commands.SetTexture(graphics::ShaderStage::Compute, dispatch.shaders.depthSlot,
@@ -316,8 +317,9 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
                                 context.Texture(dispatch.exposure));
             commands.SetTexture(graphics::ShaderStage::Compute, dispatch.shaders.stencilSlot,
                                 context.View(dispatch.stencil));
-            commands.SetWritableTexture(0, context.View(dispatch.target));
-            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+            commands.SetWritableTexture(dispatch.shaders.pipeline.writes[0],
+                                        context.View(dispatch.target));
+            if (!SetSlottedConstants(commands, dispatch.shaders.pipeline, dispatch.constants)) {
                 Log::Error(LogRenderer, "Renderer temporal upscale constants could not be set; "
                                         "the pass is skipped");
                 return;

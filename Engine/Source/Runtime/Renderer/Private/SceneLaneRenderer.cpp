@@ -124,12 +124,7 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
     if (resources_ != nullptr) {
         resources_->PipelineLog().ApplySettings(packet.settings.system.pipelineCreation);
         (void)resources_->ApplyShaderUpdates(nullptr);
-        scenes_.FollowShaders(*cache_, resources_->Shaders(), resources_->ProjectShaders());
-        if (auto compiler = resources_->Compiler()) {
-            compiler.Value()->ApplySettings(packet.settings.system.pipelinePrewarm);
-        }
-
-        (void)cache_->Collect();
+        scenes_.FollowResources(*cache_, *resources_, packet.settings.system.pipelinePrewarm);
     }
 
     scenes_.SetSubsurfaceSamplingChannel(packet.settings.subsurfaceSamplingChannel);

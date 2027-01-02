@@ -530,8 +530,8 @@ Result<void> PipelineCache::BuildWork(const ComputePipelineRequest& request, Pip
 
     key.code = set.Library().CodeHash(computeEntry->codeIndex);
     key.pixelCode = key.code;
-    return BuildPipelineKey(request.state, key) ? Result<void>::Success()
-                                                : refuse(ErrorCode::OutOfMemory, StringView());
+    return BuildComputePipelineKey(key) ? Result<void>::Success()
+                                        : refuse(ErrorCode::OutOfMemory, StringView());
 }
 
 Result<graphics::PipelineHandle>

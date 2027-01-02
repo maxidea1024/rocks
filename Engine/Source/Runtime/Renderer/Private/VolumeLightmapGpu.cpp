@@ -27,41 +27,12 @@ constexpr uint64 BytesPerKib = 1024;
 constexpr uint64 StackTexelBytes = 4;
 constexpr uint64 HalfAmbientTexelBytes = 8;
 
-graphics::PipelineBindingNames TargetNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "volumeLightmapStackTarget";
-    return names;
-}
-
-// 고른 ambient 대상 하나만 slot 1에 묶는다(다른 하나는 셰이더에 남지 않는다).
-graphics::PipelineBindingNames AmbientTargetNames(VolumeLightmapAmbientFormat format) noexcept {
-    graphics::PipelineBindingNames names = TargetNames();
-    names.writableTextures[1] = format == VolumeLightmapAmbientFormat::R11g11b10f
-                                    ? "volumeLightmapAmbientTarget"
-                                    : "volumeLightmapAmbientHalfTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames UploadNames(VolumeLightmapAmbientFormat format) noexcept {
-    graphics::PipelineBindingNames names = AmbientTargetNames(format);
-    names.bufferViews[0] = "volumeLightmapUploadSlots";
-    names.bufferViews[1] = "volumeLightmapUploadTexels";
-    return names;
-}
-
-graphics::PipelineBindingNames IndirectionNames() noexcept {
-    graphics::PipelineBindingNames names = TargetNames();
-    names.bufferViews[0] = "volumeLightmapIndirectionCells";
-    return names;
-}
-
 // 셰이더 하나를 연다. 집합에 없으면 비워 둔다.
 Result<void> OpenOptional(Allocator& allocator, ShaderSet& shaders,
                           const shader::ShaderTypeName& type, uint32 permutation,
                           const shader::ShaderParameterLayout& layout,
-                          const graphics::PipelineBindingNames& names,
                           PostShaderPass& out) noexcept {
-    auto opened = post_pass::OpenPass(allocator, shaders, type, permutation, layout, names);
+    auto opened = post_pass::OpenPass(allocator, shaders, type, permutation, layout);
     if (opened) {
         out = Move(opened.Value());
         return Result<void>::Success();
@@ -131,11 +102,10 @@ Result<void> OpenVolumeLightmap(Allocator& allocator, ShaderSet& shaders,
     using namespace volume_lightmap_gpu_cpp;
     VolumeLightmapShaders opened;
     for (uint32 index = 0; index < VolumeLightmapAmbientFormatCount; ++index) {
-        const auto format = static_cast<VolumeLightmapAmbientFormat>(index);
         if (auto upload =
                 OpenOptional(allocator, shaders, VolumeLightmapUploadComputeType, index,
                              shader::ShaderParameterLayoutOf<VolumeLightmapUploadParameters>(),
-                             UploadNames(format), opened.upload[index]);
+                             opened.upload[index]);
             !upload) {
             return upload;
         }
@@ -143,7 +113,7 @@ Result<void> OpenVolumeLightmap(Allocator& allocator, ShaderSet& shaders,
         if (auto copy =
                 OpenOptional(allocator, shaders, VolumeLightmapCopyComputeType, index,
                              shader::ShaderParameterLayoutOf<VolumeLightmapCopyParameters>(),
-                             AmbientTargetNames(format), opened.copy[index]);
+                             opened.copy[index]);
             !copy) {
             return copy;
         }
@@ -152,7 +122,7 @@ Result<void> OpenVolumeLightmap(Allocator& allocator, ShaderSet& shaders,
     if (auto indirection =
             OpenOptional(allocator, shaders, VolumeLightmapIndirectionComputeType, 0,
                          shader::ShaderParameterLayoutOf<VolumeLightmapIndirectionParameters>(),
-                         IndirectionNames(), opened.indirection);
+                         opened.indirection);
         !indirection) {
         return indirection;
     }
@@ -323,9 +293,8 @@ Result<void> VolumeLightmapGpu::RecordCopy(RenderGraph& graph, PipelineCache& ca
         static_cast<uint32>(next.LayerSize().z), static_cast<uint32>(previous.LayerSize().z),
         static_cast<uint32>(previous.bricks.x), static_cast<uint32>(previous.bricks.y)};
     const PostShaderPass& pass = shaders.copy[static_cast<uint32>(ambientFormat_)];
-    return AddComputeParametersPass(graph, cache, shaderSet, pass.entry, *pass.map,
-                                    AmbientTargetNames(ambientFormat_), parameters, &constants,
-                                    WrapGroupCount(plan_.copiedSlots), CopyPassName,
+    return AddComputeParametersPass(graph, cache, shaderSet, pass.entry, *pass.map, parameters,
+                                    &constants, WrapGroupCount(plan_.copiedSlots), CopyPassName,
                                     "volume lightmap copy");
 }
 
@@ -365,9 +334,9 @@ Result<void> VolumeLightmapGpu::RecordUpload(RenderGraph& graph, PipelineCache& 
                               static_cast<uint32>(layout.bricks.y)};
     constants.uploadLayer = {static_cast<uint32>(layout.LayerSize().z), 0u, 0u, 0u};
     const PostShaderPass& pass = shaders.upload[static_cast<uint32>(ambientFormat_)];
-    return AddComputeParametersPass(
-        graph, cache, shaderSet, pass.entry, *pass.map, UploadNames(ambientFormat_), parameters,
-        &constants, WrapGroupCount(upload.brickCount), UploadPassName, "volume lightmap upload");
+    return AddComputeParametersPass(graph, cache, shaderSet, pass.entry, *pass.map, parameters,
+                                    &constants, WrapGroupCount(upload.brickCount), UploadPassName,
+                                    "volume lightmap upload");
 }
 
 Result<void> VolumeLightmapGpu::RecordIndirection(RenderGraph& graph, PipelineCache& cache,
@@ -406,10 +375,9 @@ Result<void> VolumeLightmapGpu::RecordIndirection(RenderGraph& graph, PipelineCa
                                    plan_.layout.IndirectionFirstZ()};
     constants.indirectionInput = {isWhole ? 0u : 1u, 0u, 0u, 0u};
     return AddComputeParametersPass(
-        graph, cache, shaderSet, shaders.indirection.entry, *shaders.indirection.map,
-        IndirectionNames(), parameters, &constants,
-        WrapGroupCount(GroupsFor(count, VolumeLightmapIndirectionGroupSize)), IndirectionPassName,
-        "volume lightmap indirection");
+        graph, cache, shaderSet, shaders.indirection.entry, *shaders.indirection.map, parameters,
+        &constants, WrapGroupCount(GroupsFor(count, VolumeLightmapIndirectionGroupSize)),
+        IndirectionPassName, "volume lightmap indirection");
 }
 
 Result<void> VolumeLightmapGpu::Record(RenderGraph& graph, PipelineCache& cache,

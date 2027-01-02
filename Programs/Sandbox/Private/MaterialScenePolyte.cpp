@@ -149,6 +149,8 @@ constexpr double MinShadowRatio = 0.05;
 // 변위를 끄면 이보다 많은 픽셀의 법선이 크게 달라야 한다. 대조가 허용하는 OutlierRatio보다 크다.
 constexpr double MinDisplacedRatio = 0.05;
 static_assert(MinDisplacedRatio > OutlierRatio, "a flat image fails the comparison");
+// 더 성기게 나눈 윤곽은 조금 안으로 들어간다. 빠진 픽셀이 이보다 많으면 버린 patch가 있다.
+constexpr double MaxRefitLostRatio = 0.02;
 // 변위 그림에서 작은 삼각형의 변 길이(픽셀)다. 그림자 지도에서는 구가 화면보다 훨씬 커서 더 성기게
 // 나눈다: 견줄 메시보다는 잘고, 삼각형 수는 기본 목록에 든다.
 constexpr float DisplacedPixels = 1.0f;
@@ -241,6 +243,30 @@ bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
     return images.gbufferB[pixel * 4 + 3] != 0;
 }
 
+// 표면 사이에 낀 좁은 빈틈의 픽셀 수다: 가로나 세로로 두 픽셀 안의 양쪽이 모두 표면이다.
+uint32 CountNarrowGaps(const PolyteSceneImages& images) noexcept {
+    constexpr int32 Reach = 2;
+    uint32 gaps = 0;
+    for (int32 y = Reach; y < PolyteSceneSize.y - Reach; ++y) {
+        for (int32 x = Reach; x < PolyteSceneSize.x - Reach; ++x) {
+            const auto covered = [&](int32 right, int32 down) noexcept {
+                return IsCovered(images, static_cast<usize>(y + down) * PolyteSceneSize.x +
+                                             static_cast<usize>(x + right));
+            };
+            const bool across =
+                (covered(-1, 0) || covered(-2, 0)) && (covered(1, 0) || covered(2, 0));
+            const bool along =
+                (covered(0, -1) || covered(0, -2)) && (covered(0, 1) || covered(0, 2));
+            gaps += !covered(0, 0) && (across || along) ? 1u : 0u;
+        }
+    }
+
+    return gaps;
+}
+
+// 윤곽이 조금 달라 생기는 차이의 한도다.
+constexpr uint32 MaxBoundaryGaps = 4;
+
 const ValueRule& RuleOf(const PolyteSceneRun& run, uint32 value) noexcept {
     if (value == static_cast<uint32>(PolyteSceneValue::Normal) &&
         (run.meshes == PolyteSceneMeshKind::Static || run.meshes == PolyteSceneMeshKind::Coarse)) {
@@ -280,11 +306,20 @@ uint32 PixelsWritten(const Array<uint8>& image, usize pixels) noexcept {
     return written;
 }
 
-// WPO 머티리얼을 쓰고 움직이지 않는 그림이다.
+// 그림에 있는 모든 표면이 WPO 머티리얼이라 모두 velocity를 쓴다. 거리로 꺼진 구도 쓰고, 인스턴스의
+// 설정으로 꺼진 구(Stopped의 오른쪽)는 쓰지 않는다. 그림자를 받는 바닥에는 WPO가 없다.
+bool HasOnlyOffsets(const PolyteSceneRun& run) noexcept {
+    return (run.scene == PolyteSceneCase::Still || run.scene == PolyteSceneCase::Editor) &&
+           (run.offsets == PolyteSceneOffsets::Moving || run.offsets == PolyteSceneOffsets::Mixed ||
+            run.offsets == PolyteSceneOffsets::Always);
+}
+
+// WPO 머티리얼을 쓰는 표면과 쓰지 않는 표면이 함께 있고 움직이지 않는 그림이다.
 bool HasStillOffsets(const PolyteSceneRun& run) noexcept {
     return run.scene == PolyteSceneCase::Shadowed || run.scene == PolyteSceneCase::Editor ||
            run.scene == PolyteSceneCase::Cards ||
-           (run.scene == PolyteSceneCase::Still && PolyteSceneIsDisplaced(run.meshes));
+           (run.scene == PolyteSceneCase::Still &&
+            (PolyteSceneIsDisplaced(run.meshes) || run.offsets != PolyteSceneOffsets::None));
 }
 
 Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
@@ -547,10 +582,15 @@ Span<const uint8> PolyteSceneSectionStates(const PolyteSceneRun& run, uint32 obj
                : Span<const uint8>();
 }
 
-render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, uint32 phase) noexcept {
+render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, uint32 phase,
+                                     bool showsObjects) noexcept {
     render::ViewDesc view;
     if (run.cameraMoves) {
         view.cameraLocation = Vec3d(0.0, CameraMoveSide * phase, CameraMoveUp * phase);
+    }
+
+    if (!showsObjects) {
+        view.cameraLocation = Vec3d(1.0e5, 0.0, 0.0);
     }
 
     view.id = render::ViewId{SlotHandle{0, 1}};
@@ -560,6 +600,16 @@ render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, uint32 phase) no
     view.renderPath = render::RenderPath::Deferred;
     view.realtimeUpdate = true;
     view.time = SceneFrameTime * static_cast<float>(phase + 1);
+    if (run.offsets != PolyteSceneOffsets::None) {
+        // WPO가 시간에 비례하므로 구가 눈에 띄게 옮겨진다. 잘못 고른 cluster는 제자리에 남는다.
+        constexpr float OffsetTime = 2.0f;
+        constexpr float AlwaysTime = 5.0f;
+        constexpr double AlwaysCameraSide = 280.0;
+        const bool always = run.offsets == PolyteSceneOffsets::Always;
+        view.time += always ? AlwaysTime : OffsetTime;
+        view.cameraLocation.y += always ? AlwaysCameraSide : 0.0;
+    }
+
     view.realTime = view.time;
     view.deltaTime = SceneFrameTime;
     view.realDeltaTime = SceneFrameTime;
@@ -586,6 +636,10 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
         PolyteSceneHasLeaves(run.meshes) ? LeavesPixelsPerEdge : FinestPixelsPerEdge;
     settings.polyte.loadAllPages = !run.streamed;
     settings.polyte.tessellation = run.tessellation;
+    if (run.cutMicroTriangles != 0) {
+        settings.polyte.maxMicroTriangles = run.cutMicroTriangles;
+    }
+
     if (PolyteSceneIsDisplaced(run.meshes)) {
         // 두 값의 곱이 작은 삼각형의 변 길이다.
         const float pixels =
@@ -664,8 +718,9 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
     check(covered > pixels / 8 && edges <= covered * MaxEdgeRatio,
           "scene PY Polyte covers the pixels of the ordinary mesh");
     // 서 있는 그림에서는 WPO 머티리얼만 velocity를 쓴다.
-    check(HasStillOffsets(run) ? moving != 0 && moving < covered
-                               : moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
+    const bool allMoving = run.scene == PolyteSceneCase::Moving || HasOnlyOffsets(run);
+    check(!allMoving && HasStillOffsets(run) ? moving != 0 && moving < covered
+                                             : moving == (allMoving ? covered : 0u),
           "scene PY only the moving surfaces have a velocity");
     const double count = static_cast<double>(math::Max(covered, 1u));
     for (uint32 index = 0; index < PolyteSceneValueCount; ++index) {
@@ -1229,6 +1284,149 @@ void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSce
            covered);
     check(covered != 0 && different >= covered * MinDisplacedRatio,
           "scene PY the displacement changes a visible part of the image");
+}
+
+void CheckPolyteSceneRefit(const PolyteSceneImages& cut, const PolyteSceneImages& reference,
+                           const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(cut, pixels) || !HasSize(reference, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    uint32 covered = 0;
+    uint32 lost = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        const bool shown = IsCovered(reference, pixel);
+        covered += shown ? 1u : 0u;
+        lost += shown && !IsCovered(cut, pixel) ? 1u : 0u;
+    }
+
+    printf("    scene PY after a cut: %u triangles wanted, room for %u; %u of %u pixels lost\n",
+           reference.microTriangles, run.cutMicroTriangles, lost, covered);
+    // 앞의 프레임이 센 것이 있으면 CPU가 배율을 낮춰, 다시 나누는 길을 지나지 않는다.
+    check(cut.patches == 0, "scene PY nothing was split before the camera moved at once");
+    check(covered != 0 && lost <= covered * MaxRefitLostRatio,
+          "scene PY a full displacement list is split again without losing surfaces");
+}
+
+void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
+                                       const PolyteSceneImages& flat,
+                                       const PolyteSceneImages& displaced,
+                                       const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
+    CheckPolyteScene(faded, flat, run, check);
+    printf("    scene PY faded displacement: %u patches, %u without tessellation, %u displaced; "
+           "shadow lists %u, %u, %u\n",
+           faded.patches, flat.patches, displaced.patches, faded.shadowPatches, flat.shadowPatches,
+           displaced.shadowPatches);
+    // 오른쪽 구는 WPO를 함께 써서 변위가 없어도 나누는 길로 그린다.
+    check(faded.patches != 0 && faded.patches < displaced.patches,
+          "scene PY surfaces whose displacement faded out are not split");
+    check(flat.patches != 0 && flat.patches < displaced.patches,
+          "scene PY surfaces are not split without tessellation");
+    if (run.scene == PolyteSceneCase::Shadowed) {
+        check(faded.shadowPatches < displaced.shadowPatches,
+              "scene PY shadows of surfaces whose displacement faded out are not split");
+        check(flat.shadowPatches < displaced.shadowPatches,
+              "scene PY shadows are not split without tessellation");
+    }
+}
+
+double PolyteSceneOffsetDistance(PolyteSceneOffsets offsets, uint32 object) noexcept {
+    // 카메라에서 두 구까지는 350 cm쯤이다.
+    constexpr double Stops = 200.0;
+    constexpr double Keeps = 600.0;
+    if (object >= PolyteSceneObjects) {
+        return 0.0;
+    }
+
+    switch (offsets) {
+    case PolyteSceneOffsets::Mixed:
+        return object == 0 ? Stops : Keeps;
+    case PolyteSceneOffsets::Stopped:
+    case PolyteSceneOffsets::Always:
+        return object == 0 ? Stops : 0.0;
+    case PolyteSceneOffsets::None:
+    case PolyteSceneOffsets::Moving:
+        break;
+    }
+
+    return 0.0;
+}
+
+bool PolyteSceneEvaluatesOffset(PolyteSceneOffsets offsets, uint32 object) noexcept {
+    return (offsets != PolyteSceneOffsets::Stopped && offsets != PolyteSceneOffsets::Always) ||
+           object != 1;
+}
+
+void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneImages& mixed,
+                             const PolyteSceneImages& stopped, const PolyteSceneRun& run,
+                             PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(moving, pixels) || !HasSize(stopped, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    // 그림자를 받는 바닥은 화면을 다 덮으므로, 구가 옮겨진 것은 법선으로만 보인다.
+    const bool hasFloor = run.scene == PolyteSceneCase::Shadowed;
+    const double normalDifference =
+        ValueRules[static_cast<uint32>(PolyteSceneValue::Normal)].outlier;
+    uint32 different = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        const bool moved =
+            hasFloor ? LargestValueDifference(ValueOf(moving, PolyteSceneValue::Normal, pixel),
+                                              ValueOf(stopped, PolyteSceneValue::Normal, pixel)) >
+                           normalDifference
+                     : IsCovered(moving, pixel) != IsCovered(stopped, pixel);
+        different += moved ? 1u : 0u;
+    }
+
+    printf("    scene PY offsets: %u material clusters moving, %u mixed, %u stopped; %u pixels "
+           "moved; %u, %u, %u software clusters\n",
+           moving.materialClusters, mixed.materialClusters, stopped.materialClusters, different,
+           moving.softwareClusters, mixed.softwareClusters, stopped.softwareClusters);
+    check(different > pixels / 100, "scene PY the world position offset moves the surfaces");
+    check(stopped.materialClusters == 0,
+          "scene PY surfaces whose offset stopped are drawn without their material");
+    // 머티리얼에 최대 변위가 없어, 흔들리는 구의 cluster는 모두 하드웨어로 간다.
+    check(stopped.softwareClusters > mixed.softwareClusters &&
+              mixed.softwareClusters > moving.softwareClusters,
+          "scene PY surfaces whose offset stopped can use the software raster");
+    check(mixed.materialClusters != 0 && mixed.materialClusters < moving.materialClusters,
+          "scene PY only the surfaces whose offset stopped leave the material raster");
+}
+
+void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,
+                                 render::RenderMaterialDisplacement& displacement) noexcept {
+    if (displacesOnly && run.fadeDepth > 0.0f) {
+        // 수평 화각이 90도라, 거리 1 cm에 있는 1 cm가 화면 너비의 절반이다.
+        const float pixels = 0.5f * static_cast<float>(PolyteSceneSize.x);
+        displacement.fadeEndSizePixels =
+            static_cast<float>(PolyteTestShape::DisplacementReach) * pixels / run.fadeDepth;
+        displacement.fadeStartSizePixels = 1.5f * displacement.fadeEndSizePixels;
+        return;
+    }
+
+    // 변위의 길이가 이 픽셀 수보다 길 때만 밀므로 어디서도 밀지 않는다.
+    constexpr float FadedSizePixels = 1.0e7f;
+    displacement.center = 0.0f;
+    displacement.fadeStartSizePixels = 2.0f * FadedSizePixels;
+    displacement.fadeEndSizePixels = FadedSizePixels;
+}
+
+void CheckPolyteSceneFadeBoundary(const PolyteSceneImages& partial,
+                                  const PolyteSceneImages& reference, const PolyteSceneRun& run,
+                                  PolyteSceneCheck check) noexcept {
+    const uint32 gaps = CountNarrowGaps(partial);
+    const uint32 expected = CountNarrowGaps(reference);
+    printf("    scene PY fade boundary at %.0f cm: %u patches (%u without a fade), %u narrow gaps "
+           "(%u without a fade)\n",
+           static_cast<double>(run.fadeDepth), partial.patches, reference.patches, gaps, expected);
+    check(gaps <= expected + MaxBoundaryGaps,
+          "scene PY split and unsplit displaced clusters meet without a gap");
 }
 
 } // namespace sandbox

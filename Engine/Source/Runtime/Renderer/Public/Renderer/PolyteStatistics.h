@@ -16,6 +16,8 @@ struct PolyteStatistics {
     // 장면을 보는 화면 하나의 값이다. 화면이 여럿이면 프레임마다 하나씩 돌아가며 읽고, 몇 프레임
     // 늦다.
     PolyteCullCounters culling;
+    // 그림자 atlas의 목록 하나의 값이다. 목록이 여럿이면 프레임마다 하나씩 돌아가며 읽는다.
+    PolyteCullCounters shadows;
     // 목록이 용량을 넘은 횟수다(지금까지).
     uint64 overflows = 0;
     PolyteStreamingStats streaming;

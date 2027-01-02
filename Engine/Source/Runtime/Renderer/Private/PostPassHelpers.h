@@ -25,22 +25,26 @@ inline constexpr uint32 QuadsPerInstance = 16;
 inline constexpr uint32 QuadIndexCount = 6;
 inline constexpr uint32 InstanceIndexCount = QuadIndexCount * QuadsPerInstance;
 
-// 셰이더 entry 하나와 그 자원 map을 연다. type이 PS면 vertexEntry의 자원도 같은 map에 넣는다.
+// CS 하나와 그 자원 map을 연다. slot은 셰이더의 바인딩 layout에서 나온다(ComputePipelineState.h).
+Result<PostShaderPass> OpenPass(Allocator& allocator, ShaderSet& shaders,
+                                const shader::ShaderTypeName& type, uint32 permutation,
+                                const shader::ShaderParameterLayout& layout) noexcept;
+
+// PS 하나와 그 자원 map을 연다. vertexEntry의 자원도 같은 map에 넣는다. names는 그릴 때
+// 파이프라인에 주는 이름 표다. vertexEntry가 NoShaderSetEntry면 type은 CS이고 names를 쓰지 않는다.
 Result<PostShaderPass> OpenPass(Allocator& allocator, ShaderSet& shaders,
                                 const shader::ShaderTypeName& type, uint32 permutation,
                                 const shader::ShaderParameterLayout& layout,
                                 const graphics::PipelineBindingNames& names,
-                                uint32 vertexEntry = NoShaderSetEntry) noexcept;
+                                uint32 vertexEntry) noexcept;
 
-// 퍼뮤테이션 0 … Count − 1을 모두 연다.
+// CS의 퍼뮤테이션 0 … Count − 1을 모두 연다.
 template <usize Count>
 Result<void>
 OpenPasses(Allocator& allocator, ShaderSet& shaders, const shader::ShaderTypeName& type,
-           const shader::ShaderParameterLayout& layout, const graphics::PipelineBindingNames& names,
-           PostShaderPass (&passes)[Count]) noexcept {
+           const shader::ShaderParameterLayout& layout, PostShaderPass (&passes)[Count]) noexcept {
     for (usize permutation = 0; permutation < Count; ++permutation) {
-        auto pass =
-            OpenPass(allocator, shaders, type, static_cast<uint32>(permutation), layout, names);
+        auto pass = OpenPass(allocator, shaders, type, static_cast<uint32>(permutation), layout);
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }

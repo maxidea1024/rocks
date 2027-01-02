@@ -65,7 +65,7 @@ UpscalerComputePassInfo MakePassInfo(const shader::ShaderTypeName& type,
     return info;
 }
 
-// pass의 고정 정보와 쓰기 텍스처 이름(slot 순서)이다.
+// pass의 고정 정보다.
 UpscalerComputePassInfo PassInfoOf(OpticalFlowPass pass,
                                    const shader::ShaderTypeName& searchType) noexcept {
     UpscalerComputePassInfo info;
@@ -74,50 +74,36 @@ UpscalerComputePassInfo PassInfoOf(OpticalFlowPass pass,
         info = MakePassInfo(OpticalFlowPrepareLumaComputeType,
                             shader::ShaderParameterLayoutOf<OpticalFlowPrepareLumaParameters>(),
                             PrepareLumaPassName, "optical flow luma");
-        info.bindings.writableTextures[0] = "opticalFlowLumaTarget";
         break;
     case OpticalFlowPass::LumaPyramid:
         info = MakePassInfo(OpticalFlowLumaPyramidComputeType,
                             shader::ShaderParameterLayoutOf<OpticalFlowLumaPyramidParameters>(),
                             LumaPyramidPassName, "optical flow luma pyramid");
-        info.bindings.writableTextures[0] = "opticalFlowLumaMip1Target";
-        info.bindings.writableTextures[1] = "opticalFlowLumaMip2Target";
-        info.bindings.writableTextures[2] = "opticalFlowLumaMip3Target";
-        info.bindings.writableTextures[3] = "opticalFlowLumaMip4Target";
-        info.bindings.writableTextures[4] = "opticalFlowLumaMip5Target";
-        info.bindings.writableTextures[5] = "opticalFlowLumaMip6Target";
         break;
     case OpticalFlowPass::SceneHistogram:
         info = MakePassInfo(OpticalFlowSceneHistogramComputeType,
                             shader::ShaderParameterLayoutOf<OpticalFlowSceneHistogramParameters>(),
                             SceneHistogramPassName, "optical flow scene histogram");
-        info.bindings.writableTextures[0] = "opticalFlowHistogramTarget";
         break;
     case OpticalFlowPass::SceneChange:
         info = MakePassInfo(OpticalFlowSceneChangeComputeType,
                             shader::ShaderParameterLayoutOf<OpticalFlowSceneChangeParameters>(),
                             SceneChangePassName, "optical flow scene change");
-        info.bindings.writableTextures[0] = "opticalFlowNextHistogramTarget";
-        info.bindings.writableTextures[1] = "opticalFlowDivergenceTarget";
-        info.bindings.writableTextures[2] = "opticalFlowSceneChangeTarget";
         break;
     case OpticalFlowPass::Search:
         info =
             MakePassInfo(searchType, shader::ShaderParameterLayoutOf<OpticalFlowSearchParameters>(),
                          SearchPassName, "optical flow search");
-        info.bindings.writableTextures[0] = "opticalFlowTarget";
         break;
     case OpticalFlowPass::Filter:
         info = MakePassInfo(OpticalFlowFilterComputeType,
                             shader::ShaderParameterLayoutOf<OpticalFlowFilterParameters>(),
                             FilterPassName, "optical flow filter");
-        info.bindings.writableTextures[0] = "opticalFlowTarget";
         break;
     case OpticalFlowPass::Upscale:
         info = MakePassInfo(OpticalFlowUpscaleComputeType,
                             shader::ShaderParameterLayoutOf<OpticalFlowUpscaleParameters>(),
                             UpscalePassName, "optical flow upscale");
-        info.bindings.writableTextures[0] = "opticalFlowNextLevelTarget";
         break;
     }
 

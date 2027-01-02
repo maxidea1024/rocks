@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write the displacement test content of scene PY (Docs/Design/Polyte 9.9): a height map and the
-two materials that push the surface by the same height. PolyteTestShape::DisplacementHeight computes
+three materials that push the surface by the same height. PolyteTestShape::DisplacementHeight computes
 that height on the CPU, so change both together. Then run import_displacement.sh.
 """
 import json
@@ -107,6 +107,19 @@ def main():
         [(2, "Result", 1, "Surface"), (3, "Result", 2, "BaseColor"), (4, "Result", 6, "A"),
          (5, "Result", 6, "B"), (6, "Result", 1, "WorldPositionOffset"),
          (7, "R", 1, "Displacement")])
+    write_material(
+        "M_PolyteDisplacedOnly", "9d0e",
+        "Polyte self-test material (Docs/Design/Polyte 9.9, scene PY): DefaultLit opaque, base "
+        "color = (UV 0, 0.5), displacement = 0.5 + 0.5 sin(12 pi u) sin(4 pi v). Nothing else "
+        "changes its shape, so it is drawn without splitting where the displacement faded out. "
+        "Written by Sources/Polyte/make_displacement.py.",
+        {},
+        [("Output", None, None), SURFACE, UV,
+         custom("return float3(UV, 0.5);", "Float3", "UV 0 as color", "UV"),
+         custom(f"return 0.5 + 0.5 * sin(UV.x * {2 * WAVES_AROUND}.0 * 3.14159265) * "
+                f"sin(UV.y * {2 * WAVES_DOWN}.0 * 3.14159265);", "Float1", "Height", "UV")],
+        [(2, "Result", 1, "Surface"), (3, "Result", 4, "UV"), (4, "Result", 2, "BaseColor"),
+         (3, "Result", 5, "UV"), (5, "Result", 1, "Displacement")])
 
 
 if __name__ == "__main__":

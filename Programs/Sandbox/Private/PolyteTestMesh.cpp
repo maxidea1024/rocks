@@ -198,8 +198,7 @@ bool PolyteTestMesh::BuildAssembly(const PolyteTestAssembly& assembly, bool expl
 
 bool PolyteTestMesh::Build(const PolyteDagInput& input, uint32 sectionCount,
                            const PolyteEncodeSettings& settings) noexcept {
-    PolyteDag dag(*allocator_);
-    return BuildPolyteDag(input, dag) && Encode(dag, sectionCount, settings);
+    return BuildPolyteDag(input, dag_) && Encode(dag_, sectionCount, settings);
 }
 
 bool PolyteTestMesh::Encode(const PolyteDag& dag, uint32 sectionCount,

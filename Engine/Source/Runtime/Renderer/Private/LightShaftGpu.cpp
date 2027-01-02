@@ -1,5 +1,7 @@
 #include <Renderer/LightShaftGpu.h>
 
+#include "SlottedComputeGpu.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
@@ -271,15 +273,15 @@ Result<GraphTexture> AddLightShaftTemporal(RenderGraph& graph, const LightShaftI
         [shaders, source, depth, historyTexture, target, constants,
          groups](GraphPassContext& context) noexcept {
             graphics::CommandContext& commands = context.Commands();
-            commands.SetPipeline(shaders.pipeline);
+            commands.SetPipeline(shaders.pipeline.pipeline);
             commands.SetTexture(graphics::ShaderStage::Compute, shaders.sceneColorSlot,
                                 context.Texture(source));
             commands.SetTexture(graphics::ShaderStage::Compute, shaders.depthSlot,
                                 context.Texture(depth));
             commands.SetTexture(graphics::ShaderStage::Compute, shaders.historySlot,
                                 context.Texture(historyTexture));
-            commands.SetWritableTexture(0, context.View(target));
-            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+            commands.SetWritableTexture(shaders.pipeline.writes[0], context.View(target));
+            if (!SetSlottedConstants(commands, shaders.pipeline, constants)) {
                 Log::Error(LogRenderer, "Renderer light shaft temporal AA constants could not be "
                                         "set; the pass is skipped");
                 return;
