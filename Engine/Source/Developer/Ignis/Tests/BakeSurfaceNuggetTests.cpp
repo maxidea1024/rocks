@@ -9,6 +9,7 @@
 #include "IgnisMaterialExtractFixture.h"
 #include "IgnisNuggetScene.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Platform/File.h>
 
