@@ -400,6 +400,8 @@ EngineTests(Debug)의 계획에서 가장 긴 구간은 `native.build-info.graph
 
 `compile_commands.json`과 BuildInfo의 내용은 네 번 모두 같았다.
 
+**공개 헤더 검사의 소스**: 위의 표에는 이름 없는 시간이 85초쯤 있었다. 구간을 더 나누니(`metadata.file-hashes`, `prepare.header-checks`, `native.other`) 공개 헤더마다 하나인 검사 TU 11,755개를 빌드마다 하나씩 열어 견주는 것이었다(`PublicHeaderChecks.Add`). 모듈마다의 폴더 훑기와 견주어 쓰기를 나란히 한 뒤 53초가 3초가 됐다(2027-01-03 00:05와 00:12, 한 번씩, 전체 152초 → 68초). 검사 TU와 `compile_commands.json`의 내용은 같다.
+
 출력 폴더를 비우고 메타데이터를 공유 저장소에서 모두 받는 계획도 쟀다(같은 날 23:00–23:59, 번갈아 두 번씩). 다른 세션의 부하가 더 컸고 그때그때 달라 구간의 값이 많이 흔들린다.
 
 | 구간 | 옛 도구 | 새 도구 | 옛 도구 | 새 도구 |

@@ -498,6 +498,7 @@ namespace Rocks.Build.Cli
                 }
 
                 FileHashCache.BuildInputs.Share();
+                phases.Mark("metadata.file-hashes");
                 // 파일 하나 컴파일: 메타 생성까지 평소처럼 한 뒤 고른 소스의 논리 명령만 돈다(증분 기록·보고서·평소 object는 그대로다).
                 if (options.TryGetValue(SingleFileCommand.Option, out string? files))
                 {
@@ -575,6 +576,8 @@ namespace Rocks.Build.Cli
                     _ => throw new ArgumentException($"{PlanOnlyOption} must be on or off.")
                 };
                 FileHashCache.BuildInputs.Refresh();
+                phases.Mark("prepare.header-checks");
+                phases.RecordTo(evidence);
                 var nativeStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 var result = await new NativeBuildEngine().BuildAsync(EnginePlanning.Request(toolchain, configuration, rules.Target, root, output,
                     modules, targets, engineVersion, Jobs(options)) with
@@ -605,10 +608,7 @@ namespace Rocks.Build.Cli
                         Console.WriteLine("note: " + planNotice);
                     }
 
-                    foreach (NativeBuildPhase planPhase in result.Phases)
-                    {
-                        evidence.RecordStep("native." + planPhase.Name, ["Rocks.Build", targetName, planPhase.Name], 0, planPhase.Duration);
-                    }
+                    RecordNativePhases(evidence, targetName, result.Phases, nativeElapsed);
 
                     Console.WriteLine($"Plan only: wrote {result.CompilationDatabasePath} and {result.UnityBatches} unity batch file(s); no action was run.");
                     if (!result.Succeeded)
@@ -638,10 +638,7 @@ namespace Rocks.Build.Cli
 
                 AtomicFile.WriteIfChanged(Path.Combine(output, "action-report.json"), JsonSerializer.Serialize(result, JsonOptions));
                 evidence.RecordStep("native", ["Rocks.Build", targetName, configuration.ToString(), .. headerCheckArguments], result.Succeeded ? 0 : 1, nativeElapsed);
-                foreach (NativeBuildPhase phase in result.Phases)
-                {
-                    evidence.RecordStep("native." + phase.Name, ["Rocks.Build", targetName, phase.Name], 0, phase.Duration);
-                }
+                RecordNativePhases(evidence, targetName, result.Phases, nativeElapsed);
 
                 if (!result.Succeeded)
                 {
@@ -1086,6 +1083,16 @@ namespace Rocks.Build.Cli
 
             string? message = action.StdErr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
             return $"error RB0001: {message ?? $"{action.Kind} action for {action.OutputPath} failed."}";
+        }
+
+        // 네이티브 단계의 구간을 증거에 적는다. 엔진이 이름을 붙이지 않은 나머지(요청 만들기, 잠금 풀기)는 native.other다.
+        private static void RecordNativePhases(BuildEvidence evidence, string targetName, IReadOnlyList<NativeBuildPhase> phases, TimeSpan elapsed)
+        {
+            TimeSpan other = elapsed - phases.Aggregate(TimeSpan.Zero, (sum, phase) => sum + phase.Duration);
+            foreach (NativeBuildPhase phase in phases.Append(new("other", other < TimeSpan.Zero ? TimeSpan.Zero : other)))
+            {
+                evidence.RecordStep("native." + phase.Name, ["Rocks.Build", targetName, phase.Name], 0, phase.Duration);
+            }
         }
 
         internal static void Print(NativeBuildResult result)
