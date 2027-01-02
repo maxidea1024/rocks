@@ -157,7 +157,8 @@ TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& v
     return slots;
 }
 
-// 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는
+// 머티리얼 상수·파라미터 컬렉션·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하거나
+// 셰이더가 읽는 컬렉션의 버퍼가 없으면 거짓이다(그 그리기는
 // 건너뛴다).
 bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept {
     graphics::CommandContext& commands = pass.Commands();
@@ -181,6 +182,20 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
         if (material.constantSlots[stage] != NoMaterialBindingSlot) {
             commands.SetConstantBuffer(bindStage, material.constantSlots[stage],
                                        material.constants);
+        }
+
+        for (uint32 index = 0; index < material::MaxMaterialCollections; ++index) {
+            const uint32 slot = material.collectionSlots[index][stage];
+            if (slot == NoMaterialBindingSlot) {
+                continue;
+            }
+
+            // 셰이더가 읽는데 값이 없으면 앞 그리기의 버퍼가 남아 있다.
+            if (material.collections[index].IsNull()) {
+                return false;
+            }
+
+            commands.SetConstantBuffer(bindStage, slot, material.collections[index]);
         }
 
         if (material.sharedWrapSlots[stage] != NoMaterialBindingSlot &&

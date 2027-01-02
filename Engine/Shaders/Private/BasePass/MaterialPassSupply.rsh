@@ -1,6 +1,6 @@
 // 머티리얼 pass의 문맥 공급 함수다(Docs/Design/Renderer 21.6·21.6.1절). 공급 기능 VIEW·VERTEX·
-// PRIMITIVE의 함수형 문맥 값(MaterialPass<이름>·MaterialPassPrevious<이름>) 101개를 정의한다(VIEW 37,
-// VERTEX 4, PRIMITIVE 60 — 생성 표 MaterialContext.rsh). 값별 식과 UE 근거는 21.6.1절 표다.
+// PRIMITIVE의 함수형 문맥 값(MaterialPass<이름>·MaterialPassPrevious<이름>) 103개를 정의한다(VIEW 37,
+// VERTEX 4, PRIMITIVE 62 — 생성 표 MaterialContext.rsh). 값별 식과 UE 근거는 21.6.1절 표다.
 //
 // 생성 머티리얼 원문(/Engine/Generated/Material.rsh — MaterialCommon.rsh 끝)이 이 매크로를 부르므로 그
 // 앞에 선언돼야 하고, 문맥 구조체 타입이 필요하므로 MaterialContext.rsh 뒤에 와야 한다. 그래서 pass는
@@ -41,6 +41,17 @@
 
 #if MATERIAL_SUPPLY_INSTANCE_GROUP
 #include "/Engine/Private/Scene/InstanceGroupRead.rsh"
+#endif
+
+// MaterialPassInstance가 GPU Scene의 진짜 행인가다. 행을 지어내는 pass(decal, 후처리, 라이트 함수 등)는 0으로 정의한다.
+// 그러면 custom primitive data가 0이고 그 버퍼를 묶지 않는다. 자기 상수에 값을 가진 pass는
+// MATERIAL_PASS_CUSTOM_PRIMITIVE_DATA_ELEMENT(element)도 정의한다(element는 0–8, float4 하나 — Renderer 58.5절).
+#ifndef MATERIAL_SUPPLY_OBJECT_ROW
+#define MATERIAL_SUPPLY_OBJECT_ROW 1
+#endif
+
+#if MATERIAL_SUPPLY_OBJECT_ROW
+#include "/Engine/Private/Scene/CustomPrimitiveDataRead.rsh"
 #endif
 
 #ifndef MATERIAL_SUPPLY_RUNTIME_VIRTUAL_TEXTURE
@@ -555,8 +566,57 @@ float3 MaterialPassInstanceCustomData3(uint index, float3 defaultValue) {
 #define MaterialPassPerInstanceCustomData(c, a0, a1) (a1)
 #define MaterialPassPerInstanceCustomData3Vector(c, a0, a1) (a1)
 #endif
+
+// custom primitive data다(58.5절). 물체 전체의 값이라 묶음의 모든 인스턴스가 같은 값을 읽는다.
+#if MATERIAL_SUPPLY_OBJECT_ROW || defined(MATERIAL_PASS_CUSTOM_PRIMITIVE_DATA_ELEMENT)
+static const uint MaterialPassCustomDataElements = 9u;
+
+float4 MaterialPassCustomDataElement(uint element, bool previous) {
+#if defined(MATERIAL_PASS_CUSTOM_PRIMITIVE_DATA_ELEMENT)
+    float4 value = float4(0.0, 0.0, 0.0, 0.0);
+    if (element < MaterialPassCustomDataElements) {
+        value = MATERIAL_PASS_CUSTOM_PRIMITIVE_DATA_ELEMENT(element);
+    }
+
+    return value;
+#else
+    return CustomPrimitiveDataElement(MaterialPassObject, element, previous);
+#endif
+}
+
+float MaterialPassCustomData1(uint index, bool previous) {
+    return MaterialPassCustomDataElement(index / 4u, previous)[index % 4u];
+}
+
+// index부터 연속한 넷이다. 번호는 상수라 4의 배수면 원소 하나만 읽는다. 마지막 값을 넘는 성분은 0이다.
+float4 MaterialPassCustomData4(uint index, bool previous) {
+    const uint element = index / 4u;
+    const uint shift = index % 4u;
+    float4 value = MaterialPassCustomDataElement(element, previous);
+    if (shift != 0u) {
+        const float4 next = MaterialPassCustomDataElement(element + 1u, previous);
+        if (shift == 1u) {
+            value = float4(value.yzw, next.x);
+        } else if (shift == 2u) {
+            value = float4(value.zw, next.xy);
+        } else {
+            value = float4(value.w, next.xyz);
+        }
+    }
+
+    return value;
+}
+
+#define MaterialPassCustomPrimitiveData1(c, a0) MaterialPassCustomData1((a0), false)
+#define MaterialPassPreviousCustomPrimitiveData1(c, a0) MaterialPassCustomData1((a0), true)
+#define MaterialPassCustomPrimitiveData4(c, a0) MaterialPassCustomData4((a0), false)
+#define MaterialPassPreviousCustomPrimitiveData4(c, a0) MaterialPassCustomData4((a0), true)
+#else
 #define MaterialPassCustomPrimitiveData1(c, a0) (0.0)
+#define MaterialPassPreviousCustomPrimitiveData1(c, a0) (0.0)
 #define MaterialPassCustomPrimitiveData4(c, a0) float4(0.0, 0.0, 0.0, 0.0)
+#define MaterialPassPreviousCustomPrimitiveData4(c, a0) float4(0.0, 0.0, 0.0, 0.0)
+#endif
 
 // ---- 문맥 구조체 칸 채우기(정점·픽셀 공통 view 칸 — 21.6.1절 표) ----
 

@@ -10,6 +10,8 @@
 #include <MaterialSchema/Nodes/Custom/PerInstanceCustomDataProperties.h>
 #include <MaterialSchema/Nodes/Custom/PerInstanceCustomData3Properties.generated.h>
 #include <MaterialSchema/Nodes/Custom/PerInstanceCustomData3Properties.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
 
 #include "MaterialGraphFixture.h"
 
@@ -143,6 +145,39 @@ TEST(MaterialContext_PreviousFrameVariant) {
     REQUIRE(deltaOut.succeeded);
     CHECK(FindEntryResult(deltaOut, IrEntry::Vertex, "WorldPositionOffset")->value ==
           FindEntryResult(deltaOut, IrEntry::VertexPrevious, "WorldPositionOffset")->value);
+}
+
+// 정점을 미는 custom primitive data는 이전 프레임의 값으로도 번역한다(Docs/Design/Renderer 58.5절).
+TEST(MaterialContext_PreviousCustomPrimitiveData) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    ScalarParameterProperties scalar;
+    scalar.parameterName = env.Intern("Push");
+    scalar.useCustomPrimitiveData = true;
+    scalar.primitiveDataIndex = 2;
+    const Guid node = fixture.Add("Material.ScalarParameter", env.Save(scalar));
+    fixture.Connect(node, "Result", OutputNodeId, "WorldPositionOffset");
+    REQUIRE(fixture.ready);
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(fixture, Traits(), out));
+    REQUIRE(out.succeeded);
+    uint32 currentCount = 0;
+    uint32 previousCount = 0;
+    for (const IrValue& value : out.module.Values()) {
+        if (value.op != IrOp::Extern ||
+            value.immediate[0] != ContextIndex("CustomPrimitiveData1")) {
+            continue;
+        }
+
+        const bool isPrevious =
+            value.immediate[1] == static_cast<uint64>(IrExternVariant::Previous);
+        currentCount += isPrevious ? 0u : 1u;
+        previousCount += isPrevious ? 1u : 0u;
+    }
+
+    CHECK(currentCount == 1);
+    CHECK(previousCount == 1);
 }
 
 // 이전 정점 문맥은 정점 문맥이 WPO 결과를 냈을 때만 번역한다(WPO 비활성 영역 — PostProcess).

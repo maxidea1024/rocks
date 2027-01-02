@@ -6,6 +6,7 @@
 
 #include "EditorMaterialLog.h"
 #include "GraphTools/MaterialNodeDraft.h"
+#include "NodePreviews/MaterialNodeViewing.h"
 #include "Preview/MaterialPreview.h"
 #include "PrimitiveData/MaterialPrimitiveDataTab.h"
 
@@ -42,6 +43,7 @@ constexpr TextLiteral MaterialEditorPrimitiveDataText =
 
 constexpr StringView PrimitiveCheckCapture = "MaterialCustomPrimitiveData.ppm";
 constexpr StringView PrimitiveCheckMenuCapture = "MaterialCustomPrimitiveDataMenu.ppm";
+constexpr StringView PrimitiveCheckPictureCapture = "MaterialCustomPrimitiveDataPicture.ppm";
 
 // self-check가 놓는 파라미터다. 마지막 둘은 번호가 겹친다.
 struct PrimitiveCheckNode {
@@ -58,6 +60,12 @@ constexpr PrimitiveCheckNode PrimitiveCheckNodes[] = {
 // Heat 하나, Tint 넷, Dust 하나다. 번호는 0–4다.
 constexpr usize PrimitiveCheckRowCount = 6;
 constexpr usize PrimitiveCheckValueCount = 5;
+// PrimitiveCheckNodes에서 미리보기로 볼 Vector(Tint)의 순서와, 그것에 주는 밝은 색이다.
+constexpr usize PrimitiveCheckShownNode = 1;
+constexpr float PrimitiveCheckPictureValues[PrimitiveCheckValueCount] = {0.0f, 0.9f, 0.3f, 0.1f,
+                                                                         1.0f};
+// 값을 뺀 그림이 처음 그림과 다를 수 있는 몫(값을 준 그림과의 차이에 대한 비율)이다.
+constexpr float PrimitiveCheckPictureRest = 0.25f;
 
 Result<void> FillPrimitiveCheckNode(Allocator& allocator, const PrimitiveCheckNode& spec,
                                     MaterialNodeDraft& draft) noexcept {
@@ -151,7 +159,7 @@ bool MaterialEditorWindow::IsShowingPrimitiveData() const noexcept {
            docks_->IsActiveInGroup(MaterialEditorCustomPrimitiveDataTab);
 }
 
-bool MaterialEditorWindow::AddPrimitiveDataNodes() noexcept {
+bool MaterialEditorWindow::AddPrimitiveDataNodes(Guid& shown) noexcept {
     nodegraph::GraphCommandList list(allocator_);
     {
         auto read = model_->Read();
@@ -169,11 +177,16 @@ bool MaterialEditorWindow::AddPrimitiveDataNodes() noexcept {
                                                .graph = canvas_->Graph()};
         const Vec2 center = canvas_->View().Center(canvas_->GetGeometry().size);
         for (const PrimitiveCheckNode& spec : PrimitiveCheckNodes) {
+            const bool isShown = &spec == &PrimitiveCheckNodes[PrimitiveCheckShownNode];
             MaterialNodeDraft draft(allocator_);
             if (!MakeMaterialNodeDraft(context, spec.type, center + spec.place, draft) ||
                 !FillPrimitiveCheckNode(allocator_, spec, draft) ||
                 !list.InsertNode(context.graph, draft.node, draft.layout)) {
                 return false;
+            }
+
+            if (isShown) {
+                shown = draft.node.id;
             }
         }
     }
@@ -192,6 +205,38 @@ usize MaterialEditorWindow::PreviewPrimitiveDataCount() const noexcept {
     }
 
     return count;
+}
+
+bool MaterialEditorWindow::SelfCheckPrimitivePicture(const PanelSelfCheckContext& context,
+                                                     Guid node) noexcept {
+    if (!viewing_->IsAvailable() || !context.keptImage.IsBound()) {
+        return true;
+    }
+
+    // 파라미터 노드만 메시에 보인다. 값이 없으면 0이라 검다. 표의 칸이 바뀌지 않게 값을 직접
+    // 준다: 창 그림의 차이가 메시의 색뿐이다.
+    viewing_->Toggle(node);
+    Update();
+    bool passed = viewing_->ViewedNode() == node &&
+                  preview_->SelfCheckPicture(context, {}, false) &&
+                  context.keptImage.Execute(true, 0) >= 0.0f;
+    preview_->SetCustomPrimitiveData(PrimitiveCheckPictureValues);
+    passed = passed && preview_->SelfCheckPicture(context, PrimitiveCheckPictureCapture, true);
+    const float away = passed ? context.keptImage.Execute(false, 0) : 0.0f;
+    preview_->SetCustomPrimitiveData({});
+    passed = passed && preview_->SelfCheckPicture(context, {}, true);
+    const float back = passed ? context.keptImage.Execute(false, 0) : 0.0f;
+    passed = passed && back >= 0.0f && back <= away * PrimitiveCheckPictureRest;
+    if (!passed) {
+        Log::Error(LogEditorMaterial,
+                   "The preview picture changed by {Away} with custom primitive data and by {Back} "
+                   "after it was removed",
+                   away, back);
+    }
+
+    viewing_->Toggle(node);
+    Update();
+    return passed && preview_->SelfCheckPicture(context, {}, false);
 }
 
 bool MaterialEditorWindow::SelfCheckPrimitiveData(const PanelSelfCheckContext& context) noexcept {
@@ -217,9 +262,10 @@ bool MaterialEditorWindow::SelfCheckPrimitiveData(const PanelSelfCheckContext& c
     MaterialPrimitiveDataPanel& panel = *primitiveData_->Panel();
     const bool wasOpen = docks_->IsOpen(MaterialEditorCustomPrimitiveDataTab);
     const bool isOpened = docks_->OpenTab(MaterialEditorCustomPrimitiveDataTab).IsOk() && draw();
+    Guid shownNode;
     const bool isAdded = expect(panel.Slots().IsEmpty(),
                                 "the checked material reads no custom primitive data yet") &&
-                         AddPrimitiveDataNodes();
+                         AddPrimitiveDataNodes(shownNode);
     if (expect(isOpened && isAdded && draw() && IsShowingPrimitiveData() &&
                    panel.Slots().Size() == PrimitiveCheckRowCount,
                "the tab lists the slots of every parameter")) {
@@ -235,14 +281,16 @@ bool MaterialEditorWindow::SelfCheckPrimitiveData(const PanelSelfCheckContext& c
         expect(draw() && PreviewPrimitiveDataCount() == PrimitiveCheckValueCount &&
                    context.capture.Execute(PrimitiveCheckCapture),
                "the preview mesh takes the values of the tab");
-        const ui::Geometry& shown = panel.GetGeometry();
-        expect(panel.OpenMenu(shown.render.Apply(shown.size * 0.5f)) && draw() &&
+        const ui::Geometry& geometry = panel.GetGeometry();
+        expect(panel.OpenMenu(geometry.render.Apply(geometry.size * 0.5f)) && draw() &&
                    context.capture.Execute(PrimitiveCheckMenuCapture),
                "the menu of the preview values opens");
         panel.Menu()->Close();
         panel.SetUsesPreviewValues(false);
         expect(PreviewPrimitiveDataCount() == 0, "the preview mesh drops the values");
         panel.ClearValues();
+        expect(SelfCheckPrimitivePicture(context, shownNode),
+               "the preview draws the values and drops them again");
     }
 
     if (isAdded) {

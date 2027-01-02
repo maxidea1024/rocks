@@ -1,4 +1,5 @@
 #include "CommandSelfTest.h"
+#include "D3D12QueueGate.h"
 #include "SandboxShaders.h"
 
 #include <Core/Containers/Array.h>
@@ -281,6 +282,292 @@ void RunComputeWrites(Bench& bench) noexcept {
 
     device.Retire(items.Value());
     device.Retire(codes.Value());
+    device.Retire(writer.Value());
+    device.Retire(reader.Value());
+}
+
+// D3D12 장치가 queue마다 두는 descriptor ring의 칸 수다(D3D12DeviceImpl.h
+// OnlineDescriptorsPerQueue). 그보다 많이 쓰는 기록은 다른 heap으로 갈아타야 한다.
+constexpr uint32 DescriptorRingSize = 131'072;
+// ring이 찬 기록 바로 뒤에 기다리지 않고 내는 작은 기록의 수다.
+constexpr uint32 RecordingsAfterRollOver = 24;
+
+// 앞 기록이 ring을 아직 쥐고 있어도 뒤의 작은 기록이 모두 제 버퍼에 쓴다. 기록마다 다른 버퍼를
+// 묶으므로, 아직 실행하지 않은 기록의 descriptor를 뒤의 기록이 덮어쓰면 앞의 버퍼가 0으로 남는다.
+void RunRecordingsAfterRollOver(Bench& bench, PipelineHandle writer, BufferViewHandle scratch,
+                                BufferViewHandle codes) noexcept {
+    Device& device = bench.device;
+    BufferHandle buffers[RecordingsAfterRollOver] = {};
+    BufferViewHandle views[RecordingsAfterRollOver] = {};
+    bool recorded = device.WaitIdle().IsOk();
+    for (uint32 index = 0; index < RecordingsAfterRollOver && recorded; ++index) {
+        auto buffer = bench.Buffer(
+            64, BufferUsage::ShaderRead | BufferUsage::ShaderWrite | BufferUsage::Structured, 16,
+            0);
+        recorded = buffer.IsOk();
+        if (buffer) {
+            buffers[index] = buffer.Value();
+            auto view =
+                bench.View(buffer.Value(), BufferViewKind::Structured, ViewAccess::ReadWrite);
+            recorded = view.IsOk();
+            views[index] = view ? view.Value() : BufferViewHandle{};
+        }
+    }
+
+    Check(recorded, "buffers for the recordings after a full descriptor ring");
+    D3D12QueueGate gate;
+    recorded = recorded && gate.Close(device);
+    if (recorded) {
+        auto full = device.BeginOffscreen(bench.target, {});
+        recorded = full.IsOk();
+        for (uint32 index = 0; index < DescriptorRingSize && recorded; ++index) {
+            recorded = full.Value()->ClearWritableBufferView(scratch, 1).IsOk();
+        }
+
+        recorded = full && device.EndFrame().IsOk() && recorded;
+    }
+
+    for (uint32 index = 0; index < RecordingsAfterRollOver && recorded; ++index) {
+        auto frame = device.BeginOffscreen(bench.target, {});
+        recorded = frame.IsOk();
+        if (frame) {
+            CommandContext& commands = *frame.Value();
+            commands.SetPipeline(writer);
+            SetFill(commands,
+                    Constants(0.0f, FullScreen, static_cast<float>(index + 1), 0.0f, 0.0f, 1.0f));
+            commands.SetWritableBufferView(0, views[index]);
+            commands.SetWritableBufferView(1, codes);
+            commands.Dispatch(1);
+            recorded = device.EndFrame().IsOk();
+        }
+    }
+
+    gate.Open();
+    Check(recorded, "recordings right after a full descriptor ring submit");
+    Array<uint8> bytes(bench.allocator);
+    bool matches = recorded && bytes.TryResize(64).IsOk();
+    for (uint32 index = 0; index < RecordingsAfterRollOver && matches; ++index) {
+        float first = 0.0f;
+        matches = device.ReadBuffer(buffers[index], 0, bytes.View()).IsOk();
+        platform::MemoryCopy(&first, bytes.Data(), sizeof(first));
+        matches = matches && first == static_cast<float>(index + 1);
+    }
+
+    Check(matches, "each recording after a full descriptor ring writes its own buffer");
+    for (uint32 index = 0; index < RecordingsAfterRollOver; ++index) {
+        if (!views[index].IsNull()) {
+            device.Retire(views[index]);
+        }
+
+        if (!buffers[index].IsNull()) {
+            device.Retire(buffers[index]);
+        }
+    }
+}
+
+// 그리기 하나의 table을 거는 동안 heap을 두 번 갈아탄다(ring → 거의 찬 heap → 빈 heap). 첫 기록이
+// ring에 2칸, 채우던 heap에 4칸을 남기고, queue를 세워 둔 채로 다음 기록이 그린다.
+// - 1번째: VS 읽기와 PS 읽기 table(1칸씩)은 ring에, PS 쓰기 table(3칸)은 heap에 놓인다.
+// - 2번째: VS 읽기 table이 heap의 마지막 칸에 놓이고 PS 읽기 table부터 빈 heap으로 간다.
+// 여기서 그치면 VS table이 앞 heap을 가리킨다. 한 번 더 걸어야 셋이 한 heap에 모인다.
+void RunDoubleRollOver(Bench& bench, BufferViewHandle itemsRead, BufferViewHandle codesRead,
+                       BufferViewHandle scratch, Rgba expected) noexcept {
+    constexpr uint32 Recordings = 2;
+    constexpr uint32 Marks = 3;
+    // 첫 기록의 그리기 앞에 ring에 남기는 칸과, 그 그리기가 새 heap에서 쓰는 칸이다.
+    constexpr uint32 RingLeft = 4;
+    constexpr uint32 DrawTableSlots = 5;
+    constexpr uint32 HeapLeft = 4;
+    Device& device = bench.device;
+    PipelineDesc desc;
+    desc.bindings.bufferViews[0] = "ReadItems";
+    desc.bindings.bufferViews[1] = "ReadCodes";
+    desc.bindings.writableTextures[0] = "TableMarks0";
+    desc.bindings.writableTextures[1] = "TableMarks1";
+    desc.bindings.writableTextures[2] = "TableMarks2";
+    auto pipeline = bench.Pipeline(desc, shaders::CommandReaderVS, shaders::CommandThreeTablePS);
+    TextureHandle marks[Recordings][Marks] = {};
+    TextureHandle views[Recordings][Marks] = {};
+    bool ready = pipeline.IsOk();
+    for (uint32 index = 0; index < Recordings * Marks && ready; ++index) {
+        auto texture = bench.Texture(PixelFormat::R32Uint, TextureUsage::Storage);
+        ready = texture.IsOk();
+        if (texture) {
+            marks[index / Marks][index % Marks] = texture.Value();
+            TextureViewDesc writeDesc;
+            writeDesc.access = ViewAccess::ReadWrite;
+            auto view = device.CreateTextureView(texture.Value(), writeDesc);
+            ready = view.IsOk();
+            views[index / Marks][index % Marks] = view ? view.Value() : TextureHandle{};
+        }
+    }
+
+    Check(ready, "double descriptor roll-over resources");
+    if (!ready) {
+        PrintLastError(device);
+    }
+
+    bool recorded = ready && device.WaitIdle().IsOk();
+    {
+        D3D12QueueGate gate;
+        recorded = recorded && gate.Close(device);
+        for (uint32 recording = 0; recording < Recordings && recorded; ++recording) {
+            auto frame = device.BeginOffscreen(bench.target, {});
+            recorded = frame.IsOk();
+            if (!frame) {
+                break;
+            }
+
+            CommandContext& commands = *frame.Value();
+            const bool first = recording == 0;
+            for (uint32 index = RingLeft; first && index < DescriptorRingSize && recorded;
+                 ++index) {
+                recorded = commands.ClearWritableBufferView(scratch, 1).IsOk();
+            }
+
+            commands.SetPipeline(pipeline.Value());
+            commands.SetBufferView(0, itemsRead);
+            commands.SetBufferView(1, codesRead);
+            for (uint32 mark = 0; mark < Marks; ++mark) {
+                commands.SetWritableTexture(mark, views[recording][mark]);
+            }
+
+            commands.Draw(3);
+            for (uint32 index = DrawTableSlots + HeapLeft;
+                 first && index < DescriptorRingSize && recorded; ++index) {
+                recorded = commands.ClearWritableBufferView(scratch, 2).IsOk();
+            }
+
+            recorded = device.EndFrame().IsOk() && recorded;
+        }
+    }
+
+    Check(recorded, "the recordings of a double descriptor roll-over submit");
+    Check(recorded && bench.Read(bench.target) && bench.PixelIs(4, 4, expected),
+          "a draw that changes descriptor heaps twice reads its own buffers");
+    Array<uint8> bytes(bench.allocator);
+    bool marked = recorded && bytes.TryResize(sizeof(uint32) * TargetSize * TargetSize).IsOk();
+    for (uint32 index = 0; index < Recordings * Marks && marked; ++index) {
+        uint32 value = 0;
+        marked = device.ReadTexture(marks[index / Marks][index % Marks], 0, 0, bytes.View()).IsOk();
+        platform::MemoryCopy(&value, bytes.Data(), sizeof(value));
+        marked = marked && value == 0x7AB1E000u + index % Marks;
+    }
+
+    Check(marked, "a draw that changes descriptor heaps twice writes its own textures");
+    for (uint32 index = 0; index < Recordings * Marks; ++index) {
+        const TextureHandle view = views[index / Marks][index % Marks];
+        const TextureHandle texture = marks[index / Marks][index % Marks];
+        if (!view.IsNull()) {
+            device.Retire(view);
+        }
+
+        if (!texture.IsNull()) {
+            device.Retire(texture);
+        }
+    }
+
+    if (pipeline) {
+        device.Retire(pipeline.Value());
+    }
+}
+
+// 기록 하나가 descriptor ring을 다 써도 뒤의 clear·dispatch·그리기가 그대로 실행된다. 빈 ring에서
+// ring 끝의 left칸 앞까지 채운 뒤 table 셋(쓰기 2칸, VS 1칸, PS 1칸)을 거므로, left마다 다른
+// 자리에서 갈아탄다. 앞 table을 새 heap에서 다시 걸지 않으면 셰이더가 엉뚱한 버퍼를 읽는다.
+void RunDescriptorRollOver(Bench& bench) noexcept {
+    Device& device = bench.device;
+    if (device.Info().backend != Backend::D3D12 || !shaders::Has(shaders::CommandReaderPS)) {
+        return;
+    }
+
+    auto writer = bench.Compute(shaders::CommandWriterCS, sizeof(FillConstants), "Items", "Codes");
+    auto reader = bench.Reader();
+    auto items = bench.Buffer(
+        64, BufferUsage::ShaderRead | BufferUsage::ShaderWrite | BufferUsage::Structured, 16, 0);
+    auto codes = bench.Buffer(16, BufferUsage::ShaderRead | BufferUsage::ShaderWrite, 0, 0);
+    auto scratch = bench.Buffer(
+        32, BufferUsage::ShaderRead | BufferUsage::ShaderWrite | BufferUsage::Raw, 0, 0);
+    Check(writer && reader && items && codes && scratch, "descriptor roll-over resources");
+    if (!writer || !reader || !items || !codes || !scratch) {
+        PrintLastError(device);
+        return;
+    }
+
+    auto itemsWrite = bench.View(items.Value(), BufferViewKind::Structured, ViewAccess::ReadWrite);
+    auto itemsRead = bench.View(items.Value(), BufferViewKind::Structured, ViewAccess::Read);
+    auto codesWrite = bench.View(codes.Value(), BufferViewKind::Typed, ViewAccess::ReadWrite,
+                                 PixelFormat::R32Uint);
+    auto codesRead =
+        bench.View(codes.Value(), BufferViewKind::Typed, ViewAccess::Read, PixelFormat::R32Uint);
+    auto scratchWrite = bench.View(scratch.Value(), BufferViewKind::Raw, ViewAccess::ReadWrite);
+    Result<BufferViewHandle>* views[] = {&itemsWrite, &itemsRead, &codesWrite, &codesRead,
+                                         &scratchWrite};
+    bool ready = true;
+    for (const Result<BufferViewHandle>* view : views) {
+        ready = ready && view->IsOk();
+    }
+
+    Check(ready, "descriptor roll-over views");
+    const uint64 ignoredBefore = device.IgnoredDraws();
+    constexpr uint32 MostLeft = 7;
+    for (uint32 left = 0; ready && left <= MostLeft; ++left) {
+        // 앞 제출이 모두 끝나야 ring 전체가 빈다.
+        Check(device.WaitIdle().IsOk(), "wait for an empty descriptor ring");
+        auto frame = device.BeginOffscreen(bench.target, {});
+        bool cleared = frame.IsOk();
+        if (frame) {
+            CommandContext& commands = *frame.Value();
+            for (uint32 index = left; index < DescriptorRingSize && cleared; ++index) {
+                cleared = commands.ClearWritableBufferView(scratchWrite.Value(), left).IsOk();
+            }
+
+            commands.SetPipeline(writer.Value());
+            SetFill(commands, Constants(0.0f, FullScreen, 0.1f * static_cast<float>(left + 1),
+                                        0.75f, 0.0f, 1.0f));
+            commands.SetWritableBufferView(0, itemsWrite.Value());
+            commands.SetWritableBufferView(1, codesWrite.Value());
+            commands.Dispatch(1);
+            commands.SetPipeline(reader.Value());
+            commands.SetBufferView(0, itemsRead.Value());
+            commands.SetBufferView(1, codesRead.Value());
+            commands.Draw(3);
+            // 갈아탄 heap에서도 clear를 받는다.
+            cleared = cleared &&
+                      commands.ClearWritableBufferView(scratchWrite.Value(), left + 100).IsOk();
+        }
+
+        Check(cleared, "clears past the descriptor ring record");
+        const Rgba expected = {static_cast<uint8>(0.1f * static_cast<float>(left + 1) * 255.0f),
+                               191, 96, 255};
+        Check(frame && device.EndFrame() && bench.Read(bench.target) &&
+                  bench.PixelIs(4, 4, expected),
+              "a dispatch and a draw past the descriptor ring read their own buffers");
+        uint32 words[8] = {};
+        Check(ReadWords(device, bench.allocator, scratch.Value(), words, 8) &&
+                  words[0] == left + 100 && words[7] == left + 100,
+              "a clear past the descriptor ring writes the buffer");
+    }
+
+    if (ready) {
+        // 위 마지막 dispatch가 쓴 값을 그대로 읽는다.
+        RunDoubleRollOver(
+            bench, itemsRead.Value(), codesRead.Value(), scratchWrite.Value(),
+            {static_cast<uint8>(0.1f * static_cast<float>(MostLeft + 1) * 255.0f), 191, 96, 255});
+
+        RunRecordingsAfterRollOver(bench, writer.Value(), scratchWrite.Value(), codesWrite.Value());
+    }
+
+    Check(device.IgnoredDraws() == ignoredBefore, "no draw past the descriptor ring is ignored");
+    for (Result<BufferViewHandle>* view : views) {
+        if (*view) {
+            device.Retire(view->Value());
+        }
+    }
+
+    device.Retire(items.Value());
+    device.Retire(codes.Value());
+    device.Retire(scratch.Value());
     device.Retire(writer.Value());
     device.Retire(reader.Value());
 }
@@ -1273,6 +1560,7 @@ uint32 RunCommandChecks(const char* name, Device& device, Allocator& allocator) 
 
     bench.target = target.Value();
     RunComputeWrites(bench);
+    RunDescriptorRollOver(bench);
     RunIndirect(bench);
     RunMultipleTargets(bench);
     RunDualSourceBlend(bench);

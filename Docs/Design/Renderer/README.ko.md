@@ -87,3 +87,4 @@
 - [55. 인스턴스 묶음 설계(RSI1–RSI4·TNR10 — 인스턴스 여럿인 정적 메시·GPU 행 구간·chunk 가시성·grass map 그리기)](55-InstancedMeshDesign.ko.md)
 - [56. 스플라인 메시 설계(CM6b4·CM6b5 — 곡선을 따라 휜 정적 메시·제자리 갱신·Polyte)](56-SplineMeshDesign.ko.md)
 - [57. 프레임 생성 설계(FG1–FG6 — optical flow·보간·표시 간격·창 층 합성·지연)](57-FrameGenerationDesign.ko.md)
+- [58. custom primitive data 설계(CPD1–CPD7 — 컴포넌트의 값을 머티리얼에 공급·제자리 갱신·이전 프레임 값)](58-CustomPrimitiveDataDesign.ko.md)

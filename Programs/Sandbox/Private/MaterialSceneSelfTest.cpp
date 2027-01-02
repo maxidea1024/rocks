@@ -33,6 +33,7 @@
 #include "MaterialScenePolyteOverride.h"
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneDynamicMesh.h"
+#include "MaterialScenePrimitiveData.h"
 #include "MaterialSceneProceduralMesh.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
@@ -479,6 +480,11 @@ enum class TestMaterial : uint8 {
     PolyteDisplacedTexture,
     // 장면 VS(가상 그림자 — Docs/Design/VirtualShadows 8.9절)의 뷰 공간으로 미는 물체다.
     ViewOffset,
+    // 장면 CP(custom primitive data — 58.9절)의 값을 읽는 표면, 같은 값의 상수 표면, 값을 읽는
+    // Volume이다.
+    PrimitiveData,
+    PrimitiveDataReference,
+    PrimitiveDataVolume,
     Count
 };
 
@@ -656,7 +662,10 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PathRoughGlass",
     "/Game/Materials/M_PolyteDisplaced",
     "/Game/Materials/M_PolyteDisplacedTexture",
-    "/Game/Materials/M_ViewOffset"};
+    "/Game/Materials/M_ViewOffset",
+    "/Game/Materials/M_PrimitiveData",
+    "/Game/Materials/M_PrimitiveDataReference",
+    "/Game/Materials/M_PrimitiveDataVolume"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -701,7 +710,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f},   {0.1f, 0.5f, 0.2f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.3f, 0.6f, 0.2f}};
+    {0.3f, 0.6f, 0.2f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.002f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1903,10 +1912,13 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
           specularProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 157, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 160, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -15460,6 +15472,7 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
@@ -19363,6 +19376,104 @@ void RunVirtualShadowScene(graphics::Device& device, Allocator& allocator,
 
     if (skipped) {
         printf("    scene VS: skipped, this device has no virtual shadows\n");
+    }
+
+    if (made) {
+        RetireVirtualShadowSceneAssets(device, handles, *made.Value(), removals);
+    }
+}
+
+// 장면 CP(custom primitive data — 58.9절, MaterialScenePrimitiveData.h)의 부분마다 상수 그림과 값
+// 그림을 그려 대조한다. 메시와 높이 텍스처는 장면 VS의 것이다.
+void RunPrimitiveDataScene(render::RenderPath path, graphics::Device& device, Allocator& allocator,
+                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                           render::ShaderSet& projectShaders,
+                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                           const MaterialMesh& cube, const MaterialMesh& plane,
+                           Array<render::RenderHandle>& removals) noexcept {
+    bool isCooked = true;
+    for (const TestMaterial material :
+         {TestMaterial::PrimitiveData, TestMaterial::PrimitiveDataReference,
+          TestMaterial::PrimitiveDataVolume, TestMaterial::VolumeConstant}) {
+        isCooked = isCooked && content.materials[static_cast<uint32>(material)] != nullptr;
+    }
+
+    Check(isCooked, "scene CP materials are cooked");
+    if (!isCooked) {
+        return;
+    }
+
+    const bool isDeferred = path == render::RenderPath::Deferred;
+    printf("  custom primitive data scene CP, %s\n", isDeferred ? "deferred" : "forward");
+    auto made = UniquePtr<VirtualShadowSceneAssets>::TryMake(allocator, allocator);
+    const bool isReady =
+        made.IsOk() && MakeVirtualShadowSceneAssets(device, handles, allocator, *made.Value());
+    Check(isReady, "scene CP creates its meshes and heightmap");
+    if (isReady) {
+        render::RenderMeshAdd sourceMeshes[VirtualShadowSceneMeshes];
+        FillVirtualShadowSceneMeshes(cube, *made.Value(), sourceMeshes);
+        const render::RenderMeshId planeMesh{SlotHandle{VirtualShadowSceneMeshes, 1}};
+        render::RenderMeshAdd meshAdds[VirtualShadowSceneMeshes + 1];
+        for (uint32 index = 0; index < VirtualShadowSceneMeshes; ++index) {
+            meshAdds[index] = sourceMeshes[index];
+            WidenPrimitiveDataSceneBounds(meshAdds[index].desc);
+        }
+
+        meshAdds[VirtualShadowSceneMeshes] =
+            render::RenderMeshAdd{planeMesh, MeshDescOf(plane, true)};
+        PrimitiveDataSceneAssets assets;
+        assets.cube = meshAdds[VirtualShadowSceneCubeMesh].id;
+        assets.column = meshAdds[VirtualShadowSceneColumnMesh].id;
+        assets.tube = meshAdds[VirtualShadowSceneTubeMesh].id;
+        assets.polyte = meshAdds[VirtualShadowScenePolyteMesh].id;
+        assets.polyteSections =
+            static_cast<uint32>(meshAdds[VirtualShadowScenePolyteMesh].desc.sections.Size());
+        assets.plane = planeMesh;
+        assets.heightmap = made.Value()->heightmaps[0];
+        const PrimitiveDataSceneMaterials materials = {
+            MaterialIdOf(TestMaterial::PrimitiveData),
+            MaterialIdOf(TestMaterial::PrimitiveDataReference),
+            MaterialIdOf(TestMaterial::PrimitiveDataVolume),
+            MaterialIdOf(TestMaterial::VolumeConstant)};
+        for (uint32 index = 0; index < PrimitiveDataSceneParts; ++index) {
+            const PrimitiveDataScenePart part = static_cast<PrimitiveDataScenePart>(index);
+            const bool isPolyte = part == PrimitiveDataScenePart::Polyte;
+            const bool needsDeferred = isPolyte || part == PrimitiveDataScenePart::Volume;
+#if SANDBOX_POLYTE_BUILD
+            const bool canDrawPolyte = render::PolyteCapsOf(device).supported;
+#else
+            const bool canDrawPolyte = false;
+#endif
+            // 이질 볼륨의 머티리얼 셰이더는 D3D12 형식에만 있다(장면 HV와 같다).
+            const bool canDrawVolume = device.Info().backend == graphics::Backend::D3D12;
+            if ((needsDeferred && !isDeferred) || (isPolyte && !canDrawPolyte) ||
+                (part == PrimitiveDataScenePart::Volume && !canDrawVolume)) {
+                printf("    scene CP %s skipped: this path or device does not draw it\n",
+                       PrimitiveDataScenePartName(part));
+                continue;
+            }
+
+            InstanceSceneRun run;
+            run.scene = PrimitiveDataSceneId;
+            run.limits = InstanceGroupSceneLimitsOf(InstanceGroupSceneMode::Meshes);
+            run.frameCount = PrimitiveDataSceneFrames;
+            run.isPolyte = isPolyte;
+            InstanceGroupSceneReadback constants(allocator);
+            InstanceGroupSceneReadback values(allocator);
+            const auto draw = [&](PrimitiveDataSceneMode mode,
+                                  InstanceGroupSceneReadback& out) noexcept {
+                RunInstanceScene<PrimitiveDataSceneChanges>(
+                    run, path, device, allocator, handles, engineShaders, projectShaders, slots,
+                    content, meshAdds, removals,
+                    [&](PrimitiveDataSceneChanges& changes, uint32 step) noexcept {
+                        return changes.Build(part, mode, step, materials, assets);
+                    },
+                    out);
+            };
+            draw(PrimitiveDataSceneMode::Constants, constants);
+            draw(PrimitiveDataSceneMode::Values, values);
+            CheckPrimitiveDataScene(part, constants, values, &Check);
+        }
     }
 
     if (made) {
@@ -38319,6 +38430,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                            *resources.Shaders(), *resources.ProjectShaders(),
                                            cooked.Host().SharedConstantSlots(), content, plane,
                                            removals);
+                    }
+
+                    // 장면 CP(custom primitive data — 58.9절).
+                    if (MaterialSceneSelected("CP")) {
+                        RunPrimitiveDataScene(groupPath, device, allocator, handles,
+                                              *resources.Shaders(), *resources.ProjectShaders(),
+                                              cooked.Host().SharedConstantSlots(), content, cube,
+                                              plane, removals);
                     }
                 }
 
