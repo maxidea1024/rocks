@@ -83,6 +83,16 @@ enum class PolyteSceneRaster : rocks::uint8 {
     Hardware
 };
 
+// 두 구의 위 반구가 쓰는 WPO 머티리얼(M_PolyteOffsetOnly)과, 그 WPO가 거리로 꺼지는 구다.
+enum class PolyteSceneOffsets : rocks::uint8 {
+    // 그림마다의 머티리얼이다.
+    None,
+    Moving,
+    // 왼쪽 구만 꺼진다.
+    Mixed,
+    Stopped
+};
+
 // 두 구의 메시다.
 enum class PolyteSceneMeshKind : rocks::uint8 {
     Static,
@@ -168,6 +178,7 @@ struct PolyteSceneRun {
     float fadeDepth = 0.0f;
     // 참이면 카메라가 프레임마다 옆과 위로 옮겨 간다.
     bool cameraMoves = false;
+    PolyteSceneOffsets offsets = PolyteSceneOffsets::None;
     // 0이 아니면 대조하는 프레임에만 물체가 보이고, 작은 삼각형 목록의 상한이 이 값이다. 그 앞의
     // 프레임은 셀 것이 없어 CPU가 배율을 미리 낮추지 못한다.
     rocks::uint32 cutMicroTriangles = 0;
@@ -339,6 +350,11 @@ constexpr rocks::uint32 PolyteSceneBinCount(const PolyteSceneRun& run) noexcept 
         return run.scene == PolyteSceneCase::Still ? 2 : 1;
     }
 
+    // WPO 그림은 두 구의 위 반구가 머티리얼 하나를 쓴다.
+    if (run.offsets != PolyteSceneOffsets::None) {
+        return run.scene == PolyteSceneCase::Still ? 2 : 3;
+    }
+
     // 두 구가 머티리얼을 나눠 쓰는 그림이다. 변위 머티리얼만 구마다 다르다.
     const bool shares = run.scene == PolyteSceneCase::Still || run.scene == PolyteSceneCase::Baked;
     const rocks::uint32 count = !shares ? 4 : PolyteSceneIsDisplaced(run.meshes) ? 3 : 2;
@@ -450,6 +466,8 @@ struct PolyteSceneImages {
     rocks::uint32 patches = 0;
     // 그 patch들의 작은 삼각형 수다.
     rocks::uint32 microTriangles = 0;
+    // 머티리얼이 깊이를 그리는 (cluster, bin) 쌍의 수다.
+    rocks::uint32 materialClusters = 0;
     // 그림자 atlas의 목록 하나가 나눈 patch의 수 가운데 가장 큰 것이다.
     rocks::uint32 shadowPatches = 0;
 };
@@ -487,6 +505,11 @@ void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
                                        const PolyteSceneImages& flat,
                                        const PolyteSceneImages& displaced,
                                        const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
+// run.offsets에 맞는 구 object의 WPO를 끄는 거리(cm)다. 0이면 끄지 않는다.
+double PolyteSceneOffsetDistance(PolyteSceneOffsets offsets, rocks::uint32 object) noexcept;
+// WPO가 꺼진 구만 고정 기능으로 그렸는지와, WPO가 그림을 바꿨는지를 본다(Polyte 5.7.4절).
+void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneImages& mixed,
+                             const PolyteSceneImages& stopped, PolyteSceneCheck check) noexcept;
 // 머티리얼의 변위 값을 run에 맞춘다(fadesDisplacement). 밀기만 하는 머티리얼이면 displacesOnly가
 // 참이다.
 void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,

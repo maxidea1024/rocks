@@ -18,11 +18,12 @@ struct PolyteDrawCluster {
 };
 
 // 섹션 상태 표의 값을 이 cluster에 맞춘다. clusterFlags는 PolyteDrawCluster.flags다. 그림자를 그릴 때는 그림자를 끈 섹션이
-// 숨긴 섹션과 같다. 변위가 모두 사라진 cluster의 변위 섹션은 보통 섹션과 같다(9.4.2절).
+// 숨긴 섹션과 같다. PolyteDrawsFlat이 선 cluster의 변위 섹션과 WPO 섹션은 보통 섹션과 같다(5.7.4절, 9.4.2절).
 uint PolyteDrawnSectionState(uint state, uint clusterFlags) {
     const bool noShadow = (clusterFlags & PolyteDrawsShadow) != 0u && (state & PolyteSectionNoShadow) != 0u;
-    const bool flat = (clusterFlags & PolyteDrawsFlat) != 0u && (state & PolyteSectionDisplaced) != 0u;
-    const uint drawn = flat ? state & ~(PolyteSectionDisplaced | PolyteSectionMaterialRaster) : state;
+    const uint moves = PolyteSectionDisplaced | PolyteSectionOffsets;
+    const bool flat = (clusterFlags & PolyteDrawsFlat) != 0u && (state & moves) != 0u;
+    const uint drawn = flat ? state & ~(moves | PolyteSectionMaterialRaster) : state;
     return noShadow ? drawn | PolyteSectionHidden : drawn;
 }
 

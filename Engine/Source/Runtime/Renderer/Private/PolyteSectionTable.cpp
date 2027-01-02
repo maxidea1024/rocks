@@ -50,6 +50,13 @@ bool OnlyDisplaces(const RenderMaterial* material) noexcept {
            !material->traits.usesOpacityMask;
 }
 
+// 깊이를 머티리얼이 정하는 까닭이 거리로 꺼지는 WPO뿐이다(5.7.4절).
+bool OnlyOffsets(const RenderMaterial* material) noexcept {
+    return material != nullptr && material->traits.usesWpo &&
+           !material->traits.alwaysEvaluatesWpo && !material->traits.usesDisplacement &&
+           !material->traits.usesOpacityMask && !material->traits.usesPdo;
+}
+
 // 변위의 길이가 0이라 어느 view에서도 밀지 않는 머티리얼이다. 보통 섹션으로 적는다(9.4.2절).
 bool NeverMoves(const RenderMaterial* material) noexcept {
     return OnlyDisplaces(material) &&
@@ -327,7 +334,10 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
                                           : 0u;
         } else if (item.pass == MeshPass::MaterialDepth &&
                    !DrawsFlatEverywhere(materials.Find(item.material))) {
-            scratch_[item.section] |= polyte_layout::PolyteSectionMaterialRaster;
+            scratch_[item.section] |=
+                polyte_layout::PolyteSectionMaterialRaster |
+                (OnlyOffsets(materials.Find(item.material)) ? polyte_layout::PolyteSectionOffsets
+                                                            : 0u);
         }
     }
 

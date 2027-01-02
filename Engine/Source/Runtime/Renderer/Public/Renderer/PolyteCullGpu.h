@@ -53,10 +53,10 @@ struct PolyteCullInputs {
     // null이 아니면 candidates와 previousHzb 대신 이것을 본다. views는 맵과 mip의 짝이다
     // (PolyteVirtualShadowView.h). OpenVirtualShadows가 성공했어야 한다.
     const PolyteVirtualShadowInputs* virtualShadows = nullptr;
-    // 섹션 상태 표다(PolyteSectionTable). null이 아니면 변위가 모두 사라진 cluster에
-    // PolyteDrawsFlat을 단다(Docs/Design/Polyte 9.4.2절). 고정 기능 래스터가 그 cluster를 그리는
-    // view만 준다.
-    GraphBufferView displacedSections;
+    // 섹션 상태 표다(PolyteSectionTable). null이 아니면 변위가 모두 사라지고 WPO가 꺼진 cluster에
+    // PolyteDrawsFlat을 단다(Docs/Design/Polyte 5.7.4절, 9.4.2절). 고정 기능 래스터가 그 cluster를
+    // 그리는 view만 준다.
+    GraphBufferView sections;
 };
 
 // culling의 결과다. 만든 그래프에서만 쓴다. 배치는 Shared/PolyteCullLayout.h다.

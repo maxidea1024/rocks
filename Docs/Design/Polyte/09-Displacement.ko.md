@@ -151,13 +151,13 @@ UE는 작은 삼각형을 compute로 래스터하지만 Rocks는 하드웨어로
 
 fade가 끝난 거리의 표면은 밀리지 않고 나눌 것도 없다. 그런데도 나누는 길로 보내면 삼각형마다 patch 하나를 쓴다. 먼 지형은 삼각형이 많으므로 이것만으로 목록이 찬다. 그래서 **모든 변위 섹션이 fade 거리 밖에 있는 cluster는 보통 래스터로 그린다**(PYD98). UE의 `bFallbackRaster`와 같다(`NS/NaniteCullingCommon.ush`).
 
-- culling(`PolyteClusterCull.rsf`)이 cluster마다 정하고, 보이는 목록의 행에 `PolyteDrawsFlat`(24번 bit)을 켠다. 소프트웨어나 하드웨어 고르기(5.5절)도 보통 cluster와 같다.
+- culling(`PolyteClusterCull.rsf`)이 cluster마다 정하고, 보이는 목록의 행에 `PolyteDrawsFlat`(24번 bit)을 켠다. WPO가 꺼진 cluster도 같은 bit를 쓴다(5.7.4절). 소프트웨어나 하드웨어 고르기(5.5절)도 보통 cluster와 같다.
 - 셰이더는 섹션 상태를 늘 cluster의 bit와 함께 읽는다(`PolyteDrawnSectionState`). bit가 서 있으면 변위 섹션의 `PolyteSectionDisplaced`와 `PolyteSectionMaterialRaster`를 끈다. 고정 기능 칸, 머티리얼 목록, patch가 모두 이 판정을 쓰므로 한 삼각형을 두 번 그리거나 빠뜨리지 않는다.
 - 거리는 cluster 상자(9.5절의 여유를 더한 것)에서 가장 가까운 view 깊이다. 나누는 셰이더가 factor 1과 변위 0을 얻는 조건보다 조금 더 멀어야 한다(1/1024). 그래서 이웃 cluster가 나누는 길에 남아도 맞닿은 변은 밀리거나 나뉘지 않는다.
 - 섹션마다의 깊이는 섹션 상태 표의 셋째 값 word에 있다(`PolyteFlatDepthOf`): 최대 변위 ÷ `fadeEndSizePixels`, 곧 화면에서 1 cm가 거리 1 cm에 픽셀 하나인 view의 깊이다. 셰이더가 view의 픽셀 수와 인스턴스 배율을 곱한다. 그래서 view가 달라도 표는 하나다.
 - 0이면 어디서도 평평하게 그리지 않는다. fade를 끈 머티리얼이 그렇다.
 - 음수면 그림자에서만 평평하게 그리지 않는다. 그림자의 변위는 0이 아니라 가장 작은 값으로 간다(9.2절). 가장 작은 값이 0이 아니면 그림자의 표면은 멀어도 밀려 있다.
-- WPO나 opacity mask를 함께 쓰는 머티리얼은 지금처럼 나누는 길로 그린다. 변위가 없어도 머티리얼 셰이더가 정점이나 픽셀을 정하는데, 그 길의 셰이더는 patch를 읽는다. UE는 이때 변위 없는 머티리얼 래스터 bin으로 보낸다.
+- WPO나 opacity mask를 함께 쓰는 머티리얼은 WPO가 꺼져 있어도 지금처럼 나누는 길로 그린다. 변위가 없어도 머티리얼 셰이더가 정점이나 픽셀을 정하는데, 그 길의 셰이더는 patch를 읽는다. UE는 이때 변위 없는 머티리얼 래스터 bin으로 보낸다.
 - `render.polyte.tessellation`을 끄면 밀기만 하는 머티리얼의 섹션은 표에 보통 섹션으로 적는다(`PolyteSectionTable::Update`). 전에는 변위만 0으로 하고 나누는 길로 그려, 삼각형마다 patch 하나를 써서 꺼도 목록이 찼다. UE도 이 설정이면 `bDisplacement`를 끄고 보통 래스터로 그린다(`NaniteCullRaster.cpp`). WPO나 마스크를 함께 쓰는 머티리얼은 여전히 factor 1로 나누는 길을 지난다.
 - voxel cluster는 밀지 않으므로 이 판정을 하지 않는다(10.6.4절).
 - Radia 카드는 변위를 그리지 않으므로 표를 주지 않는다.

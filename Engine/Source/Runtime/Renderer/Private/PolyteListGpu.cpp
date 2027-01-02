@@ -89,8 +89,8 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     cull.views = inputs.views;
     cull.virtualShadows = inputs.virtualShadows;
     // 모든 bin을 칸으로 그리는 목록(Radia 카드)은 밀지 않고, 고정 기능으로 그리는 것도 없다.
-    if (!inputs.displaced.IsEmpty() && !inputs.everyBin) {
-        cull.displacedSections = inputs.sections;
+    if (!inputs.everyBin) {
+        cull.sections = inputs.sections;
     }
 
     const auto culled = culling_.AddMain(frame, settings, cull);

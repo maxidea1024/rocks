@@ -385,7 +385,7 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
         lists_.skin = empty.Value();
     }
 
-    lists_.sections = inputs.displacedSections;
+    lists_.sections = inputs.sections;
     lists_.findsFlat = !lists_.sections.IsNull();
     if (!lists_.findsFlat) {
         const uint32 noSection = 0;

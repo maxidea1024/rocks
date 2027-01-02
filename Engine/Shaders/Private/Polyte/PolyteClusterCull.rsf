@@ -132,11 +132,43 @@ PolyteSkinnedBox PolyteClusterBox(uint row, PolyteAttachment attachment, uint pa
     return box;
 }
 
-// 섹션의 변위가 사라지는 깊이다(PolyteSectionFlatDepthWord). 변위가 없는 섹션은 늘 평평하므로 0보다 조금 크다. 평평하게 그릴
-// 수 없으면 0이다.
-float PolyteSectionFlatDepth(uint start, uint section, bool isShadow) {
-    float depth = 1.0e-20;
-    if ((polyteSections[start - 1u + section] & PolyteSectionDisplaced) != 0u) {
+// 이 view에서 인스턴스의 WPO가 꺼져 있는가다(5.7.4절). 머티리얼의 정점 셰이더(GpuSceneEvaluatesWorldOffset)가 끄는
+// 조건보다 좁다. 그래서 참이면 머티리얼로 그려도 정점이 움직이지 않는다.
+bool PolyteOffsetStops(uint row, uint view, HzbObject object, HzbCamera camera) {
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    const float disableDistanceSquared = polyteScene[base + GpuSceneWorldOffsetFloat4].y;
+    const uint flags = (uint)polyteScene[base + GpuSceneCurrentPositionFloat4].w;
+#if POLYTE_VIRTUAL_SHADOWS
+    const float range =
+        LoadVirtualShadowMapFloat(LoadPolyteShadowView(view).map, VirtualShadowMapWorldOffsetRange);
+    const bool stops = WorldOffsetStopsInRange(disableDistanceSquared, range);
+#else
+    // 그림자의 거리 카메라는 여럿일 수 있다. 어느 것으로 재도 꺼져야 한다.
+    const uint viewBase = view * PolyteViewFloat4Count;
+    const uint cameraCount = (uint)polyteViews[viewBase + PolyteViewMips].z;
+    bool stops = disableDistanceSquared > 0.0 && cameraCount != 0u;
+    [branch] if (stops) {
+        const float4 homogeneous = float4(polyteScene[base + GpuSceneBoundsCenterFloat4].xyz, 1.0);
+        const float3 relative = float3(dot(homogeneous, object.column0), dot(homogeneous, object.column1),
+                                       dot(homogeneous, object.column2));
+        const float3 center = (object.positionHigh - camera.positionHigh) + (relative - camera.positionLow);
+        // 반올림으로 정점 셰이더와 답이 갈리지 않을 만큼 더 멀어야 한다.
+        const float limit = disableDistanceSquared * (1.0 + 1.0 / 512.0);
+        for (uint index = 0u; index < cameraCount; ++index) {
+            const float3 offset = center - polyteViews[viewBase + PolyteViewCullCameras + index].xyz;
+            stops = stops && dot(offset, offset) > limit;
+        }
+    }
+#endif
+    return stops || (flags & GpuSceneInstanceFlagWorldOffsetOff) != 0u;
+}
+
+// 섹션의 변위가 사라지는 깊이다(PolyteSectionFlatDepthWord). 제자리에 있는 섹션은 늘 평평하므로 0보다 조금 크다. 평평하게 그릴
+// 수 없으면 0이다. offsetStops는 PolyteOffsetStops다.
+float PolyteSectionFlatDepth(uint start, uint section, bool isShadow, bool offsetStops) {
+    const uint state = polyteSections[start - 1u + section];
+    float depth = (state & PolyteSectionOffsets) == 0u || offsetStops ? 1.0e-20 : 0.0;
+    if ((state & PolyteSectionDisplaced) != 0u) {
         depth = asfloat(
             polyteSections[start - 1u - PolyteSectionValueWords * (section + 1u) + PolyteSectionFlatDepthWord]);
         depth = isShadow ? max(depth, 0.0) : abs(depth);
@@ -145,17 +177,22 @@ float PolyteSectionFlatDepth(uint start, uint section, bool isShadow) {
     return depth;
 }
 
-// cluster의 모든 섹션이 변위가 사라진 거리에 있는가다(9.4.2절). 나누는 셰이더(PolyteTessellate.rsf)가 factor 1과 변위 0을 얻는
-// 조건보다 좁다. box는 이번 pose의 상자다.
+// cluster의 모든 섹션이 제자리에 있는가다: 변위가 사라진 거리에 있고(9.4.2절) WPO가 꺼져 있다(5.7.4절). 변위의 거리는 나누는
+// 셰이더(PolyteTessellate.rsf)가 factor 1과 변위 0을 얻는 조건보다 좁다. box는 이번 pose의 상자다.
 bool IsPolyteClusterFlat(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera, PolyteCullBend bend,
                          PolyteSkinnedBox box, float largestAxis) {
     const uint row = item.row & PolyteRowMask;
     const uint base = row * GpuSceneInstanceFloat4Count;
     const uint start = (uint)polyteScene[base + GpuSceneWorldOffsetFloat4].w;
+    const bool findsFlat = PolyteCull.polyteShadowPool.w != 0u && start != 0u;
+    bool offsetStops = false;
+    [branch] if (findsFlat) {
+        offsetStops = PolyteOffsetStops(row, item.view, object, camera);
+    }
+
     bool flat = false;
-    // 여유가 없는 행은 변위도 없다(9.5절).
-    [branch] if (PolyteCull.polyteShadowPool.w != 0u && start != 0u &&
-                 polyteScene[base + GpuSceneBoundsPadFloat4].x > 0.0) {
+    // 여유가 없는 행은 변위가 없다(9.5절). 최대 변위를 정하지 않은 WPO도 여유가 없으므로 따로 본다.
+    [branch] if (findsFlat && (offsetStops || polyteScene[base + GpuSceneBoundsPadFloat4].x > 0.0)) {
         float3 center = box.center;
         float3 extent = box.extent;
         PadPolyteBox(row, object, bend, center, extent);
@@ -180,8 +217,8 @@ bool IsPolyteClusterFlat(PolyteItem item, PolyteView view, HzbObject object, Hzb
         flat = cluster.brickCount == 0u;
         const uint ranges = flat ? PolyteSectionRangeCount(cluster) : 0u;
         [loop] for (uint range = 0u; range < ranges && flat; ++range) {
-            const float depth =
-                PolyteSectionFlatDepth(start, LoadPolyteRangeSection(polytePages, cluster, range), isShadow);
+            const float depth = PolyteSectionFlatDepth(start, LoadPolyteRangeSection(polytePages, cluster, range),
+                                                       isShadow, offsetStops);
             flat = depth > 0.0 && reach > depth * pixels * largestAxis;
         }
     }

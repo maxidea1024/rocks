@@ -203,7 +203,21 @@ view의 bin 가운데 머티리얼 래스터가 필요한 것이 있을 때만, 
 
 WPO가 켜진 인스턴스의 상자는 컴포넌트가 정한 최대 변위만큼 넓혀 시험한다. 최대 변위가 없으면 "늘 보임"이라 화면 밖과 가림을 시험하지 않는다. 보통 메시의 가림(Renderer 53.5절)과 같은 규칙이고 GPU Scene의 같은 값을 읽는다.
 
-멀리 있어 WPO가 꺼진 인스턴스와 먼 Masked는 고정 기능으로 바꿔 그리면 빠르다(UE `WorldPositionOffsetDisableDistance`, `NanitePixelProgrammableDistance`). 그림이 같은 것은 WPO 쪽뿐이고 둘 다 최적화라 나중에 한다.
+멀리 있어 WPO가 꺼진 인스턴스는 고정 기능으로 그린다(5.7.4절). 먼 Masked를 고정 기능으로 바꾸는 것(UE `NanitePixelProgrammableDistance`)은 그림이 달라지므로 하지 않는다.
+
+### 5.7.4 WPO가 꺼진 인스턴스
+
+인스턴스의 `worldPositionOffsetDisableDistance` 밖에서는 머티리얼의 정점 셰이더가 정점을 옮기지 않는다. 그래도 머티리얼 래스터로 그리면 작은 삼각형까지 하드웨어로 간다. 나무와 풀이 많은 장면에서는 대부분의 나무가 이 거리 밖에 있다. 그래서 **WPO가 꺼진 인스턴스의 cluster는 고정 기능으로 그린다**(PYD100). 소프트웨어 래스터를 쓸 수 있고 머티리얼 목록에도 들지 않는다. UE의 `bFallbackRaster`와 같다(`NS/NaniteCullingCommon.ush`).
+
+- 대상은 머티리얼이 깊이를 정하는 까닭이 WPO뿐인 섹션이다. 섹션 상태 표가 `PolyteSectionOffsets`로 적는다. 늘 평가하는 WPO(`alwaysEvaluatesWpo`)는 꺼지지 않는다. 변위, opacity mask, pixel depth offset을 함께 쓰면 WPO가 꺼져도 머티리얼이 깊이를 정하므로 지금처럼 머티리얼로 그린다.
+- culling(`PolyteClusterCull.rsf`의 `PolyteOffsetStops`)이 view마다 정하고, 보이는 목록의 행에 `PolyteDrawsFlat`을 켠다. 변위가 사라진 cluster(9.4.2절)와 같은 bit다. cluster의 섹션이 모두 제자리에 있어야 켠다.
+- 꺼졌는가의 판정은 머티리얼의 정점 셰이더(`GpuSceneEvaluatesWorldOffset`)보다 좁다. 카메라에서 상자 중심까지의 거리²가 끄는 거리²보다 1/512 이상 커야 한다. 경계에 있는 인스턴스는 머티리얼로 그리는데, 정점이 움직이지 않으므로 그림은 같다.
+- 그림자 view는 화면의 카메라로 잰다(`PolyteViewCullCameras`). 카메라가 여럿이면 어느 것으로 재도 꺼져야 한다. 거리를 재는 카메라가 없는 view는 거리로 끄지 않는다.
+- 가상 그림자는 맵마다의 범위(`VirtualShadowMapWorldOffsetRange`)로 정한다. 정점 셰이더와 같은 함수(`WorldOffsetStopsInRange`)를 쓴다.
+- 인스턴스가 WPO를 끈 것(`evaluateWorldPositionOffset`이 거짓)도 같다.
+- voxel cluster는 처음부터 고정 기능으로 그리므로 이 판정을 하지 않는다(10.6.4절).
+- 셰이딩과 velocity는 그대로 머티리얼 셰이더가 한다. 꺼진 WPO는 거기서도 0이다.
+- Radia 카드는 표를 주지 않는다.
 
 ## 5.8 깊이만 그리는 view
 

@@ -310,7 +310,8 @@ uint32 PixelsWritten(const Array<uint8>& image, usize pixels) noexcept {
 bool HasStillOffsets(const PolyteSceneRun& run) noexcept {
     return run.scene == PolyteSceneCase::Shadowed || run.scene == PolyteSceneCase::Editor ||
            run.scene == PolyteSceneCase::Cards ||
-           (run.scene == PolyteSceneCase::Still && PolyteSceneIsDisplaced(run.meshes));
+           (run.scene == PolyteSceneCase::Still &&
+            (PolyteSceneIsDisplaced(run.meshes) || run.offsets != PolyteSceneOffsets::None));
 }
 
 Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
@@ -591,6 +592,12 @@ render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, uint32 phase,
     view.renderPath = render::RenderPath::Deferred;
     view.realtimeUpdate = true;
     view.time = SceneFrameTime * static_cast<float>(phase + 1);
+    if (run.offsets != PolyteSceneOffsets::None) {
+        // WPO가 시간에 비례하므로 구가 눈에 띄게 옮겨진다. 잘못 고른 cluster는 제자리에 남는다.
+        constexpr float OffsetTime = 2.0f;
+        view.time += OffsetTime;
+    }
+
     view.realTime = view.time;
     view.deltaTime = SceneFrameTime;
     view.realDeltaTime = SceneFrameTime;
@@ -1311,6 +1318,51 @@ void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
         check(flat.shadowPatches < displaced.shadowPatches,
               "scene PY shadows are not split without tessellation");
     }
+}
+
+double PolyteSceneOffsetDistance(PolyteSceneOffsets offsets, uint32 object) noexcept {
+    // 카메라에서 두 구까지는 350 cm쯤이다.
+    constexpr double Stops = 200.0;
+    constexpr double Keeps = 600.0;
+    if (object >= PolyteSceneObjects) {
+        return 0.0;
+    }
+
+    switch (offsets) {
+    case PolyteSceneOffsets::Mixed:
+        return object == 0 ? Stops : Keeps;
+    case PolyteSceneOffsets::Stopped:
+        return Stops;
+    case PolyteSceneOffsets::None:
+    case PolyteSceneOffsets::Moving:
+        break;
+    }
+
+    return 0.0;
+}
+
+void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneImages& mixed,
+                             const PolyteSceneImages& stopped, PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(moving, pixels) || !HasSize(stopped, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    uint32 different = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        different += IsCovered(moving, pixel) != IsCovered(stopped, pixel) ? 1u : 0u;
+    }
+
+    printf("    scene PY offsets: %u material clusters moving, %u mixed, %u stopped; %u pixels "
+           "covered by one only\n",
+           moving.materialClusters, mixed.materialClusters, stopped.materialClusters, different);
+    check(different > pixels / 100, "scene PY the world position offset moves the surfaces");
+    check(stopped.materialClusters == 0,
+          "scene PY surfaces whose offset stopped are drawn without their material");
+    check(mixed.materialClusters != 0 && mixed.materialClusters < moving.materialClusters,
+          "scene PY only the surfaces whose offset stopped leave the material raster");
 }
 
 void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,

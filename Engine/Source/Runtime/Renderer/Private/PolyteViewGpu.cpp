@@ -120,8 +120,9 @@ Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
     cull.candidates = inputs.candidates;
     cull.views = Span<const PolyteCullView>(&view, 1);
     cull.previousHzb = inputs.previousHzb;
-    if (inputs.materialRaster.add != nullptr && !inputs.displaced.IsEmpty()) {
-        cull.displacedSections = inputs.sections;
+    // 머티리얼이 래스터하는 섹션이 없으면 고를 것도 없다.
+    if (inputs.materialRaster.add != nullptr) {
+        cull.sections = inputs.sections;
     }
 
     auto culled = culling_.AddMain(frame, settings, cull);

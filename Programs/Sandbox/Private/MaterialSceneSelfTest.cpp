@@ -479,6 +479,8 @@ enum class TestMaterial : uint8 {
     PolyteDisplaced,
     PolyteDisplacedTexture,
     PolyteDisplacedOnly,
+    // 같은 장면의 WPO만 쓰는 표면이다(Docs/Design/Polyte 5.7.4절).
+    PolyteOffsetOnly,
     // 장면 VS(가상 그림자 — Docs/Design/VirtualShadows 8.9절)의 뷰 공간으로 미는 물체다.
     ViewOffset,
     // 장면 CP(custom primitive data — 58.9절)의 값을 읽는 표면, 같은 값의 상수 표면, 값을 읽는
@@ -664,6 +666,7 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PolyteDisplaced",
     "/Game/Materials/M_PolyteDisplacedTexture",
     "/Game/Materials/M_PolyteDisplacedOnly",
+    "/Game/Materials/M_PolyteOffsetOnly",
     "/Game/Materials/M_ViewOffset",
     "/Game/Materials/M_PrimitiveData",
     "/Game/Materials/M_PrimitiveDataReference",
@@ -712,8 +715,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f},   {0.1f, 0.5f, 0.2f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f},   {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1919,10 +1922,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
           specularProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 161, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 162, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -14344,8 +14348,14 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
             sectionMaterials[index][section] =
-                PolyteSceneMaterial(run.scene, run.meshes, run.displacesOnly, index, section);
+                run.offsets != PolyteSceneOffsets::None && index < PolyteSceneObjects &&
+                        section == 0
+                    ? MaterialIdOf(TestMaterial::PolyteOffsetOnly)
+                    : PolyteSceneMaterial(run.scene, run.meshes, run.displacesOnly, index, section);
         }
+
+        instance.desc.worldPositionOffsetDisableDistance =
+            PolyteSceneOffsetDistance(run.offsets, index);
 
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(
             sectionMaterials[index], PolyteTestShape::SectionCount);
@@ -14469,6 +14479,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 images.voxelClusters = statistics.culling.voxelClusters;
                 images.patches = statistics.culling.patches;
                 images.microTriangles = statistics.culling.microTriangles;
+                images.materialClusters = statistics.culling.materialClusters;
                 const render::RenderViewResult& drawn = renderer.Views()[0];
                 const uint32 binCount = PolyteSceneBinCount(run);
                 Check(drawn.polyte.candidates.Size() == (polyte ? drawnCount : 0u) &&
@@ -14721,6 +14732,37 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                 }
 
                 Check(mixed, "scene PY the displacement fades out inside the sphere");
+            }
+        }
+
+        const bool comparesOffsets = kind == PolyteSceneMeshKind::Static && !run.groups &&
+                                     !run.streamed && run.raster == PolyteSceneRaster::Auto &&
+                                     comparesFaded;
+        if (drawn && !skipped && comparesOffsets) {
+            constexpr PolyteSceneOffsets Offsets[] = {
+                PolyteSceneOffsets::Moving, PolyteSceneOffsets::Mixed, PolyteSceneOffsets::Stopped};
+            PolyteSceneImages images[] = {PolyteSceneImages(allocator),
+                                          PolyteSceneImages(allocator),
+                                          PolyteSceneImages(allocator)};
+            bool complete = true;
+            for (usize index = 0; complete && index < sizeof(Offsets) / sizeof(Offsets[0]);
+                 ++index) {
+                PolyteSceneRun offsetRun = run;
+                offsetRun.offsets = Offsets[index];
+                PolyteSceneImages expected(allocator);
+                complete = DrawPolyteScene(device, allocator, handles, engineShaders,
+                                           projectShaders, slots, content, meshes, offsetRun, false,
+                                           true, removals, expected, skipped) &&
+                           DrawPolyteScene(device, allocator, handles, engineShaders,
+                                           projectShaders, slots, content, meshes, offsetRun, true,
+                                           true, removals, images[index], skipped);
+                if (complete) {
+                    CheckPolyteScene(images[index], expected, offsetRun, &Check);
+                }
+            }
+
+            if (complete) {
+                CheckPolyteSceneOffsets(images[0], images[1], images[2], &Check);
             }
         }
 

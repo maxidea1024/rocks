@@ -113,7 +113,8 @@ TEST(PolyteSectionTable_StatesFollowTheMaterials) {
         {PolyteSceneBench::MaskedAnimatedId,
          polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionPixelAnimation,
          true},
-        {PolyteSceneBench::WorldOffsetId, polyte_layout::PolyteSectionMaterialRaster, true},
+        {PolyteSceneBench::WorldOffsetId,
+         polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionOffsets, true},
         {PolyteSceneBench::ResponsiveId, 0, true},
         {PolyteSceneBench::DisplacedId,
          polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionDisplaced, true}};
@@ -249,6 +250,50 @@ TEST(PolyteSectionTable_FollowsTheTessellationSetting) {
     bench.polyte.SetSettings(settings);
     REQUIRE(bench.Apply());
     CHECK(raster(0) == Raster && raster(1) == Raster && raster(2) == 0u);
+}
+
+// WPO가 꺼지면 고정 기능으로 그려도 되는 것은, 머티리얼이 래스터하는 까닭이 WPO뿐일 때다. 늘
+// 평가하는 WPO는 꺼지지 않고, 변위·마스크·PDO는 WPO가 꺼져도 머티리얼이 깊이를 정한다.
+TEST(PolyteSectionTable_MarksSectionsThatOnlyOffset) {
+    using Options = renderer_test::TestMaterialOptions;
+    struct Case {
+        bool usesWpo;
+        bool always;
+        bool displaces;
+        bool masks;
+        bool usesPdo;
+        bool expected;
+    };
+
+    const Case cases[] = {
+        {true, false, false, false, false, true},  {true, true, false, false, false, false},
+        {true, false, true, false, false, false},  {true, false, false, true, false, false},
+        {true, false, false, false, true, false},  {false, false, false, true, false, false},
+        {false, false, false, false, true, false}, {false, false, true, false, false, false}};
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
+    PolyteSectionTable& sections = *bench.Sections();
+    uint32 index = 0;
+    for (const Case& value : cases) {
+        const RenderMaterialId id{SlotHandle{30 + index, 1}};
+        ++index;
+        REQUIRE(bench.AddMaterial(id, [&value](Options& options) {
+            options.usesWpo = value.usesWpo;
+            options.alwaysEvaluatesWpo = value.always;
+            options.usesDisplacement = value.displaces;
+            options.displacement.magnitude = value.displaces ? 8.0f : 0.0f;
+            options.blendMode = value.masks ? BlendMode::Masked : BlendMode::Opaque;
+            options.usesOpacityMask = value.masks;
+            options.usesPdo = value.usesPdo;
+        }));
+        REQUIRE(bench.Assign(0, id));
+        const uint32 state = sections.States()[sections.StartOf(0) - 1u];
+        CHECK((state & polyte_layout::PolyteSectionMaterialRaster) != 0);
+        CHECK(((state & polyte_layout::PolyteSectionOffsets) != 0) == value.expected);
+    }
+
+    REQUIRE(bench.Assign(0, DrawMaterialId));
+    CHECK((sections.States()[sections.StartOf(0) - 1u] & polyte_layout::PolyteSectionOffsets) == 0);
 }
 
 // 숨긴 섹션과 외곽선에서 뺀 섹션은 줄의 bit로 남는다(Docs/Design/Renderer 49.10절). 숨긴 섹션은
