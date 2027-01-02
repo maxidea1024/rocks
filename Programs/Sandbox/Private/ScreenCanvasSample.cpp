@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <Font/EngineFontAssets.h>
 #include <ScreenCanvas/ScreenCanvas.h>
 #include <ScreenCanvas/ScreenCanvasSubsystem.h>
 #include <World/Actor.generated.h>
@@ -78,6 +79,7 @@ void ScreenCanvasSample::DrawScreen(ScreenCanvas& canvas) noexcept {
     DrawTracking(canvas);
     DrawWords(canvas);
     DrawShapes(canvas);
+    DrawBlends(canvas);
     DrawImages(canvas);
 }
 
@@ -141,6 +143,12 @@ void ScreenCanvasSample::DrawWords(ScreenCanvas& canvas) const noexcept {
     canvas.DrawBox(RectAt(below, Vec2(WrapWidth, canvas.MeasureText(Long, wrapped).y)),
                    LinearColor::White(), 1.0f, 4.0f);
     canvas.DrawText(Long, below, wrapped);
+
+    // 거리장으로 미리 구운 글꼴이다. 크게 그려도 가장자리가 또렷해야 한다.
+    ScreenTextOptions baked{.scale = 3.0f, .color = Yellow, .shadow = true};
+    baked.font.font = {EngineTextFontId.value};
+    baked.font.outline.size = 2.0f;
+    canvas.DrawText("Prebaked", Vec2(Margin, Margin + 190.0f), baked);
 }
 
 void ScreenCanvasSample::DrawShapes(ScreenCanvas& canvas) const noexcept {
@@ -162,6 +170,32 @@ void ScreenCanvasSample::DrawShapes(ScreenCanvas& canvas) const noexcept {
     const auto clip = canvas.Clip(RectAt(middle - Vec2(40, 40), Vec2(80, 40)));
     const auto turn = canvas.Transform({cosine, -sine, sine, cosine, middle.x, middle.y});
     canvas.FillRect(RectAt(Vec2(-28, -28), Vec2(56, 56)), Yellow);
+}
+
+void ScreenCanvasSample::DrawBlends(ScreenCanvas& canvas) const noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    constexpr float Side = 48.0f;
+    const Vec2 corner = canvas.Size() - Vec2(Margin + Side * ui::PaintBlendCount, Margin + Side);
+    // 꼭짓점의 색이 안에서 고르게 섞여야 한다.
+    const ScreenVertex gradient[] = {{.position = corner - Vec2(0, 20), .color = {1, 0, 0, 1}},
+                                     {.position = corner + Vec2(60, -100), .color = {0, 1, 0, 1}},
+                                     {.position = corner + Vec2(120, -20), .color = {0, 0, 1, 1}}};
+    canvas.FillTriangles(gradient);
+
+    // 위는 밝고 아래는 어두운 띠 위에 반투명한 초록을 섞는 방법마다 한 칸씩 칠한다: Translucent,
+    // Opaque, Additive, Modulate, AlphaComposite, AlphaHoldout. 단색이면 둘째와 다섯째는 첫째와
+    // 같고, 마지막은 어두워지기만 한다.
+    const Vec2 strip(Side * ui::PaintBlendCount, Side * 0.5f);
+    canvas.FillRect(RectAt(corner, strip), {0.8f, 0.6f, 0.4f, 1.0f});
+    canvas.FillRect(RectAt(corner + Vec2(0, strip.y), strip), {0.1f, 0.1f, 0.2f, 1.0f});
+    const LinearColor tint{Green.r, Green.g, Green.b, 0.6f};
+    for (uint32 index = 0; index < ui::PaintBlendCount; ++index) {
+        const Vec2 min = corner + Vec2(static_cast<float>(index) * Side + 6.0f, 6.0f);
+        const Vec2 max = min + Vec2(Side - 12.0f, Side - 12.0f);
+        const ScreenVertex cell[] = {{min, tint}, {{max.x, min.y}, tint}, {max, tint}, {min, tint},
+                                     {max, tint}, {{min.x, max.y}, tint}};
+        canvas.FillTriangles(cell, static_cast<ui::PaintBlend>(index));
+    }
 }
 
 void ScreenCanvasSample::DrawImages(ScreenCanvas& canvas) const noexcept {

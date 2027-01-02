@@ -10,8 +10,8 @@
 namespace sandbox {
 
 // 화면에 바로 그리기의 견본이다(`--screen-canvas` — Docs/Design/ScreenCanvas 9장). 기본 맵에서
-// 물체를 따라다니는 표시와 조준선, 글자, 도형, 그림, 자르기와 변환을 한 화면에 그린다. 그림은
-// TestContent 쿠킹이 있을 때만 보인다(`--sky hdri`).
+// 물체를 따라다니는 표시와 조준선, 글자, 도형, 섞는 방법, 그림, 자르기와 변환을 한 화면에 그린다.
+// 그림은 TestContent 쿠킹이 있을 때만 보인다(`--sky hdri`).
 //
 // 스레드: World의 게임 스레드 전용이다.
 class ScreenCanvasSample final : public rocks::Actor, private rocks::ScreenCanvasSource {
@@ -34,6 +34,7 @@ private:
     void DrawTracking(rocks::ScreenCanvas& canvas) const noexcept;
     void DrawWords(rocks::ScreenCanvas& canvas) const noexcept;
     void DrawShapes(rocks::ScreenCanvas& canvas) const noexcept;
+    void DrawBlends(rocks::ScreenCanvas& canvas) const noexcept;
     void DrawImages(rocks::ScreenCanvas& canvas) const noexcept;
 
     rocks::Vec3d center_{};
