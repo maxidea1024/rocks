@@ -37,7 +37,8 @@ class LargePredictedActor : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit LargePredictedActor(Allocator& allocator) noexcept : Actor(allocator) {
+    explicit LargePredictedActor(Allocator& allocator) noexcept
+        : Actor(allocator), bytes(allocator) {
         PrimaryReplication().filter = NetFilterKind::Always;
     }
 

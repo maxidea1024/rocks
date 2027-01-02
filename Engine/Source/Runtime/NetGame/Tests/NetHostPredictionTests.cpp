@@ -7,6 +7,7 @@
 #include <ReflectionTestFixtures/NetInputFixture.generated.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 #include <WorldTestFixtures/PredictedActorFixture.generated.h>
 
 // 두 엔진에서 클라이언트의 예측이 서버와 맞는지, 어긋나면 한 번에 고쳐지는지다(Docs/Design/

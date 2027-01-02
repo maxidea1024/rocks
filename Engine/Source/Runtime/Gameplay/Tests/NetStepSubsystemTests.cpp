@@ -489,6 +489,7 @@ TEST(NetStep_KnowsWhoMovesTheRoot) {
     Fixture fixture;
     const ObjectHandle actor = fixture.Spawn('A', false);
     const ObjectHandle part = fixture.AddPart(actor, 'b');
+    fixture.Tick(); // part가 시작해 스스로 등록한다
     const auto add = [&]() noexcept {
         auto added = fixture.world->With<StepActor>(actor, [&](StepActor& value) noexcept {
             value.movesRoot = true;
