@@ -1322,6 +1322,50 @@ TEST(UiFramework_EditableComboBoxRenamesWithConfirmAndEscape) {
     CHECK(adds == 1);
 }
 
+// Escape는 한 번에 하나만 한다: 선택 풀기, 처음 글로 되돌리기, 편집 끝내기(Cleared로 한 번 확정).
+// 그다음 Escape는 바깥으로 간다.
+TEST(UiFramework_EditableTextBoxEscapeEndsTheEditLast) {
+    uint32 commits = 0;
+    TextCommitReason last = TextCommitReason::Enter;
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto box = SharedPtr<EditableTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                   Platform{}, false);
+    REQUIRE(bench.shaper && box && box.Value()->Initialize("ab", TestFontSize));
+    EditableText& editor = box.Value()->Editor();
+    editor.SetRevertTextOnEscape(true);
+    editor.SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+        [&](StringView, TextCommitReason reason) noexcept {
+            ++commits;
+            last = reason;
+        }));
+    REQUIRE(bench.Make(box.Value()));
+    REQUIRE(bench.app.SetFocus(0, *box.Value()));
+    CHECK(editor.IsFocused());
+    REQUIRE(PressKey(bench, input::Key::End));
+    REQUIRE(TypeText(bench, "c"));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(PressKey(bench, input::Key::Left));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+
+    REQUIRE(PressKey(bench, input::Key::Escape));
+    CHECK(editor.GetText() == "abc" && editor.IsFocused() && commits == 0);
+    REQUIRE(PressKey(bench, input::Key::Escape));
+    CHECK(editor.GetText() == "ab" && editor.IsFocused() && commits == 0);
+    // 되돌린 글이 선택됐으면 그것부터 푼다.
+    for (uint32 press = 0; press < 2 && editor.IsFocused(); ++press) {
+        REQUIRE(PressKey(bench, input::Key::Escape));
+    }
+
+    CHECK(!editor.IsFocused() && commits == 1 && last == TextCommitReason::Cleared);
+    CHECK(bench.app.GetFocus(0).Get() == box.Value().Get());
+    REQUIRE(PressKey(bench, input::Key::Escape));
+    CHECK(commits == 1);
+    // 상자에 다시 초점을 주면 편집기가 받는다.
+    REQUIRE(bench.app.SetFocus(0, *box.Value()));
+    CHECK(editor.IsFocused());
+}
+
 // 제안 상자: 타자는 목록을 열고, ↓·↑는 고름과 상자 글자를 옮기며 끝 다음은 원문, Tab은 고르기만 →
 // 확정, Escape는 원문, 닫힌 팝업의 ↑는 이력 마지막, Enter는 지금 글자로 확정한다(한 번씩).
 TEST(UiFramework_SuggestionTextBoxKeyboard) {
