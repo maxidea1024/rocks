@@ -164,7 +164,8 @@ Array<uint8> CookGustPackage(Allocator& allocator, float instanceValue, bool wit
 
 // 컬렉션 패키지 둘과 시스템 둘을 로드 틀에 넣고 시작한다. collections면 World에
 // PlumeCollectionSubsystem을 넣는다.
-bool StartGust(CookLoadRig& rig, bool collections = true) noexcept {
+bool StartGust(CookLoadRig& rig, bool collections = true,
+               WorldKind kind = WorldKind::Game) noexcept {
     Array<uint8> gust(rig.allocator);
     Array<uint8> calm(rig.allocator);
     Array<uint8> plain = CookGustSystem(rig.allocator, PlainSystemLow, false, &gust, &calm);
@@ -183,7 +184,7 @@ bool StartGust(CookLoadRig& rig, bool collections = true) noexcept {
         rig.extraSubsystem = PlumeCollectionSubsystem::Type();
     }
 
-    return rig.StartAssets() && rig.StartWorld() && rig.Settle();
+    return rig.StartAssets() && rig.StartWorld(kind) && rig.Settle();
 }
 
 // 효과를 붙이고 로드가 끝날 때까지 돌린 뒤 frames 프레임 tick한다.
@@ -447,6 +448,56 @@ TEST(PlumeCollectionLoad_NoRefreshInGame) {
     CHECK(rig.manager->CompletedRefreshes() == 0);
     CHECK(Collections(rig).StoreOf(world.Value().Handle()) == before);
     CHECK(PublishedSpeed(rig, world.Value().Handle()) == 4.0f);
+}
+
+// 미리보기·편집 World에도 subsystem이 생긴다(PUD542). 값을 만들고 Set·Get하며 만든 값은 seed를
+// 따른다. 컬렉션을 읽는 효과가 없어도 된다.
+TEST(PlumeCollectionLoad_PreviewAndEditorWorlds) {
+    const WorldKind kinds[] = {WorldKind::Preview, WorldKind::Editor};
+    for (const WorldKind kind : kinds) {
+        CookLoadRig rig;
+        REQUIRE(StartGust(rig, true, kind));
+        auto world = Collections(rig).WorldValues(SystemCookId(GustLow));
+        REQUIRE(world);
+        CHECK(PublishedSpeed(rig, world.Value().Handle()) == GustInstanceValue);
+        REQUIRE(SetSpeed(rig, world.Value().Handle(), 4.0f));
+        SharedPtr<PlumeCollectionStore> store = Collections(rig).StoreOf(world.Value().Handle());
+        REQUIRE(static_cast<bool>(store));
+        auto read = store->GetFloat("Speed");
+        REQUIRE(read);
+        CHECK(read.Value() == 4.0f);
+        auto seeded = Collections(rig).CreateValues(SystemCookId(GustLow), SystemCookId(CalmLow));
+        REQUIRE(seeded);
+        CHECK(PublishedSpeed(rig, seeded.Value().Handle()) == CalmValue);
+    }
+}
+
+// 잘못된 요청: 인스턴스 자산을 컬렉션 자리에, 컬렉션을 seed 자리에 주면 그 오류와 Error이고 값이
+// 생기지 않는다. 실리지 않은 id는 관리자 오류다. 실패 뒤에도 바른 값은 된다.
+TEST(PlumeCollectionLoad_BadRequests) {
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    CookLoadRig rig;
+    REQUIRE(StartGust(rig));
+    CHECK(!Collections(rig).WorldValues(SystemCookId(CalmLow)));
+    CHECK(!Collections(rig).CreateValues(SystemCookId(GustLow), SystemCookId(GustLow)));
+    CHECK(!Collections(rig).WorldValues(SystemCookId(0x7bff)));
+    CHECK(!Collections(rig).InstanceValues(SystemCookId(GustLow)));
+    CHECK(logs.CountContaining(LogLevel::Error, "Plume {What} {Asset}") >= 4);
+    CHECK(static_cast<bool>(Collections(rig).WorldValues(SystemCookId(GustLow))));
+}
+
+// 컬렉션 subsystem이 없는 World: 컬렉션을 읽는 시스템의 효과는 Error 뒤 활성하지 않는다(PUD555 —
+// 조용한 0 금지).
+TEST(PlumeCollectionLoad_NoSubsystem) {
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    CookLoadRig rig;
+    REQUIRE(StartGust(rig, false));
+    CHECK(rig.world->GetSubsystem<PlumeCollectionSubsystem>() == nullptr);
+    const ObjectHandle component = SpawnGust(rig, PlainSystemLow);
+    CHECK(!rig.IsActive(component));
+    CHECK(logs.CountContaining(LogLevel::Error, "has no PlumeCollections subsystem") >= 1);
 }
 
 } // namespace rocks::plume_collection_load_test
