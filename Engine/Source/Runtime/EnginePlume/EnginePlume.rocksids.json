@@ -526,6 +526,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeCollectionSystem",
+      "id": "2360ce1c4d9644929550bb5f7b6cad68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeCollectionValues",
       "id": "56ae2a1f0a6c4ed39a10d6377cb4265b",
       "aliases": [],

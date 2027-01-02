@@ -75,11 +75,6 @@ Result<void> BorrowAsset(AssetManager& manager, const ObjectAccessContext& acces
 
 } // namespace
 
-PlumeCollectionValues::PlumeCollectionValues(Allocator&) noexcept {
-}
-
-PlumeCollectionValues::~PlumeCollectionValues() noexcept = default;
-
 PlumeCollectionSubsystem::PlumeCollectionSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), worldValues_(allocator), instanceValues_(allocator),
       created_(allocator), layouts_(allocator) {
@@ -334,6 +329,7 @@ Result<RootRef<PlumeCollectionValues>> PlumeCollectionSubsystem::MakeValues(Asse
                                                           values.collection_ = collection;
                                                           values.seed_ = seed;
                                                           values.world_ = world;
+                                                          values.allocator_ = &allocator_;
                                                       });
     if (!filled) {
         return Made::Failure(filled.Error());
