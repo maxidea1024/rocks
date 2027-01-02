@@ -45,10 +45,12 @@ constexpr TextLiteral FileSaveHeadingText = Loc("Shell.Menu.File.SaveHeading", "
 constexpr TextLiteral FileProjectHeadingText = Loc("Shell.Menu.File.ProjectHeading", "Project");
 constexpr TextLiteral EditHistoryHeadingText = Loc("Shell.Menu.Edit.HistoryHeading", "History");
 constexpr TextLiteral FileExitText = Loc("Shell.Menu.File.Exit", "Exit");
+constexpr TextLiteral FileExitHeadingText = Loc("Shell.Menu.File.ExitHeading", "Exit");
 constexpr TextLiteral FileExitToolTipText =
     Loc("Shell.Menu.File.ExitToolTip", "Closes Rocks Strata");
 constexpr TextLiteral HelpAboutToolTipText =
     Loc("Shell.Menu.Help.AboutToolTip", "Version and platform information");
+constexpr TextLiteral HelpApplicationText = Loc("Shell.Menu.Help.Application", "Application");
 constexpr TextLiteral HelpAboutText = Loc("Shell.Menu.Help.About", "About Rocks Strata");
 constexpr TextLiteral WindowSaveLayoutText = Loc("Shell.Menu.Window.SaveLayout", "Save Layout");
 constexpr TextLiteral WindowSaveLayoutToolTipText =
@@ -64,8 +66,6 @@ constexpr TextLiteral FileOpenProjectToolTipText =
     Loc("Shell.Menu.File.OpenProjectToolTip", "Opens a window to choose a project to open");
 constexpr TextLiteral FileRecentProjectsText =
     Loc("Shell.Menu.File.RecentProjects", "Recent Projects");
-constexpr TextLiteral FileNoRecentProjectsText =
-    Loc("Shell.Menu.File.NoRecentProjects", "No Recent Projects");
 
 // 프로젝트 창을 mode로 여는 메뉴 동작이다(늘 켜짐, 이미 열려 있으면 앞으로 가져온다).
 Delegate<void()> MakeOpenProjects(ProjectsWindow& window, ProjectsWindowMode mode) noexcept {
@@ -244,8 +244,15 @@ Result<void> ShellMenus::RegisterHome() noexcept {
 }
 
 Result<void> ShellMenus::RegisterExit(StringView menu) noexcept {
-    auto added = registry_.AddSection(
-        owner_, menu, {.name = ShellExitSection, .insert = {.position = MenuInsertPosition::Last}});
+    auto added = registry_.AddSection(owner_, menu,
+                                      {.name = ShellExitSection,
+                                       .heading = FileExitHeadingText,
+                                       .insert = {.position = MenuInsertPosition::Last}});
+    if (added) {
+        added = registry_.AddEntry(owner_, menu, ShellExitSection,
+                                   {.kind = MenuEntryKind::Separator, .name = "ExitSeparator"});
+    }
+
     if (added) {
         const ShellMenus* self = this;
         added = registry_.AddEntry(owner_, menu, ShellExitSection,
@@ -254,8 +261,7 @@ Result<void> ShellMenus::RegisterExit(StringView menu) noexcept {
                                     .label = FileExitText,
                                     .action = {.execute = Delegate<void()>::CreateLambda(
                                                    [self]() noexcept { self->RequestExit(); }),
-                                               .toolTip = FileExitToolTipText},
-                                    .shortcut = {.key = input::Key::F4, .alt = true}});
+                                               .toolTip = FileExitToolTipText}});
     }
 
     return added;
@@ -264,7 +270,7 @@ Result<void> ShellMenus::RegisterExit(StringView menu) noexcept {
 Result<void> ShellMenus::RegisterProjectEntries(StringView menu) noexcept {
     // File의 Project 묶음이다(UE File › New Project·Open Project·Recent Projects). 앞의 둘은
     // 프로젝트 창을 연다(30장 STD126 개정 17, 43.4.3절 8). Recent Projects는 열 때마다 채우는 하위
-    // 메뉴다: 최근 순 전부, 없는 경로·지금 프로젝트는 꺼진다. 비면 꺼진 한 줄이다.
+    // 메뉴다: 최근 순 전부, 없는 경로·지금 프로젝트는 꺼진다. 비면 하위 메뉴를 보이지 않는다.
     auto added = registry_.AddSection(
         owner_, menu, {.name = ShellFileProjectSection, .heading = FileProjectHeadingText});
     if (added) {
@@ -288,12 +294,16 @@ Result<void> ShellMenus::RegisterProjectEntries(StringView menu) noexcept {
                                            .toolTip = FileOpenProjectToolTipText}});
     }
 
+    const RecentProjects* recent = &recent_;
     if (added) {
-        added = registry_.AddEntry(owner_, menu, ShellFileProjectSection,
-                                   {.kind = MenuEntryKind::SubMenu,
-                                    .name = ShellRecentProjectsEntry,
-                                    .label = FileRecentProjectsText,
-                                    .subMenu = ShellRecentProjectsMenuName});
+        added = registry_.AddEntry(
+            owner_, menu, ShellFileProjectSection,
+            {.kind = MenuEntryKind::SubMenu,
+             .name = ShellRecentProjectsEntry,
+             .label = FileRecentProjectsText,
+             .subMenu = ShellRecentProjectsMenuName,
+             .isShown = Delegate<bool(const MenuFillContext&)>::CreateLambda(
+                 [recent](const MenuFillContext&) noexcept { return recent->Count() != 0; })});
     }
 
     return added;
@@ -309,13 +319,6 @@ Result<void> ShellMenus::RegisterRecentProjects() noexcept {
             {.menu = MenuDynamicFill::CreateLambda(
                  [projects, recent](ui::MenuBuilder& menu,
                                     const MenuFillContext&) noexcept -> Result<void> {
-                     if (recent->Count() == 0) {
-                         menu.AddEntry(FileNoRecentProjectsText,
-                                       {.canExecute = Delegate<bool()>::CreateLambda(
-                                            []() noexcept { return false; })});
-                         return Result<void>::Success();
-                     }
-
                      for (usize index = 0; index < recent->Count(); ++index) {
                          const StringView path = recent->At(index).path.View();
                          bool exists = false;
@@ -493,6 +496,13 @@ Result<void> ShellMenus::AddPanelSection(StringView menu, StringView section, Te
 
 Result<void> ShellMenus::RegisterHelp() noexcept {
     ShellAboutWindow* about = &about_;
+    if (auto added =
+            registry_.AddSection(owner_, ShellHelpMenuName,
+                                 {.name = ShellHelpAboutSection, .heading = HelpApplicationText});
+        !added) {
+        return added;
+    }
+
     return registry_.AddEntry(
         owner_, ShellHelpMenuName, ShellHelpAboutSection,
         {.kind = MenuEntryKind::Action,

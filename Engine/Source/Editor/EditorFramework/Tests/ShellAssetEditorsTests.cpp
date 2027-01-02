@@ -1664,7 +1664,7 @@ TEST(AssetEditorHost_FindInAssetBrowser) {
     REQUIRE(row != nullptr && row->ChildCount() == 2);
     CHECK(ui::StaticElementCast<ui::TextLabel>(row->ChildAt(0))->GetText() ==
           "Find in Asset Browser...");
-    CHECK(ui::StaticElementCast<ui::TextLabel>(row->ChildAt(1))->GetText() == "Ctrl+B");
+    CHECK(ui::StaticElementCast<ui::TextLabel>(row->ChildAt(1))->GetText() == "CTRL+B");
     row->Invoke();
     CHECK(bench.provider.shown.Size() == 3);
 

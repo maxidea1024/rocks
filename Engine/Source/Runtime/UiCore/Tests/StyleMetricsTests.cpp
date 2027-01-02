@@ -313,7 +313,12 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(core.Find<ColorPickerStyle>("ColorPicker")->recessedBackground.cornerRadii == Radii(9));
     CHECK(core.Find<EditableTextBoxStyle>("NormalEditableTextBox")->padding ==
           Vec4(10, 4.5f, 10, 5));
-    CHECK(core.Find<SearchBoxStyle>(SearchBoxStyleName)->textBox.normal.cornerRadii == Radii(6));
+    // 검색 상자는 반경 메트릭과 상관없이 늘 알약이다.
+    const EditableTextBoxStyle& search = core.Find<SearchBoxStyle>(SearchBoxStyleName)->textBox;
+    CHECK(search.normal.rounding == BrushRounding::HalfHeight &&
+          search.hovered.rounding == BrushRounding::HalfHeight &&
+          search.focused.rounding == BrushRounding::HalfHeight &&
+          search.readOnly.rounding == BrushRounding::HalfHeight);
     CHECK(core.Find<SearchBoxStyle>(SearchBoxStyleName)->imagePadding == Vec4(5, 0, 0, 0));
     const SegmentedControlStyle* segmented =
         core.Find<SegmentedControlStyle>(SegmentedControlStyleName);

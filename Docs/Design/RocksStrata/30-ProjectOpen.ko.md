@@ -242,7 +242,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
        - 두 번 누르기와 Enter는 Open과 같다. 처음 고른 행은 첫 행이다(키보드만으로 열 수 있다).
        - 지금 연 프로젝트의 행은 "(open)" 표지가 붙고 Open이 꺼진다.
        - 엔진 전용 시작(프로젝트 인자 없음, 사람 실행)은 패널을 연다.
-       - File 메뉴: "Open Project..."(Browse와 같음)와 하위 메뉴 "Recent Projects"를 더한다. 하위 메뉴는 동적 묶음이다. 항목은 최근 순 전부이고, 없는 경로·지금 프로젝트는 꺼진다. 목록이 비면 꺼진 "No Recent Projects" 한 줄이다.
+       - File 메뉴: "Open Project..."(Browse와 같음)와 하위 메뉴 "Recent Projects"를 더한다. 하위 메뉴는 동적 묶음이다. 항목은 최근 순 전부이고, 없는 경로·지금 프로젝트는 꺼진다. 목록이 비면 하위 메뉴를 보이지 않는다(UE와 같음, 2027-01-03).
        - self-test: 임시 파일 저장소에 항목 셋(self-test 프로젝트, 없는 경로, 다른 있는 경로)을 넣고 패널 본체를 짓는다. 행 수, 흐린 행, 단추 켜짐, 메뉴 항목 켜짐을 본다. 패널 캡처는 `ProjectsPanel.ppm`이다. 다시 띄우기 자체는 시험하지 않는다(인자 짓기는 단위 시험, 실행은 완료 확인).
        - EditorFramework 비공개 의존에 `DesktopDialogs`를 더한다.
    - 구현 확인(개정 13) — 착수 확인과 달라진 점이다.

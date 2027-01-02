@@ -39,7 +39,7 @@ void AddPanelEntry(ui::MenuBuilder& menu, PanelRegistry& panels, usize index) no
                    }),
                    .isChecked = Delegate<bool()>::CreateLambda(
                        [registry, id]() noexcept { return registry->IsOpen(id); }),
-                   .check = ui::MenuCheckKind::Check,
+                   .check = ui::MenuCheckKind::Mark,
                    .icon = panels.IconAt(index),
                    .toolTip = panels.ToolTipAt(index).Clone()});
 }

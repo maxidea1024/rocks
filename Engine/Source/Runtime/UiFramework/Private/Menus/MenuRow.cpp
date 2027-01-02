@@ -14,6 +14,8 @@ constexpr float IconColumnExtra = 2.0f;
 constexpr float DescriptionGap = 2.0f;
 // 흐린 항목의 이름과 아이콘의 불투명도다. 꺼진 항목이 아니므로 읽을 수 있어야 한다.
 constexpr float DimmedOpacity = 0.45f;
+// 항목 아이콘의 불투명도다(UE SMenuEntryBlock이 UseSubduedForeground로 칠한다).
+constexpr float IconOpacity = 0.6f;
 
 } // namespace
 
@@ -28,9 +30,8 @@ MenuRow::MenuRow(Allocator& allocator, const SharedPtr<MenuContext>& context) no
     // 기본 메뉴 스타일 값은 늘 유효하다(IsValidStyle 실패는 호출자 스타일 오류뿐).
     (void)SetStyle(style.row);
     (void)SetContentPadding(style.rowPadding);
-    // 하위 메뉴는 오른쪽에 열고, 첫 항목이 이 항목과 같은 높이가 되게 패널 여백·외곽선만큼 올린다.
+    // 하위 메뉴는 오른쪽에, 패널의 위쪽을 이 항목의 위쪽에 맞춰 연다(UE MenuPlacement_MenuRight).
     SetPlacement(MenuPlacement::Right);
-    SetMenuOffset({0, -(style.panelPadding.y + style.outline.outlineWidth)});
 }
 
 Result<void> MenuRow::Construct(Args&& args) noexcept {
@@ -63,6 +64,7 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
     }
 
     check_ = args.check;
+    checkColumn_ = CheckSize();
     isChecked_ = Move(args.isChecked);
     execute_ = Move(args.execute);
     keepsMenuOpen_ = args.keepsMenuOpen;
@@ -195,17 +197,57 @@ bool MenuRow::HasBothColumns() const noexcept {
            !context_->Style().checksAtEnd;
 }
 
+Vec2 MenuRow::CheckSize() const noexcept {
+    const MenuStyle& style = context_->Style();
+    switch (check_) {
+    case MenuCheckKind::Check:
+        if (style.checkBox.mode != BrushMode::None) {
+            return {style.checkBoxSize + style.checkGap, style.checkBoxSize};
+        }
+
+        return {style.checkSize, style.checkSize};
+    case MenuCheckKind::Radio:
+        return {style.radioSize + style.checkGap, style.radioSize};
+    case MenuCheckKind::Mark:
+        return {style.checkSize, style.checkSize};
+    case MenuCheckKind::None:
+        break;
+    }
+
+    return {};
+}
+
+void MenuRow::SetCheckColumn(Vec2 size) noexcept {
+    if (size != checkColumn_) {
+        checkColumn_ = size;
+        InvalidateLayout();
+    }
+}
+
+float MenuRow::CheckColumnWidth() const noexcept {
+    const MenuStyle& style = context_->Style();
+    if (style.sharesIconColumn) {
+        // 체크가 아이콘 칸에 놓이므로, 아이콘도 있는 항목만 칸이 하나 더 있다.
+        return HasBothColumns()
+                   ? style.iconPadding.x + style.iconSize + IconColumnExtra + style.iconPadding.z
+                   : 0.0f;
+    }
+
+    const float check = style.checksAtEnd ? 0.0f : checkColumn_.x;
+    return style.checkPadding.x + check + style.checkPadding.z;
+}
+
 float MenuRow::IconColumnWidth() const noexcept {
     const MenuStyle& style = context_->Style();
-    const float column =
-        style.iconPadding.x + style.iconSize + IconColumnExtra + style.iconPadding.z;
-    return HasBothColumns() ? column * 2 : column;
+    return style.sharesIconColumn || icon_ != VectorImageKey{}
+               ? style.iconPadding.x + style.iconSize + IconColumnExtra + style.iconPadding.z
+               : 0.0f;
 }
 
 float MenuRow::TrailingWidth() const noexcept {
     const MenuStyle& style = context_->Style();
     const float check = check_ != MenuCheckKind::None && style.checksAtEnd
-                            ? style.subMenuGap + style.iconSize + IconColumnExtra
+                            ? style.subMenuGap + CheckSize().x + IconColumnExtra
                             : 0.0f;
     return check + (hasSubMenu_ ? style.subMenuGap + style.subMenuIconSize : 0.0f);
 }
@@ -233,7 +275,7 @@ Vec2 MenuRow::ComputeDesiredSize(float) const noexcept {
     const Vec4 button = style.row.normalPadding;
     const Vec2 label = TextSize();
     const Vec2 keys = keybinding_ ? keybinding_->GetDesiredSize() : Vec2{};
-    float width = row.x + IconColumnWidth() + style.labelPadding.x + label.x +
+    float width = row.x + CheckColumnWidth() + IconColumnWidth() + style.labelPadding.x + label.x +
                   style.labelPadding.z + TrailingWidth() + row.z + button.x + button.z;
     if (keybinding_) {
         width +=
@@ -242,7 +284,9 @@ Vec2 MenuRow::ComputeDesiredSize(float) const noexcept {
 
     const float content =
         math::Max(math::Max(label.y, keys.y),
-                  math::Max(style.iconSize, hasSubMenu_ ? style.subMenuIconSize : 0.0f));
+                  math::Max(math::Max(icon_ != VectorImageKey{} ? style.iconSize : 0.0f,
+                                      style.checksAtEnd ? CheckSize().y : checkColumn_.y),
+                            hasSubMenu_ ? style.subMenuIconSize : 0.0f));
     return {width, content + row.y + row.w + button.y + button.w};
 }
 
@@ -274,7 +318,7 @@ Result<void> MenuRow::Arrange(const Geometry& geometry) noexcept {
         right -= style.keybindingPadding.x + style.keybindingGap;
     }
 
-    const float labelX = row.x + IconColumnWidth() + style.labelPadding.x;
+    const float labelX = row.x + CheckColumnWidth() + IconColumnWidth() + style.labelPadding.x;
     const float labelWidth = right - style.labelPadding.z - labelX;
     if (!description_) {
         return place(*label_, labelX, labelWidth);
@@ -299,44 +343,23 @@ Result<void> MenuRow::OnPaintOverlay(PaintList& list, int32 layer) const noexcep
     const Geometry& geometry = GetGeometry();
     const LinearColor ink = list.ForegroundColor();
     const float middle = geometry.size.y * 0.5f + ContentOffsetY() - style.row.normalPadding.y;
-    // 체크·라디오 표시는 첫 칸(checksAtEnd면 끝 칸) 가운데다.
     if (check_ != MenuCheckKind::None) {
-        const float columnWidth = style.iconSize + IconColumnExtra;
-        const float columnX = style.checksAtEnd ? geometry.size.x - style.rowPadding.z -
-                                                      TrailingWidth() + style.subMenuGap
-                                                : style.rowPadding.x + style.iconPadding.x;
-        if (check_ == MenuCheckKind::Check && IsChecked()) {
-            const Vec2 size{style.iconSize, style.iconSize};
-            const auto at = geometry.MakeChild(
-                size, {1, 0, 0, 1, columnX + (columnWidth - size.x) * 0.5f, middle - size.y * 0.5f},
-                {}, {});
-            painted = list.TryAddBrush(at, Brush::Vector(style.checkIcon, size), ink, layer);
-        } else if (check_ == MenuCheckKind::Radio) {
-            const Vec2 size{style.radioSize, style.radioSize};
-            const auto at = geometry.MakeChild(
-                size, {1, 0, 0, 1, columnX + (columnWidth - size.x) * 0.5f, middle - size.y * 0.5f},
-                {}, {});
-            const StyleBrush& dot = IsChecked() ? style.radioOn : style.radioOff;
-            painted = list.TryAddBrush(at, dot.Resolve(list.Theme(), list.ColorContext()),
-                                       LinearColor{1, 1, 1, 1}, layer);
-        }
-
+        painted = PaintCheck(list, middle, layer);
         if (!painted) {
             return painted;
         }
     }
 
-    // 아이콘은 체크 표시가 있으면 둘째 칸, 없으면 첫 칸 가운데다(UE SMenuEntryBlock).
+    // 아이콘은 체크 칸 뒤의 아이콘 칸 가운데다(UE SMenuEntryBlock).
     if (icon_ != VectorImageKey{}) {
-        const float columnX = style.rowPadding.x + style.iconPadding.x +
-                              (HasBothColumns() ? IconColumnWidth() * 0.5f : 0.0f);
+        const float columnX = style.rowPadding.x + CheckColumnWidth() + style.iconPadding.x;
         const float columnWidth = style.iconSize + IconColumnExtra;
         const Vec2 size{style.iconSize, style.iconSize};
         const auto at = geometry.MakeChild(
             size, {1, 0, 0, 1, columnX + (columnWidth - size.x) * 0.5f, middle - size.y * 0.5f}, {},
             {});
         LinearColor iconInk = ink;
-        iconInk.a *= isDimmed_ ? DimmedOpacity : 1.0f;
+        iconInk.a *= isDimmed_ ? DimmedOpacity : IconOpacity;
         painted = list.TryAddBrush(at, Brush::Vector(icon_, size), iconInk, layer);
         if (painted && overlayIcon_ != VectorImageKey{}) {
             // 겹침은 아이콘과 같은 자리·크기에 자기 색으로 그린다(UE FSlateIcon overlay). 전경
@@ -362,6 +385,54 @@ Result<void> MenuRow::OnPaintOverlay(PaintList& list, int32 layer) const noexcep
     }
 
     return painted;
+}
+
+Result<void> MenuRow::PaintCheck(PaintList& list, float middle, int32 layer) const noexcept {
+    const MenuStyle& style = context_->Style();
+    const Geometry& geometry = GetGeometry();
+    const LinearColor white{1, 1, 1, 1};
+    const Vec2 own = CheckSize();
+    // 체크 칸의 왼쪽에 붙인다(아이콘 칸에 그리면 그 칸의 가운데).
+    float left = style.rowPadding.x + style.checkPadding.x;
+    if (style.checksAtEnd) {
+        left = geometry.size.x - style.rowPadding.z - TrailingWidth() + style.subMenuGap +
+               IconColumnExtra * 0.5f;
+    } else if (style.sharesIconColumn) {
+        left = style.rowPadding.x + style.iconPadding.x +
+               (style.iconSize + IconColumnExtra - own.x) * 0.5f;
+    }
+
+    const auto box = [&geometry, left, middle](float size) noexcept {
+        return geometry.MakeChild({size, size}, {1, 0, 0, 1, left, middle - size * 0.5f}, {}, {});
+    };
+    if (check_ == MenuCheckKind::Radio) {
+        const StyleBrush& dot =
+            IsChecked() ? style.radioOn : (IsPressed() ? style.radioPressed : style.radioOff);
+        return list.TryAddBrush(box(style.radioSize),
+                                dot.Resolve(list.Theme(), list.ColorContext()), white, layer);
+    }
+
+    const Vec2 markSize{style.checkSize, style.checkSize};
+    if (check_ == MenuCheckKind::Mark || style.checkBox.mode == BrushMode::None) {
+        return IsChecked() ? list.TryAddBrush(box(style.checkSize),
+                                              Brush::Vector(style.checkIcon, markSize),
+                                              list.ForegroundColor(), layer)
+                           : Result<void>::Success();
+    }
+
+    auto painted =
+        list.TryAddBrush(box(style.checkBoxSize),
+                         style.checkBox.Resolve(list.Theme(), list.ColorContext()), white, layer);
+    if (!painted || !IsChecked()) {
+        return painted;
+    }
+
+    // 표시는 상자 가운데에 흰색으로 그린다.
+    const float inset = (style.checkBoxSize - style.checkSize) * 0.5f;
+    return list.TryAddBrush(
+        geometry.MakeChild(markSize, {1, 0, 0, 1, left + inset, middle - style.checkSize * 0.5f},
+                           {}, {}),
+        Brush::Vector(style.checkBoxIcon, markSize), white, layer);
 }
 
 void MenuRow::OnMouseEnter(uint32 user) noexcept {

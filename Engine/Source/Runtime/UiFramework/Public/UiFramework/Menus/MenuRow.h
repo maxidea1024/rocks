@@ -76,6 +76,10 @@ public:
     VectorImageKey Icon() const noexcept;
     bool IsDimmed() const noexcept;
     bool IsHighlighted() const noexcept override;
+    // 이 항목의 체크 표시가 차지하는 크기다(없으면 0).
+    Vec2 CheckSize() const noexcept;
+    // 메뉴 패널이 정한 체크 칸의 크기다. 한 메뉴의 모든 항목이 같은 값을 받아 이름이 나란하다.
+    void SetCheckColumn(Vec2 size) noexcept;
     // 메뉴 패널이 hover·키보드 처리를 위해 연결한다.
     void SetPanel(MenuPanel* panel) noexcept;
     // 누름·Enter와 같다(하위 메뉴면 열고, 아니면 메뉴 전체를 닫고 실행). 막대 버튼을 누른 채
@@ -103,6 +107,9 @@ private:
     // 체크 표시와 아이콘을 함께 보이는 항목인지다(칸이 둘이다).
     bool HasBothColumns() const noexcept;
     float IconColumnWidth() const noexcept;
+    float CheckColumnWidth() const noexcept;
+    // 체크 표시를 middle 높이에 그린다.
+    Result<void> PaintCheck(PaintList& list, float middle, int32 layer) const noexcept;
     float TrailingWidth() const noexcept;
     float ContentOffsetY() const noexcept;
     // 이름과 설명을 쌓은 크기다.
@@ -115,6 +122,7 @@ private:
     SharedPtr<TextLabel> keybinding_;
     SharedPtr<TextLabel> description_;
     MenuCheckKind check_ = MenuCheckKind::None;
+    Vec2 checkColumn_{};
     Delegate<bool()> isChecked_;
     bool keepsMenuOpen_ = false;
     bool isDimmed_ = false;

@@ -480,3 +480,42 @@ UE 기본 버튼은 낮아서 답답하다. Assistant 카드의 버튼(Allow in 
 3. **색의 쓰임**: 파랑(Primary)은 대화 상자의 확인처럼 그 화면의 주 동작에만 쓴다. 나머지는 회색(Secondary)이다.
 4. Assistant의 카드 버튼은 `ButtonCornerRadius`·`ButtonPadding`을 읽는다. 기본 버튼을 바꾸면 함께 바뀐다.
 5. 시험: `UiCore_DefaultButtonStyleIsBorderlessWithUeColors`, `UiFramework_ActionButtonStylesShareTheBasicButtonShape`, `UiFramework_ButtonPaddingFollowsPressedState`.
+
+### 42.9 기본 부품을 UE 값과 동작에 맞춤(2027-01-03)
+
+UE 5.8.4 소스와 대조해 다른 것만 고쳤다.
+
+1. **검색 상자**: 네 상태 모두 알약이다. 외곽선은 보통 Secondary, 올림 Hover, 편집 중 Primary, 읽기 전용 InputOutline(바탕 Header)이다.
+2. **휠**: 스크롤 영역·목록·타일·메뉴의 한 칸이 모두 `WheelScrollStep` 32다(UE `GlobalScrollAmount`). 행 높이의 세 배를 쓰지 않는다.
+3. **조상 강조**: `TreeView::SetHighlightsSelectionAncestors(true)`면 고른 항목의 조상 행을 `TableRowStyle::highlighted`(SelectParent)로 칠한다. 접혀 숨은 선택의 조상은 `TableRowSource::AppendSelectionAncestors`가 준다. 아웃라이너, 폴더 트리, 즐겨찾기, 경로 고르기, 컴포넌트 트리, 스켈레톤 트리, 그래프 동작 메뉴에서 켠다.
+4. **목록 조작**: 빈자리를 왼쪽 단추로 누르면 선택을 푼다(Ctrl·Shift 제외, `SetClearsSelectionOnEmptyPress`로 끔 — 폴더 트리, 즐겨찾기, 경로 고르기, 설정 절). PageUp·PageDown은 보이는 줄 수만큼 옮긴다. 누르기 콜백이 없는 트리는 행을 두 번 누르면 펼침을 뒤집는다.
+5. **콤보 펼침**: 강조 행은 채우지 않고 `selectorFocused` 외곽선만 두른다. 채움은 올린 행뿐이다. UE와 달리 마우스로 열어도 지금 고른 행의 외곽선을 보인다(어느 것이 골라져 있는지 알 수 있게).
+6. **열 머리**: 정렬 화살표는 그 머리를 눌러 정렬한 뒤에만 보이고, 정렬하지 않는 열은 올려도 바탕이 그대로다.
+7. **스크롤 막대**: 독립 `ScrollBar`도 올리거나 끌지 않으면 손잡이 불투명도가 0.75다. 손잡이 길이는 `최소 + 비율 × (트랙 − 최소)`다.
+8. **체크 상자**: 값이 섞인 상태를 누르면 꺼진다. 글자와 상자 사이는 스타일 여백뿐이다.
+9. UE 목록의 기본 바탕은 없음(NoResource)이라 목록 공통 바탕은 두지 않는다. 아웃라이너만 UE처럼 Recessed 바탕으로 감싼다.
+10. 시험: `UiFramework_TreeViewHighlightsTheAncestorsOfTheSelection`, `UiFramework_TreeViewDoubleClickTogglesAndEmptyPressClears`, `UiFramework_ListPageKeysMoveByTheShownRows`.
+
+### 42.10 메뉴 모양을 UE 값에 맞춤(2027-01-03)
+
+UE 5.8.4 `SMenuEntryBlock`·`SWidgetBlock`·`SHeadingBlock`·`StarshipCoreStyle`의 메뉴 값과 같다.
+
+1. **모서리**: 메뉴 바탕, 올린 행, 메뉴 막대 단추의 강조가 모두 각지다(반경 0). 안쪽 여백은 위아래 8, 좌우 0이고 최대 높이는 1000이다. 외곽선은 내용 위에 겹쳐 그려 자리를 차지하지 않는다.
+2. **체크 표시**: `MenuCheckKind::Check`(UE ToggleButton)는 18×18 상자를 늘 보이고 켜지면 흰 체크를 넣는다. `Mark`(UE Check)는 상자 없이 켜졌을 때만 체크를 보인다. `Radio`는 그대로다. 보기 옵션, 패널 목록, 플레이 방식이 `Mark`를 쓴다.
+3. **글자 시작**: 체크 칸이 있는 항목이 하나라도 있으면 그 폭을 메뉴의 모든 항목이 함께 쓴다. 이름은 아이콘이 없으면 26, 있으면 50에 체크 칸 폭을 더한 곳에서 시작한다.
+4. **묶음**: `BeginSection`은 구분선을 넣지 않는다. 제목이 있으면 글 뒤 14 간격으로 1px 선을 긋는다. 선이 필요한 곳은 `AddSeparator`를 부르고, 제목 바로 뒤에 부르면 제목 아래에 긋는다.
+5. **단축키**: 흐린 전경색이고 키 조합은 대문자로 보인다. 값(`KeybindingText`)은 바뀌지 않는다.
+6. **하위 메뉴**는 여는 행의 위쪽에 맞춘다. 이름 있는 위젯 칸은 왼쪽 32, 오른쪽 8을 들여쓴다.
+7. Assistant 창의 메뉴는 그 창의 모양(`AssistantStyle`)을 지킨다.
+8. 주 메뉴: File 끝은 "Exit" 제목과 선 아래의 Exit이고 단축키를 보이지 않는다. 최근 프로젝트가 없으면 Recent Projects를 넣지 않는다. Edit의 Edit 묶음은 Cut, Copy, Paste, Duplicate, Delete 차례다. Help의 About은 Application 묶음에 둔다. 플레이 옵션의 안내 글은 방식 바로 아래다.
+9. 42.9절 8의 예외: 속성 표의 편집 조건은 섞였을 때 누르면 모두 켠다(35.12절).
+10. 시험: `ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections`, `LevelEditMenu_RunsLevelCommands`.
+
+### 42.11 창 둘레 부품을 UE 값에 맞춤(2027-01-03)
+
+1. **서랍**: 크기 조절 띠(5)는 몸체 바로 바깥에 있고 올리거나 끄는 동안 강조한다. 몸체 안 여백은 없다. 외곽선은 Hover 색 1px이고 내용 위에 그린다(옆 서랍은 둥근 쪽만 둥글다).
+2. **알림**: 아이콘 칸은 32다. 대기 고리가 있을 때만 40이고 왼쪽으로 6 나가며, 글은 그만큼 당겨진다.
+3. **사용자 대화상자**: 바탕 여백은 4다(`CustomDialog.RootPadding`). 메시지 대화상자의 16은 그대로다.
+4. **메이저 탭**: 레벨 탭의 아이콘은 레벨 에셋의 색(255, 156, 0)이고, 뒤에 있으면 70%로 흐려진다(`DockManager::SetTabIconColor`).
+5. **정보 창**: 버전과 플랫폼 글도 이름과 같은 ForegroundHover다.
+6. 시험: `ToolElements_DrawerResizeClampsToMinimumAndMaximum`, `ToolElements_DockTabIconShowsInHeaderAndSidebar`.

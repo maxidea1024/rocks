@@ -395,11 +395,17 @@ inline constexpr float InactiveWindowTitleOpacity = 0.6f;
 // 메뉴 값이다(UE StarshipCoreStyle.cpp 2505–2653행·SMenuEntryBlock.cpp 583–664행): 항목 칸 여백
 // "Menu.Block.Padding" (12, 1, 5, 1), 아이콘 칸 "Menu.MenuIconSize" 14(+2)·여백 (2, 0, 6, 0), 라벨
 // 여백 (2, 0, 6, 0), 단축키 앞 25 + 여백 (16, 0, 4, 0), 하위 메뉴 표시 앞 7·chevron 16, 구분선
-// White25 1 px·여백 (12, 6), 묶음 제목 Bold 7·자간 250·White25·여백 (12, 6), 라디오 8x8(Input·
-// 켜면 White), 항목 버튼 여백 (0, 2)·눌림 (0, 3, 0, 1).
+// White25 1 px·여백 (12, 6), 묶음 제목 Bold 7·자간 250·White25·여백 (12, 6)·오른쪽 선까지 14,
+// 라디오 8x8(Input·누름 Hover2·켜면 White), 체크 상자 18x18(Panel·반경 3·Hover 외곽선), 상자 없는
+// 체크 16, 체크 칸 여백 (2, 0, 8, 0)과 그 뒤 내용 여백 2, 항목 버튼 여백 (0, 2)·눌림 (0, 3, 0, 1).
 inline constexpr Vec4 MenuRowPadding{12.0f, 1.0f, 5.0f, 1.0f};
 inline constexpr float MenuIconSize = 14.0f;
 inline constexpr Vec4 MenuIconPadding{2.0f, 0.0f, 6.0f, 0.0f};
+inline constexpr Vec4 MenuCheckPadding{2.0f, 0.0f, 10.0f, 0.0f};
+inline constexpr float MenuCheckSize = 16.0f;
+inline constexpr float MenuCheckBoxSize = 18.0f;
+inline constexpr float MenuCheckBoxCornerRadius = 3.0f;
+inline constexpr float MenuCheckGap = 2.0f;
 inline constexpr Vec4 MenuLabelPadding{2.0f, 0.0f, 6.0f, 0.0f};
 // UE에 없는 값이다(이름 아래 설명 줄이 있는 항목의 위아래 — MenuStyle::description).
 inline constexpr float MenuDescriptionPadding = 6.0f;
@@ -412,16 +418,21 @@ inline constexpr Vec4 MenuSeparatorPadding{12.0f, 6.0f, 12.0f, 6.0f};
 inline constexpr float MenuHeadingFontSize = 7.0f;
 inline constexpr int32 MenuHeadingLetterSpacing = 250;
 inline constexpr Vec4 MenuHeadingPadding{12.0f, 6.0f, 12.0f, 6.0f};
+inline constexpr float MenuHeadingLineGap = 14.0f;
 inline constexpr float MenuRadioSize = 8.0f;
 inline constexpr Vec4 MenuButtonPadding{0.0f, 2.0f, 0.0f, 2.0f};
 inline constexpr Vec4 MenuButtonPressedPadding{0.0f, 3.0f, 0.0f, 1.0f};
 // 메뉴 막대 버튼 여백이다("WindowMenuBar.MenuBar.Padding" (12, 4)).
 inline constexpr Vec4 MenuBarButtonPadding{12.0f, 4.0f, 12.0f, 4.0f};
-// 둥근 강조 값이다(UE보다 개선 — VS Code 메뉴처럼 패널 안쪽 여백 4·항목 반경 3·패널 반경 4).
-inline constexpr Vec4 MenuPanelPadding{4.0f, 4.0f, 4.0f, 4.0f};
-inline constexpr float MenuPanelCornerRadius = 4.0f;
-inline constexpr float MenuRowCornerRadius = 3.0f;
-inline constexpr float MenuBarButtonCornerRadius = 4.0f;
+// 패널 안쪽 여백이다(MultiBox.cpp 1496행). 강조는 좌우 끝까지 닿고, 외곽선은 내용 위에 겹쳐 그려
+// 자리를 차지하지 않는다(MenuStack.cpp 121–126행).
+inline constexpr Vec4 MenuPanelPadding{0.0f, 8.0f, 0.0f, 8.0f};
+// 메뉴의 가장 큰 높이다(FMenuBuilder::MakeWidget). 넘으면 스크롤한다.
+inline constexpr float MenuMaxHeight = 1000.0f;
+// 이름이 있는 위젯 항목의 들여쓰기다(SWidgetBlock — "Menu.Block.IndentedPadding" 18 + 체크 칸 14,
+// 오른쪽 8). 체크 상자가 있는 메뉴에서 이름이 항목 이름과 같은 자리에 온다.
+inline constexpr float MenuWidgetIndent = 32.0f;
+inline constexpr float MenuWidgetTrailing = 8.0f;
 // 긴 메뉴의 스크롤 위치 막대 폭·반경이다(VS Code 메뉴 스크롤 막대처럼 얇게).
 inline constexpr float MenuScrollThumbWidth = 4.0f;
 inline constexpr float MenuScrollThumbRadius = 2.0f;
