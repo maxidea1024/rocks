@@ -124,3 +124,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 108 | 2027-01-03 | MR1b의 리뷰를 반영함: 나누기 표를 65,536 word 아래로 줄이고(13.5절) 다시 나누는 배율을 0.45부터로 낮춤(9.4.1절). MR1c의 앞부분: `Common/WorkDistribution.rsh`, 형식 기능 `waveSize32`, `VULKAN_SM5`의 wave 연산(13.6절). Vulkan 셰이더를 모두 다시 쿠킹한다 |
 | 109 | 2027-01-03 | MR1c의 나머지: page에 삼각형 묶음을 적음(13.4.1절, 3.2절). cluster 머리는 112 byte다. `PolyteLayoutVersion` 5, `PolyteBuildVersion` 10이라 Polyte 메시를 모두 다시 쿠킹한다 |
 | 110 | 2027-01-03 | MR2의 코드: 화면의 변위를 compute로 그림(13.7.1절). cluster 래스터, 여섯 단계의 patch 나누기, patch 래스터와 카운터 다섯. HZB 시험과 Post의 대기열은 MR3이다. 변위 머티리얼마다 셰이더 둘이 늘어 다시 쿠킹한다 |
+| 111 | 2027-01-03 | MR3의 코드: 나누는 patch를 화면과 HZB로 거름(13.3절). 상자는 UE `DisplaceBounds`처럼 법선 쪽으로 미는 만큼만 넓힌다. Main에서 가려진 patch는 Post의 대기열에서 다시 본다(13.7.1절) |

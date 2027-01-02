@@ -178,12 +178,14 @@ Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
     PolyteViewOutput drawn;
     drawn.culled = culled.Value();
     drawn.visibility = target.Value();
-    PolyteTessellationOutput displaced;
-    if (auto added = AddRaster(frame, settings, inputs, drawn, true, displaced); !added) {
+    RasterPhase phase;
+    phase.hzb = drawn.culled.needsPost ? inputs.previousHzb : GraphTextureView();
+    if (auto added = AddRaster(frame, settings, inputs, drawn, phase); !added) {
         return Out::Failure(added.Error());
     }
 
-    drawn.displaced = displaced;
+    drawn.displaced = phase.pieces;
+    drawn.occludedPatches = phase.occluded;
     if (!drawn.culled.needsPost) {
         if (auto added = AddCounters(frame); !added) {
             return Out::Failure(added.Error());
@@ -204,8 +206,10 @@ Result<void> PolyteViewGpu::AddPost(const SceneGpuFrame& frame, const PolyteSett
         return added;
     }
 
-    PolyteTessellationOutput displaced;
-    if (auto added = AddRaster(frame, settings, inputs, drawn, false, displaced); !added) {
+    RasterPhase phase;
+    phase.hzb = currentHzb;
+    phase.isPost = true;
+    if (auto added = AddRaster(frame, settings, inputs, drawn, phase); !added) {
         return added;
     }
 
@@ -254,8 +258,7 @@ void PolyteViewGpu::Release(graphics::Device& device, Array<RenderHandle>& retir
 
 Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                       const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
-                                      bool clearDepth,
-                                      PolyteTessellationOutput& displacedOut) noexcept {
+                                      RasterPhase& phase) noexcept {
     PolyteRasterInputs raster;
     raster.culled = &drawn.culled;
     raster.meshes = inputs.meshes;
@@ -263,7 +266,7 @@ Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteSe
     raster.depth = inputs.depth.texture;
     raster.depthOrigin = inputs.depth.origin;
     raster.depthFormat = inputs.depth.format;
-    raster.clearDepth = clearDepth;
+    raster.clearDepth = !phase.isPost;
     const auto arguments = raster_.AddRaster(frame, raster, drawn.visibility);
     if (!arguments) {
         return Result<void>::Failure(arguments.Error());
@@ -271,7 +274,7 @@ Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteSe
 
     if (inputs.materialRaster.add != nullptr) {
         if (auto added =
-                AddMaterialRaster(frame, settings, inputs, drawn, arguments.Value(), displacedOut);
+                AddMaterialRaster(frame, settings, inputs, drawn, arguments.Value(), phase);
             !added) {
             return added;
         }
@@ -280,12 +283,10 @@ Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteSe
     return exporter_.AddDepth(frame, drawn.visibility, inputs.depth);
 }
 
-Result<void> PolyteViewGpu::AddMaterialRaster(const SceneGpuFrame& frame,
-                                              const PolyteSettings& settings,
-                                              const PolyteViewInputs& inputs,
-                                              const PolyteViewOutput& drawn,
-                                              GraphBuffer rasterArguments,
-                                              PolyteTessellationOutput& displacedOut) noexcept {
+Result<void>
+PolyteViewGpu::AddMaterialRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                                 const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
+                                 GraphBuffer rasterArguments, RasterPhase& phase) noexcept {
     PolyteMaterialClusterInputs material;
     material.culled = &drawn.culled;
     material.meshes = inputs.meshes;
@@ -309,12 +310,18 @@ Result<void> PolyteViewGpu::AddMaterialRaster(const SceneGpuFrame& frame,
     PolyteTessellateInputs displaced{material, Span<const PolyteCullView>(&view, 1),
                                      inputs.displaced, false, 1.0f};
     if (material.computeDisplaced) {
-        const auto patches = patchSplitter_.Begin(frame, settings, displaced);
-        if (!patches) {
-            return Result<void>::Failure(patches.Error());
-        }
+        if (phase.isPost) {
+            // Main의 Begin이 비었으면 Post에도 그릴 것이 없다.
+            lists.patches = drawn.occludedPatches;
+        } else {
+            const auto patches = patchSplitter_.Begin(frame, settings, displaced);
+            if (!patches) {
+                return Result<void>::Failure(patches.Error());
+            }
 
-        lists.patches = patches.Value();
+            lists.patches = patches.Value();
+            phase.occluded = lists.patches.ForPost();
+        }
     } else if (hasDisplaced) {
         displaced.dicingQuality = culling_.Dicing().Scale();
         const auto pieces = tessellation_.AddTessellation(frame, settings, displaced);
@@ -323,13 +330,13 @@ Result<void> PolyteViewGpu::AddMaterialRaster(const SceneGpuFrame& frame,
         }
 
         lists.displaced = pieces.Value();
-        displacedOut = pieces.Value();
+        phase.pieces = pieces.Value();
     }
 
     const PolyteMaterialRasterHook& hook = inputs.materialRaster;
     auto added = hook.add(hook.user, drawn, lists, PolyteMaterialRasterStage::Clusters);
     if (added && material.computeDisplaced) {
-        added = patchSplitter_.AddSplits(frame, displaced, lists.patches);
+        added = patchSplitter_.AddSplits(frame, displaced, lists.patches, phase.hzb);
         if (added) {
             added = hook.add(hook.user, drawn, lists, PolyteMaterialRasterStage::Patches);
         }

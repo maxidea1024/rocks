@@ -101,6 +101,8 @@ struct PolyteViewOutput {
     PolyteVisibilityTarget visibility;
     // Main이 나눈 변위 표면이다. compute로 그리면 비었다.
     PolyteTessellationOutput displaced;
+    // compute로 그린 변위 표면 가운데 Main이 미룬 것이다. Post가 없으면 비었다.
+    PolytePatchSplitOutput occludedPatches;
 
     bool IsEmpty() const noexcept {
         return culled.IsEmpty();
@@ -186,13 +188,21 @@ public:
     }
 
 private:
+    // 한 단계의 래스터다. hzb는 그 단계가 가림을 보는 피라미드다. 변위의 결과를 pieces와
+    // occluded에 남긴다.
+    struct RasterPhase {
+        GraphTextureView hzb;
+        bool isPost = false;
+        PolyteTessellationOutput pieces;
+        PolytePatchSplitOutput occluded;
+    };
+
     Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
                            const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
-                           bool clearDepth, PolyteTessellationOutput& displacedOut) noexcept;
+                           RasterPhase& phase) noexcept;
     Result<void> AddMaterialRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                    const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
-                                   GraphBuffer rasterArguments,
-                                   PolyteTessellationOutput& displacedOut) noexcept;
+                                   GraphBuffer rasterArguments, RasterPhase& phase) noexcept;
     Result<void> AddCounters(const SceneGpuFrame& frame) noexcept;
 
     PolyteCullGpu culling_;

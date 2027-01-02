@@ -43,6 +43,8 @@ ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitBinned = 2u;
 ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitImmediate = 3u;
 ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitDropped = 4u;
 ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitUnfinished = 5u;
+// Post에서도 HZB에 가려져 그리지 않은 patch의 수다.
+ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitHidden = 6u;
 // 뒤의 줄 상태만 지우는 view가 어느 장치의 버퍼 정렬(256 byte까지)에도 맞게 넓힌다.
 ROCKS_POLYTE_MATERIAL_RASTER_CONSTANT PolytePatchSplitHeaderWords = 64u;
 
@@ -88,7 +90,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteImmediatePatchWindow < PolyteMaterialRasterLane
                            "the other two corners come from the last round of the group");
 ROCKS_SHADER_STATIC_ASSERT(PolytePatchesPerGroup * 3u <= PolyteMaterialRasterLanes,
                            "three lanes read the corners of every patch");
-ROCKS_SHADER_STATIC_ASSERT(PolytePatchSplitUnfinished < PolytePatchSplitHeaderWords,
+ROCKS_SHADER_STATIC_ASSERT(PolytePatchSplitHidden < PolytePatchSplitHeaderWords,
                            "every counter fits in the header");
 ROCKS_SHADER_STATIC_ASSERT(PolytePatchQueueCapacity / PolyteMaterialRasterLanes <= 65535u,
                            "the groups of a level fit in one axis of a dispatch");

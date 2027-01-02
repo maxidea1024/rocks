@@ -21,7 +21,7 @@ struct SceneGpuFrame;
 // 사용 예:
 //   auto patches = splitter.Begin(frame, settings, inputs);   // 대기열을 비운다
 //   ... cluster 래스터가 patches의 버퍼에 큰 patch를 넣는다 ...
-//   (void)splitter.AddSplits(frame, inputs, patches.Value());
+//   (void)splitter.AddSplits(frame, inputs, patches.Value(), hzb);
 //   ... 줄마다 commands.DispatchIndirect(rowArguments, PolyteShadingGpu::ArgumentOffset(row)) ...
 //
 // 스레드: 렌더 lane 전용이다.
@@ -41,16 +41,21 @@ public:
     }
 
     // 버퍼를 만들고 카운터와 줄 상태를 지우고 줄마다의 변위 값을 올린다. 고른 cluster나 변위 칸이
-    // 없으면 빈 결과다. inputs는 PolyteTessellateGpu::AddTessellation의 것과 같다. 오류: 입력이
-    // 모자라거나 줄이 2^20개를 넘으면 InvalidArgument, 할당·그래프·파이프라인 오류.
+    // 없으면 빈 결과다. Post가 따르면(PolyteCullOutput::needsPost) 그 대기열도 만든다. Post는
+    // 이것을 부르지 않고 Main의 ForPost를 쓴다. inputs는 PolyteTessellateGpu::AddTessellation의
+    // 것과 같다. 오류: 입력이 모자라거나 줄이 2^20개를 넘으면 InvalidArgument,
+    // 할당·그래프·파이프라인 오류.
     Result<PolytePatchSplitOutput> Begin(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                          const PolyteTessellateInputs& inputs) const noexcept;
 
-    // 대기열의 patch를 모두 나누고 줄마다 모은다. patches는 이 단계의 Begin이 준 것이다. 대기열이
-    // 넘치거나 여섯 번 나눠도 큰 patch는 빠지고, 그 수가 culling의 카운터에 남는다. 오류: Begin과
-    // 같다.
+    // 대기열의 patch를 모두 나누고 줄마다 모은다. 화면 밖이나 hzb에 가려진 것은 버린다. hzb는
+    // Main이 이전 프레임의, Post가 현재의 furthest 피라미드이고, 가림을 보지 않으면 null이다.
+    // Main에서 가려진 것은 patches.occluded에 미룬다. patches는 Begin이나 ForPost가 준 것이다.
+    // 대기열이 넘치거나 여섯 번 나눠도 큰 patch는 빠지고, 그 수가 culling의 카운터에 남는다. 오류:
+    // Begin과 같다.
     Result<void> AddSplits(const SceneGpuFrame& frame, const PolyteTessellateInputs& inputs,
-                           const PolytePatchSplitOutput& patches) const noexcept;
+                           const PolytePatchSplitOutput& patches,
+                           GraphTextureView hzb) const noexcept;
 
 private:
     struct Shaders {

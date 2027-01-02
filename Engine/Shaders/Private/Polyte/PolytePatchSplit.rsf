@@ -5,13 +5,18 @@
 // BinList → patch 래스터. Split 한 번이 나누기 한 단계다: 대기열에서 자기 구간의 patch를 꺼내 화면 밖이면 버리고, 표 하나로
 // 그릴 수 있으면 완성 목록에, 아니면 나눠서 대기열의 뒤에 넣는다.
 //
-// root 상수 PolytePatchSplit: polytePatchSplitSizes = (단계나 만들 인자의 종류, 줄 수, 0, 0)이다. 줄 번호는 셰이딩 bin 번호다.
+// Main은 지난 HZB보다 뒤에 있는 patch를 그리지 않고 polytePatchOccluded의 대기열에 넣는다. 그 버퍼가 Post의 polytePatchSplit이고,
+// Post는 이번 HZB로 다시 본다(13.3절, UE OccludedPatches).
+//
+// root 상수 PolytePatchSplit: polytePatchSplitSizes = (단계나 만들 인자의 종류, 줄 수, PolyteCullAll·Main·Post, 0)이다. 줄
+// 번호는 셰이딩 bin 번호다.
 #include "/Engine/Generated/RendererShaders/PolytePatchSplitConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolytePatchSplitParameters.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Private/Polyte/PolyteDice.rsh"
+#include "/Engine/Private/Polyte/PolyteHzbView.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
-#include "/Engine/Private/Polyte/PolytePatchBounds.rsh"
+#include "/Engine/Private/Polyte/PolytePatchBox.rsh"
 #include "/Engine/Private/Polyte/PolytePatchTable.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
 #include "/Engine/Shared/PolyteMaterialRasterLayout.h"
@@ -65,6 +70,7 @@ void PolytePatchSplitArgsCompute() {
         MaxPolytePatchState(PolyteStateImmediateTriangles, PolytePatchSplitImmediate);
         MaxPolytePatchState(PolyteStateDroppedTriangles, PolytePatchSplitDropped);
         MaxPolytePatchState(PolyteStateUnfinishedPatches, PolytePatchSplitUnfinished);
+        MaxPolytePatchState(PolyteStateHiddenPatches, PolytePatchSplitHidden);
     }
 }
 
@@ -162,6 +168,56 @@ struct PolyteSplitTask {
     }
 };
 
+// 밀린 patch가 어디에 있는가다.
+struct PolytePatchPlace {
+    bool isInView;
+    bool isOccluded;
+};
+
+// box를 화면과, 단계에 맞는 프레임의 HZB에 견준다(UE FBoxCull::FrustumHZB).
+PolytePatchPlace FindPolytePatchPlace(PolyteDrawCluster draw, PolytePatchBox box) {
+    const uint view = draw.view * PolyteViewFloat4Count;
+    const uint viewFlags = (uint)polyteViews[view + PolyteViewForward].w;
+    const HzbCamera camera = LoadPolyteCamera(draw.view, viewFlags, false);
+    const HzbObject object = LoadPolyteObject(draw.row, false);
+    const HzbBox projected = HzbProjectBox(object, camera, box.center, box.extent);
+    const HzbRect rect = HzbRectOf(projected, camera.viewSize);
+    const uint phase = PolytePatchSplit.polytePatchSplitSizes.z;
+    PolytePatchPlace place;
+    place.isInView = projected.between && !projected.outside && rect.coversPixel;
+    place.isOccluded = false;
+    // 가림 시험을 빼는 물체(Renderer 53.5절)는 cluster처럼 늘 보인다.
+    if (place.isInView && (draw.flags & PolyteAlwaysVisible) == 0u) {
+        if (phase == PolyteCullPost) {
+            place.isOccluded =
+                !projected.crossesNear && !HzbRectVisible(polyteHzb, rect, camera.hzbSize, camera.hzbMips);
+        } else if (phase == PolyteCullMain && (viewFlags & PolyteViewOcclusion) != 0u) {
+            const HzbCamera previousCamera = LoadPolyteCamera(draw.view, viewFlags, true);
+            const HzbBox previous =
+                HzbProjectBox(LoadPolyteObject(draw.row, true), previousCamera, box.center, box.extent);
+            place.isOccluded = previous.between && !previous.crossesNear &&
+                               !HzbRectVisible(polyteHzb, HzbRectOf(previous, previousCamera.viewSize),
+                                               previousCamera.hzbSize, previousCamera.hzbMips);
+        }
+    }
+
+    return place;
+}
+
+// 가려진 patch를 Post의 대기열에 넣는다. 자리가 없으면 버린다.
+void DeferPolytePatches(bool isDeferred, uint4 patchWords) {
+    const uint count = WaveActiveCountBits(isDeferred);
+    uint first = 0u;
+    if (WaveIsFirstLane() && count != 0u) {
+        polytePatchOccluded.InterlockedAdd(PolytePatchSplitQueued * 4u, count, first);
+    }
+
+    const uint at = WaveReadLaneFirst(first) + WavePrefixCountBits(isDeferred);
+    if (isDeferred && at < PolytePatchQueueCapacity) {
+        polytePatchOccluded.Store4((PolytePatchQueueStart + at * PolyteQueuedPatchWords) * 4u, patchWords);
+    }
+}
+
 ROCKS_WAVE_SIZE_32
 [numthreads(32, 1, 1)]
 void PolytePatchSplitCompute(uint3 groupId : SV_GroupID) {
@@ -181,35 +237,53 @@ void PolytePatchSplitCompute(uint3 groupId : SV_GroupID) {
     bool isFinished = false;
     uint code = 0u;
     bool isUnfinished = false;
+    bool isOccluded = false;
+    uint4 words = uint4(0u, 0u, 0u, 0u);
     if (place < end) {
-        const uint4 words = polytePatchSplit.Load4((PolytePatchQueueStart + place * PolyteQueuedPatchWords) * 4u);
+        words = polytePatchSplit.Load4((PolytePatchQueueStart + place * PolyteQueuedPatchWords) * 4u);
         const PolyteDrawCluster draw = LoadPolyteDrawCluster((words.x >> PolyteVisibilityTriangleBits) - 1u);
         const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+        const PolyteAttributeLayout attributes = LoadPolyteAttributeLayout(polytePages, draw.place);
         const uint triangleIndex = words.x & PolyteVisibilityTriangleMask;
         const uint row =
             PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, triangleIndex)) >>
             PolyteSectionBinShift;
         const PolyteDiceBase base = LoadPolyteDiceBase(draw, cluster, row);
         const uint3 corners = LoadPolyteTriangle(polytePages, cluster, triangleIndex);
-        const float3 position0 = PolyteDicePosition(base, cluster, corners.x);
-        const float3 position1 = PolyteDicePosition(base, cluster, corners.y);
-        const float3 position2 = PolyteDicePosition(base, cluster, corners.z);
-        float3 positions[3];
-        float4 clip[3];
+        float3 locals[3];
+        float3 translated[3];
+        float3 pushes[3];
+        uint corner;
         [unroll]
-        for (uint corner = 0u; corner < 3u; ++corner) {
-            positions[corner] =
-                PolytePatchMix(position0, position1, position2, PolytePatchWeights(words[corner + 1u]));
-            precise const float4 projected = mul(float4(positions[corner], 1.0), base.transform.toClip);
-            clip[corner] = projected;
+        for (corner = 0u; corner < 3u; ++corner) {
+            locals[corner] = PolyteDiceLocalPosition(base, cluster, corners[corner]);
+            translated[corner] = PolyteTranslatedPosition(base.transform, locals[corner]);
+            pushes[corner] = PolyteDiceLocalNormal(base, cluster, attributes, corners[corner]);
         }
 
-        const uint viewFlags = (uint)polyteViews[draw.view * PolyteViewFloat4Count + PolyteViewForward].w;
-        const float pad = polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
-        const PolytePatchBounds bounds =
-            MakePolytePatchBounds(base.transform.toClip, pad, base.use.nearDepth,
-                                  (viewFlags & (PolyteViewOrtho | PolyteViewNoNearClip)) == 0u);
-        if (IsPolytePatchInView(bounds, clip)) {
+        // 나눈 수는 cluster 래스터와 같은 자리에서 구해야 하므로 옮긴 꼭짓점을 섞는다(PolyteDice.rsh).
+        float3 places[3];
+        float3 positions[3];
+        float3 normals[3];
+        [unroll]
+        for (corner = 0u; corner < 3u; ++corner) {
+            const float3 weights = PolytePatchWeights(words[corner + 1u]);
+            places[corner] = PolytePatchMix(locals[0], locals[1], locals[2], weights);
+            positions[corner] = PolytePatchMix(translated[0], translated[1], translated[2], weights);
+            normals[corner] = PolytePatchMix(pushes[0], pushes[1], pushes[2], weights);
+        }
+
+        // 거리에 따라 약해진 변위는 0이나 가장 안쪽 사이에 있다.
+        const PolyteDisplacementRow displacement = base.use.displacement;
+        const float inner = -displacement.center * displacement.magnitude;
+        const float outer = (1.0 - displacement.center) * displacement.magnitude;
+        PolytePatchBox box =
+            MakePolytePatchBox(places, normals, min(min(inner, outer), 0.0), max(max(inner, outer), 0.0));
+        box.extent += HzbLocalPad(HzbAxisScale(LoadPolyteObject(draw.row, false)),
+                                  polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].x);
+        const PolytePatchPlace found = FindPolytePatchPlace(draw, box);
+        isOccluded = found.isOccluded;
+        if (found.isInView && !found.isOccluded) {
             const uint3 factors = PolyteDiceFactors(base, positions);
             isFinished = PolyteLargestFactor(factors) <= PolytePatchTableFactor;
             isUnfinished = !isFinished && level + 1u >= PolytePatchSplitLevels;
@@ -225,6 +299,9 @@ void PolytePatchSplitCompute(uint3 groupId : SV_GroupID) {
         }
     }
 
+    const bool isMain = PolytePatchSplit.polytePatchSplitSizes.z == PolyteCullMain;
+    DeferPolytePatches(isOccluded && isMain, words);
+    AddPolytePatchCount(PolytePatchSplitHidden, isOccluded && !isMain ? 1u : 0u);
     const uint at = TakePolytePatchPlace(PolytePatchSplitPatches, isFinished);
     if (isFinished && at < PolytePatchQueueCapacity) {
         polytePatchSplit.Store2((PolyteFinishedPatchStart + at * PolyteFinishedPatchWords) * 4u, uint2(place, code));

@@ -103,6 +103,16 @@ Post의 대기열은 Main에서 가려진 patch로 시작하고 Post의 cluster�
 
 상자의 HZB 시험은 cluster의 것과 같다. 움직이는 물체와 스킨은 이전 프레임의 변환으로 지난 HZB를 본다(UE `FBoxCull::Init`의 `PrevLocalToTranslatedWorld`).
 
+**상자**는 인스턴스 local 공간에서 잰다(`PolytePatchBox.rsh`, UE `DisplaceBounds`). 꼭짓점 셋의 상자를, 법선 셋을 감싸는 원뿔 안의 방향으로 변위의 최솟값과 최댓값만큼 민 범위까지 넓힌다. 모든 방향으로 넓히지 않으므로 완만한 땅의 상자가 얇고, 언덕 뒤의 patch가 가려진 것으로 나온다. WPO의 한도는 모든 방향으로 더한다. 거리에 따라 약해진 변위는 0과 가장 안쪽 값 사이에 있으므로 범위에 늘 0을 넣는다.
+
+| 단계 | 견주는 것 | 가려지면 |
+|---|---|---|
+| All(가림을 끔) | 화면만 | - |
+| Main | 이번 변환으로 화면, 이전 변환으로 지난 HZB | Post의 대기열에 넣는다 |
+| Post | 이번 변환으로 화면과 이번 HZB | 버리고 센다(`PolyteStateHiddenPatches`) |
+
+가림 시험을 빼는 물체(Renderer 53.5절)는 patch도 화면만 본다.
+
 MR6에서 없어지는 것: `PolyteTessellateClusters`, `PolyteTessellateTriangles`, `PolyteTessellateList`, 작은 삼각형 목록(32 MiB), `render.polyte.max_micro_triangles`, 하드웨어 변위 그리기. 남은 하드웨어 view(13.7절)가 이것들을 읽으므로 그 전에는 지우지 않는다. 화면과 가상 그림자에서는 compute를 켜면 돌지 않는다.
 
 ## 13.4 cluster 래스터
@@ -241,7 +251,7 @@ WPO만 쓰는 머티리얼은 culling이 고른 쪽(compute나 하드웨어)으�
 
 `render.polyte.compute_raster`를 끄면 모두 하드웨어로 간다. MR6에서 지울 때까지 그림을 견주는 데 쓴다.
 
-### 13.7.1 자료의 배치(MR2, 코드 끝)
+### 13.7.1 자료의 배치(MR2와 MR3, 코드 끝)
 
 상수는 `Shared/PolyteMaterialRasterLayout.h`에 있다.
 
@@ -252,6 +262,7 @@ WPO만 쓰는 머티리얼은 culling이 고른 쪽(compute나 하드웨어)으�
 - 대기열과 완성 patch의 상한은 `65,535 × 32`(2,097,120)다. UE의 2M(2,097,152)은 그룹 수가 dispatch 한 축의 한도를 하나 넘는다.
 - 단계의 간접 인자는 버퍼 둘을 번갈아 쓴다. 한 단계가 자기 인자를 읽으면서 다음 단계의 인자를 적기 때문이다(UE `PatchSplit`). 다음 단계의 시작은 첫 thread가, 그룹의 수는 자식을 넣는 쪽이 적는다. 인자는 단계마다 word 여덟(dispatch 셋, 항목 수, 시작)이다.
 - 머리는 word 64개다. 프레임마다 지울 것은 머리와 줄마다의 상태뿐이라, 상태부터의 view가 버퍼 정렬 256 byte에 맞아야 한다.
+- Main은 같은 배치의 버퍼를 하나 더 만들어 가려진 patch를 그 대기열에 넣는다. Post는 그 버퍼를 자기 것으로 쓰고(`PolytePatchSplitOutput::ForPost`) 줄마다의 인자, 변위 값, 나누기 표는 Main의 것을 다시 쓴다.
 - 나누기가 끝나면 카운터를 culling의 상태 버퍼에 옮겨 적는다(`PolyteStateQueuedPatches`부터 다섯). 넘쳤거나, 여섯 단계 뒤에도 남았거나, 버린 작은 삼각형이 있으면 한 번 경고한다.
 
 **factor는 WPO를 더하기 전의 바탕 위치로 구한다.** UE의 cluster 셰이더는 WPO 뒤, `PatchSplit`은 WPO 전의 위치를 쓴다. 그러면 한 변을 나눠 갖는 두 삼각형이 서로 다른 셰이더에서 다른 factor를 얻을 수 있다. Rocks는 두 셰이더가 같은 함수를 쓴다. 이름 있는 차이다.
@@ -312,7 +323,7 @@ MR1부터 MR5까지를 한 묶음으로 올려 재쿠킹을 한 번으로 줄인
 | MR1b(코드 끝) | 지금의 하드웨어 길도 표로 나눈다(PYD108). 장면에서 줄어든 삼각형과 시간은 MR0과 함께 잰다 |
 | MR1c | `WorkDistribution.rsh`, Vulkan의 wave 연산과 크기 32(코드 끝). page의 묶음과 C++ 참조, 시험(코드 끝, 13.4.1절) |
 | MR2(코드 끝, 빌드와 장면 확인 전) | 화면의 변위: cluster 래스터, 여섯 단계의 `PatchSplit`, patch 래스터, 마스크 |
-| MR3 | patch의 HZB 시험과 Post의 대기열 |
+| MR3(코드 끝, 빌드와 장면 확인 전) | patch의 HZB 시험과 Post의 대기열 |
 | MR4 | 가상 그림자의 변위 |
 | MR5 | WPO 머티리얼(화면과 가상 그림자) |
 | MR6 | 데모에서 같은 카메라로 전후를 잰다. 남은 하드웨어 변위 길을 옮기고 지운다 |

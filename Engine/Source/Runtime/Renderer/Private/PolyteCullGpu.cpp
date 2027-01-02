@@ -23,6 +23,7 @@
 
 #include "EngineComputeDispatch.h"
 #include "OwnedBuffer.h"
+#include "PolyteNoHzb.h"
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 
@@ -40,7 +41,6 @@ TraceScopeName PolyteInstanceCullPassName("Renderer.PolyteInstanceCull");
 TraceScopeName PolyteNodeCullPassName("Renderer.PolyteNodeCull");
 TraceScopeName PolyteClusterCullPassName("Renderer.PolyteClusterCull");
 TraceScopeName PolyteCullCountersPassName("Renderer.PolyteCullCounters");
-TraceScopeName PolyteNoHzbPassName("Renderer.PolyteNoHzb");
 
 constexpr char PolyteCullBoardLabel[] = "PolyteCullCounters";
 constexpr uint64 PolyteItemBytes = uint64{layout::PolyteItemWords} * sizeof(uint32);
@@ -53,27 +53,6 @@ static_assert(layout::PolyteRowMask == (1u << layout::PolyteRowBits) - 1u);
 static_assert(layout::PolyteMaxCullViews == 1u << layout::PolyteMapRunViewBits);
 static_assert(PolyteMapRun::Payload(PolyteMapRun::ViewMask, ~layout::PolyteRowMask) <=
               InstanceRun::MaxPayload);
-
-// 가림을 보지 않는 단계에서 셰이더의 HZB 자리만 채우는 1×1 텍스처다.
-Result<GraphTextureView> MakePolyteNoHzb(RenderGraph& graph) noexcept {
-    using Out = Result<GraphTextureView>;
-    graphics::TextureDesc desc;
-    desc.width = 1;
-    desc.height = 1;
-    desc.format = graphics::PixelFormat::R32Float;
-    desc.usage = graphics::TextureUsage::RenderTarget;
-    auto texture = graph.CreateTexture(desc, "PolyteNoHzb");
-    if (!texture) {
-        return Out::Failure(texture.Error());
-    }
-
-    GraphPassAccesses accesses(graph);
-    accesses.RenderTarget(texture.Value(), GraphLoadAction::Clear, graphics::ClearColor{});
-    auto cleared = graph.AddPass(PolyteNoHzbPassName, GraphPassKind::Raster, GraphPassFlags::None,
-                                 accesses, [](GraphPassContext&) noexcept {});
-    return cleared ? graph.CreateTextureView(texture.Value(), graphics::TextureViewDesc{})
-                   : Out::Failure(cleared.Error());
-}
 
 // 한 단계의 pass들을 차례로 넣는다. 처음 난 오류 뒤로는 넣지 않는다.
 class PolyteCullRecorder {

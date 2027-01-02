@@ -71,12 +71,22 @@ struct PolytePatchSplitOutput {
     // 채우는 pass가 쓰는 view(R32Uint)다.
     GraphBuffer rowArguments;
     GraphBufferView rowArgumentsWrite;
+    // Main만 있다. 지난 HZB에 가려진 patch가 들어가고, Post가 patches로 쓴다(ForPost).
+    GraphBuffer occluded;
     // 줄마다의 변위 값(RGBA32Float)과 patch의 나누기 표(PolyteBinding::patchTable)다.
     GraphBufferView displacement;
     GraphBufferView patchTable;
 
     bool IsEmpty() const noexcept {
         return patches.IsNull();
+    }
+
+    // Post가 쓸 것이다. 대기열은 Main이 미룬 patch로 시작하고 나머지 버퍼는 다시 쓴다.
+    PolytePatchSplitOutput ForPost() const noexcept {
+        PolytePatchSplitOutput post = *this;
+        post.patches = occluded;
+        post.occluded = GraphBuffer();
+        return post;
     }
 };
 

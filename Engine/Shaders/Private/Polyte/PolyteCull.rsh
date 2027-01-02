@@ -22,6 +22,7 @@
 #include "/Engine/Generated/RendererShaders/PolyteCullParameters.rsh"
 #include "/Engine/Private/Polyte/PolyteAttachment.rsh"
 #include "/Engine/Private/Polyte/PolyteCullBend.rsh"
+#include "/Engine/Private/Polyte/PolyteHzbView.rsh"
 #include "/Engine/Private/Polyte/PolyteSkin.rsh"
 #if POLYTE_VIRTUAL_SHADOWS
 #include "/Engine/Private/Polyte/PolyteWindow.rsh"
@@ -80,38 +81,6 @@ PolyteView LoadPolyteView(uint view) {
     result.hardwareScale = polyteViews[base + PolyteViewPreviousCameraHigh].w;
     result.forward = forward.xyz;
     return result;
-}
-
-HzbCamera LoadPolyteCamera(uint view, uint flags, bool previous) {
-    const uint base = view * PolyteViewFloat4Count;
-    const uint clip = base + (previous ? PolyteViewPreviousClip : PolyteViewClip);
-    const float4 sizes = polyteViews[base + (previous ? PolyteViewPreviousSizes : PolyteViewSizes)];
-    const float4 projection = polyteViews[base + PolyteViewProjection];
-    const float4 mips = polyteViews[base + PolyteViewMips];
-    HzbCamera camera;
-    camera.translatedToClip =
-        float4x4(polyteViews[clip], polyteViews[clip + 1u], polyteViews[clip + 2u], polyteViews[clip + 3u]);
-    camera.positionHigh = polyteViews[base + (previous ? PolyteViewPreviousCameraHigh : PolyteViewCameraHigh)].xyz;
-    camera.positionLow = polyteViews[base + (previous ? PolyteViewPreviousCameraLow : PolyteViewCameraLow)].xyz;
-    camera.projection = previous ? projection.zw : projection.xy;
-    camera.ortho = (flags & PolyteViewOrtho) != 0u;
-    camera.nearClip = (flags & PolyteViewNoNearClip) == 0u;
-    camera.viewSize = int2(sizes.xy);
-    camera.hzbSize = int2(sizes.zw);
-    camera.hzbMips = (uint)(previous ? mips.y : mips.x);
-    return camera;
-}
-
-HzbObject LoadPolyteObject(uint row, bool previous) {
-    const uint base = row * GpuSceneInstanceFloat4Count;
-    const uint columns = base + (previous ? GpuScenePreviousMatrixFloat4 : GpuSceneCurrentMatrixFloat4);
-    HzbObject object;
-    object.positionHigh =
-        polyteScene[base + (previous ? GpuScenePreviousPositionFloat4 : GpuSceneCurrentPositionFloat4)].xyz;
-    object.column0 = polyteScene[columns];
-    object.column1 = polyteScene[columns + 1u];
-    object.column2 = polyteScene[columns + 2u];
-    return object;
 }
 
 // 1 cm의 거리를 1로 본 투영 배율이다: LOD 구 안에서 가장 작은 값이다(UE GetProjectedEdgeScales의 min). 노드와

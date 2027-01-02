@@ -237,6 +237,10 @@ struct alignas(16) PolytePatchSplitParameters {
         polytePatchRowArguments;
     // culling의 카운터다. 이 단계의 수를 남긴다.
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteState;
+    // Main은 이전 프레임의, Post는 현재의 furthest 피라미드다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
+    // Main에서 가려진 patch를 넣는 Post의 polytePatchSplit이다. 다른 단계는 적지 않는다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polytePatchOccluded;
 };
 
 // 그 상수다(16 byte — 뜻은 Polyte/PolytePatchSplit.rsf).

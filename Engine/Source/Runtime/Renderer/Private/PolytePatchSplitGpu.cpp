@@ -11,11 +11,13 @@
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/PolyteShaderTypes.h>
+#include <Shared/PolyteCullLayout.h>
 #include <Shared/PolyteMaterialRasterLayout.h>
 #include <Shared/PolyteShadingLayout.h>
 
 #include "EngineComputeDispatch.h"
 #include "PolyteDisplacementUpload.h"
+#include "PolyteNoHzb.h"
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 
@@ -66,6 +68,32 @@ Result<ArgumentBuffer> CreateArguments(RenderGraph& graph, uint64 words,
     }
 
     return Out::Success(ArgumentBuffer{buffer.Value(), read.Value(), write.Value()});
+}
+
+// 대기열과 목록의 버퍼를 만들고 카운터와 줄 상태를 비운다. 목록은 쓴 자리만 읽는다.
+Result<GraphBuffer> CreatePatches(RenderGraph& graph, uint64 words, uint64 stateWords) noexcept {
+    auto patches = radia_lighting::CreateRawBuffer(graph, words, "PolytePatchSplit");
+    if (!patches) {
+        return Result<GraphBuffer>::Failure(patches.Error());
+    }
+
+    graphics::BufferViewDesc range;
+    range.kind = graphics::BufferViewKind::Raw;
+    range.access = graphics::ViewAccess::ReadWrite;
+    range.elementCount = layout::PolytePatchSplitHeaderWords;
+    auto header = graph.CreateBufferView(patches.Value(), range);
+    range.offset = uint64{layout::PolytePatchRowStart} * sizeof(uint32);
+    range.elementCount = stateWords;
+    auto state = graph.CreateBufferView(patches.Value(), range);
+    if (!header || !state) {
+        return Result<GraphBuffer>::Failure(!header ? header.Error() : state.Error());
+    }
+
+    const GraphBufferView cleared[] = {header.Value(), state.Value()};
+    auto added = engine_compute::AddRawClear(graph, Span<const GraphBufferView>(cleared), 0u,
+                                             ClearPassName, "Polyte patch counters");
+    return added ? Result<GraphBuffer>::Success(patches.Value())
+                 : Result<GraphBuffer>::Failure(added.Error());
 }
 
 uint64 RowCountOf(const PolyteMaterialClusterInputs& clusters) noexcept {
@@ -158,39 +186,24 @@ PolytePatchSplitGpu::Begin(const SceneGpuFrame& frame, const PolyteSettings& set
     const uint64 words =
         layout::PolytePatchRowStart + stateWords +
         uint64{layout::PolytePatchQueueCapacity} * layout::PolyteFinishedPatchWords;
-    auto patches = radia_lighting::CreateRawBuffer(graph, words, "PolytePatchSplit");
+    auto patches = polyte_patch_split::CreatePatches(graph, words, stateWords);
+    // 가려진 patch를 Post까지 들고 가는 버퍼는 Post의 나머지 단계도 쓰므로 크기가 같다.
+    const bool needsPost = clusters.culled->needsPost;
+    auto occluded = needsPost ? polyte_patch_split::CreatePatches(graph, words, stateWords)
+                              : Result<GraphBuffer>::Success(GraphBuffer());
     auto arguments = polyte_patch_split::CreateArguments(
         graph, rowCount * layout::PolyteBinArgumentWords, "PolytePatchRowArguments");
     const auto displacement = UploadPolyteDisplacement(graph, rows, settings, inputs);
-    if (!patches || !arguments || !displacement) {
+    if (!patches || !occluded || !arguments || !displacement) {
         return Out::Failure(!patches     ? patches.Error()
+                            : !occluded  ? occluded.Error()
                             : !arguments ? arguments.Error()
                                          : displacement.Error());
     }
 
-    // 목록은 쓴 자리만 읽으므로 앞의 카운터와 줄 상태만 지운다.
-    graphics::BufferViewDesc range;
-    range.kind = graphics::BufferViewKind::Raw;
-    range.access = graphics::ViewAccess::ReadWrite;
-    range.elementCount = layout::PolytePatchSplitHeaderWords;
-    auto header = graph.CreateBufferView(patches.Value(), range);
-    range.offset = uint64{layout::PolytePatchRowStart} * sizeof(uint32);
-    range.elementCount = stateWords;
-    auto state = graph.CreateBufferView(patches.Value(), range);
-    if (!header || !state) {
-        return Out::Failure(!header ? header.Error() : state.Error());
-    }
-
-    const GraphBufferView cleared[] = {header.Value(), state.Value()};
-    if (auto added =
-            engine_compute::AddRawClear(graph, Span<const GraphBufferView>(cleared), 0u,
-                                        polyte_patch_split::ClearPassName, "Polyte patch counters");
-        !added) {
-        return Out::Failure(added.Error());
-    }
-
     PolytePatchSplitOutput out;
     out.patches = patches.Value();
+    out.occluded = occluded.Value();
     out.rowArguments = arguments.Value().buffer;
     out.rowArgumentsWrite = arguments.Value().write;
     out.displacement = displacement.Value();
@@ -200,7 +213,8 @@ PolytePatchSplitGpu::Begin(const SceneGpuFrame& frame, const PolyteSettings& set
 
 Result<void> PolytePatchSplitGpu::AddSplits(const SceneGpuFrame& frame,
                                             const PolyteTessellateInputs& inputs,
-                                            const PolytePatchSplitOutput& patches) const noexcept {
+                                            const PolytePatchSplitOutput& patches,
+                                            GraphTextureView hzb) const noexcept {
     namespace layout = polyte_layout;
     const PolyteMaterialClusterInputs& clusters = inputs.clusters;
     if (patches.IsEmpty()) {
@@ -227,6 +241,19 @@ Result<void> PolytePatchSplitGpu::AddSplits(const SceneGpuFrame& frame,
         level = made.Value();
     }
 
+    // 미룰 자리가 있으면 Main, HZB만 있으면 Post다.
+    const uint32 phase = !patches.occluded.IsNull() ? layout::PolyteCullMain
+                         : !hzb.IsNull()            ? layout::PolyteCullPost
+                                                    : layout::PolyteCullAll;
+    if (hzb.IsNull()) {
+        auto none = MakePolyteNoHzb(graph);
+        if (!none) {
+            return Result<void>::Failure(none.Error());
+        }
+
+        hzb = none.Value();
+    }
+
     radia_lighting::GraphViews views(graph);
     PolytePatchSplitParameters shared;
     shared.polyteScene.view = culled.scene;
@@ -244,6 +271,9 @@ Result<void> PolytePatchSplitGpu::AddSplits(const SceneGpuFrame& frame,
     shared.polytePatchNextArguments.view = levels[1].write;
     shared.polytePatchRowArguments.view = patches.rowArgumentsWrite;
     shared.polyteState.view = views.Write(culled.state);
+    shared.polyteHzb.view = hzb;
+    shared.polytePatchOccluded.view =
+        views.Write(patches.occluded.IsNull() ? patches.patches : patches.occluded);
     if (auto made = views.Status(); !made) {
         return made;
     }
@@ -259,7 +289,7 @@ Result<void> PolytePatchSplitGpu::AddSplits(const SceneGpuFrame& frame,
         }
 
         *parameters = values;
-        constants.polytePatchSplitSizes = shader::ShaderUint4{step, rows, 0u, 0u};
+        constants.polytePatchSplitSizes = shader::ShaderUint4{step, rows, phase, 0u};
         return engine_compute::AddDispatch(graph, frame.cache, frame.shaders, pass.entry, *pass.map,
                                            parameters, constants, groups, name, indirect);
     };

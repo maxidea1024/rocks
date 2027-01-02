@@ -13,6 +13,7 @@
 //   else { const uint3 counts = PolyteDiceSplitCounts(factors); ... }         // patch로 나눈다
 #pragma once
 
+#include "/Engine/Private/Polyte/PolyteAttributes.rsh"
 #include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteDisplacementTable.rsh"
 #include "/Engine/Private/Polyte/PolyteDrawCluster.rsh"
@@ -56,12 +57,34 @@ PolyteDiceBase LoadPolyteDiceBase(PolyteDrawCluster draw, PolyteCluster cluster,
     return base;
 }
 
-// 카메라 상대 위치(cm — 스킨과 곡선 변형 뒤, WPO와 변위 앞)다.
+// 인스턴스 local 위치(cm — 스킨과 곡선 변형 뒤, WPO와 변위 앞)다.
+float3 PolyteDiceLocalPosition(PolyteDiceBase base, PolyteCluster cluster, uint vertexIndex) {
+    return DeformPolytePosition(base.deform,
+                                LoadPolytePosedPosition(polytePages, polyteSkin, cluster, vertexIndex, base.pose));
+}
+
+// 카메라 상대 위치(cm)다.
 float3 PolyteDicePosition(PolyteDiceBase base, PolyteCluster cluster, uint vertexIndex) {
-    return PolyteTranslatedPosition(
-        base.transform,
-        DeformPolytePosition(base.deform,
-                             LoadPolytePosedPosition(polytePages, polyteSkin, cluster, vertexIndex, base.pose)));
+    return PolyteTranslatedPosition(base.transform, PolyteDiceLocalPosition(base, cluster, vertexIndex));
+}
+
+// 꼭짓점을 미는 인스턴스 local 방향이다.
+float3 PolyteDiceLocalNormal(PolyteDiceBase base, PolyteCluster cluster, PolyteAttributeLayout attributes,
+                             uint vertexIndex) {
+    float3 normal = LoadPolyteVertexFrame(polytePages, attributes, vertexIndex).normal;
+    if (PolytePoseMoves(base.pose)) {
+        normal = PolytePoseNormal(base.pose,
+                                  LoadPolytePoseMatrix(polytePages, polyteSkin, cluster, vertexIndex, base.pose),
+                                  normal);
+    }
+
+    if (base.deform.bends) {
+        const float3 position = LoadPolytePosedPosition(polytePages, polyteSkin, cluster, vertexIndex, base.pose);
+        normal = SplineMeshDeformDirection(base.deform.spline,
+                                           SplineMeshSliceAtPosition(base.deform.spline, position), normal);
+    }
+
+    return normal;
 }
 
 // 변마다의 토막 수(1 이상)다. 차례는 꼭짓점 0–1, 1–2, 2–0이고, 두 끝을 바꿔도 같다.
