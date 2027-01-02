@@ -21,12 +21,12 @@ namespace {
 
 // 진행 펼침 목록의 작업 사이 간격이다(UE SStatusBarProgressArea 목록 줄 사이 여백).
 constexpr float StatusBarProgressListRowSpacing = 8.0f;
+// 펼침 목록이 진행 영역보다 좁은 만큼이다(UE OnGetProgressBarMenuContent — 폭 − 8).
+constexpr float ProgressListInset = 8.0f;
 // 진행 펼침 목록의 둘레 여백이다(메뉴 패널 여백 4는 글이 테두리에 붙어 보인다).
 constexpr Vec4 StatusBarProgressListPadding{8.0f, 8.0f, 8.0f, 8.0f};
 // 상태 글이 이보다 좁게 남으면 숨긴다(말줄임해도 읽을 글자가 남지 않는다).
 constexpr float StatusBarTextMinWidth = 80.0f;
-// 상태 표시줄 글이다.
-constexpr TextLiteral StatusReadyText = Loc("Shell.Status.Ready", "Ready");
 
 } // namespace
 
@@ -76,7 +76,7 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
     }
 
     // 왼쪽 상태 글, 오른쪽 진행 영역이다(28장 STD100 — 보일 작업이 없으면 접힌다).
-    auto statusLabel = makeLabel.Execute(StatusReadyText, ui::FontStyle{});
+    auto statusLabel = makeLabel.Execute(ui::BlankIfEmpty(Text{}), ui::FontStyle{});
     if (!statusLabel) {
         return Result<ShellStatusBar>::Failure(statusLabel.Error());
     }
@@ -95,7 +95,7 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
 
     const StatusBarProgressListStyle listStyle{.background = menuStyle.Value().background,
                                                .padding = StatusBarProgressListPadding,
-                                               .width = progressWidth.Value(),
+                                               .width = progressWidth.Value() - ProgressListInset,
                                                .barHeight = progressBarHeight.Value(),
                                                .rowSpacing = StatusBarProgressListRowSpacing};
     if (auto built = progress.Value()->Build({.width = progressWidth.Value(),
@@ -197,8 +197,7 @@ Result<void> ShowShellStatusText(const ShellStatusBar& bar, const Text& text,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return bar.statusText->BindText(text.IsEmpty() ? Text(StatusReadyText) : text.Clone(), shaper,
-                                    ui::FontStyle{});
+    return bar.statusText->BindText(ui::BlankIfEmpty(text), shaper, ui::FontStyle{});
 }
 
 } // namespace rocks::editor

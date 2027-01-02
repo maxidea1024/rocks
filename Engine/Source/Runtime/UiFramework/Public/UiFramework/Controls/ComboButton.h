@@ -33,6 +33,8 @@ public:
         // 눌러 열 때도 초점을 메뉴 안 첫 초점 요소로 옮길지다(UE SComboButton
         // SetMenuContentWidgetToFocus — 메뉴에 검색 상자가 있으면 켠다).
         bool focusMenuOnOpen = false;
+        // 메뉴를 여는 자리다(UE SComboButton MenuPlacement — 창 아래쪽 콤보는 Above 쪽).
+        MenuPlacement placement = MenuPlacement::ComboBox;
         ElementArgs common{};
     };
 

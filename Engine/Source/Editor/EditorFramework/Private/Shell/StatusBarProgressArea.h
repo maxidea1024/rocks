@@ -1,5 +1,6 @@
 #pragma once
 
+#include "StatusBarProgressLine.h"
 #include "StatusBarProgressList.h"
 
 #include "../Progress/ProgressDisplayModel.h"
@@ -10,10 +11,8 @@
 #include <Core/Text/StringView.h>
 
 namespace rocks::ui {
-class MenuAnchor;
-class ProgressBar;
+class ComboButton;
 class SizeBox;
-class TextLabel;
 class TextShaper;
 } // namespace rocks::ui
 
@@ -25,14 +24,14 @@ struct StatusBarProgressMetrics {
     float width = 0.0f;
     // 막대 높이다(UE SStatusBarProgressWidget HeightOverride 8).
     float barHeight = 0.0f;
-    // 글과 막대 사이다(UE 4).
+    // 영역의 좌우 여백이다(UE SStatusBarProgressArea 4).
     float spacing = 0.0f;
 };
 
 // 셸 상태 표시줄 오른쪽 진행 영역이다(28장 STD100 — UE SStatusBarProgressArea): 미완 Background
-// 작업 글과 막대를 한 줄로 보이고 보일 작업이 없으면 접힌다. 상태 표시줄이 한 줄이라 UE처럼 글
-// 아래 막대를 두지 않고 옆에 둔다. 누르면 위로 작업 목록을 펼친다(28.5절 4 — UE SimpleComboButton,
-// MenuPlacement_AboveAnchor). UI 스레드에서만 쓴다.
+// 작업의 글, 막대, 퍼센트(StatusBarProgressLine)와 콤보 화살표를 보이고 보일 작업이 없으면 접힌다.
+// 누르면 위로 작업 목록을 펼친다(28.5절 4 — UE SimpleComboButton, MenuPlacement_AboveAnchor). UI
+// 스레드에서만 쓴다.
 //
 // 사용 예:
 //   StatusBarProgressArea area(allocator, shaper);
@@ -85,7 +84,7 @@ public:
     // 막대 값과 marquee 여부다(self-test).
     float BarValue() const noexcept;
     bool IsMarquee() const noexcept {
-        return marquee_;
+        return line_.IsMarquee();
     }
 
 private:
@@ -98,11 +97,9 @@ private:
     TaskSource rows_;
     StatusBarProgressList::CancelAction onCancel_;
     SharedPtr<StatusBarProgressList> list_;
-    SharedPtr<ui::MenuAnchor> anchor_;
+    SharedPtr<ui::ComboButton> anchor_;
     SharedPtr<ui::SizeBox> root_;
-    SharedPtr<ui::TextLabel> label_;
-    SharedPtr<ui::ProgressBar> bar_;
-    bool marquee_ = false;
+    StatusBarProgressLine line_;
 };
 
 } // namespace rocks::editor
