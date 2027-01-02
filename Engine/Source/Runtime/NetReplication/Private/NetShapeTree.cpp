@@ -149,6 +149,35 @@ Result<void> NetShapeTree::BuildArguments(const TypeLease& type, uint32 rpc,
     return Result<void>::Success();
 }
 
+Result<void> NetShapeTree::BuildInput(const TypeLease& type, NetSchemaFailure& failure) noexcept {
+    static constexpr FieldNetMeta Split{.split = true};
+    failure_ = &failure;
+    auto shapes = MakeShapes(1);
+    if (!shapes) {
+        return Result<void>::Failure(shapes.Error());
+    }
+
+    NetValueShape& shape = shapes.Value()[0];
+    shape.id = type.Id();
+    shape.name = NetTypeName(type);
+    shape.kind = ValueKind::Struct;
+    shape.type = type.Id();
+    shape.net = &Split;
+    failure.field = shape.name;
+    if (auto filled = FillStruct(shape, type.Struct()); !filled) {
+        return filled;
+    }
+
+    auto kept = Keep(Move(shapes.Value()));
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    failure = {};
+    fields_ = kept.Value();
+    return Result<void>::Success();
+}
+
 Array<TypeLease> NetShapeTree::TakeTypes() noexcept {
     return Move(types_);
 }

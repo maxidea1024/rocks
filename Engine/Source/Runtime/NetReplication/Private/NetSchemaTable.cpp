@@ -4,53 +4,81 @@
 #include <NetBase/NetMemory.h>
 
 namespace rocks::net {
+namespace {
 
-NetSchemaTable::NetSchemaTable() noexcept : types_(NetAllocator()) {
-}
-
-Result<NetSchemaTable>
-NetSchemaTable::TryMake(Span<const SharedPtr<const NetTypeSchema>> types) noexcept {
-    NetSchemaTable table;
-    if (auto reserved = table.types_.TryReserve(types.Size()); !reserved) {
-        return Result<NetSchemaTable>::Failure(reserved.Error());
+// 안정 타입 ID 순으로 모은다.
+template <class Schema>
+Result<void> Gather(Span<const SharedPtr<const Schema>> from,
+                    Array<SharedPtr<const Schema>>& to) noexcept {
+    if (auto reserved = to.TryReserve(from.Size()); !reserved) {
+        return reserved;
     }
 
-    for (const SharedPtr<const NetTypeSchema>& type : types) {
+    for (const SharedPtr<const Schema>& type : from) {
         if (!type) {
-            return Result<NetSchemaTable>::Failure(ErrorCode::InvalidArgument);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (auto pushed = table.types_.TryPushBack(type); !pushed) {
-            return Result<NetSchemaTable>::Failure(pushed.Error());
+        if (auto pushed = to.TryPushBack(type); !pushed) {
+            return pushed;
         }
     }
 
-    algo::Sort(table.types_.View(), [](const SharedPtr<const NetTypeSchema>& left,
-                                       const SharedPtr<const NetTypeSchema>& right) noexcept {
+    algo::Sort(to.View(), [](const SharedPtr<const Schema>& left,
+                             const SharedPtr<const Schema>& right) noexcept {
         return GuidLess(left->Type().Id(), right->Type().Id());
     });
-    for (usize index = 1; index < table.types_.Size(); ++index) {
-        if (table.types_[index - 1]->Type().Id() == table.types_[index]->Type().Id()) {
-            return Result<NetSchemaTable>::Failure(ErrorCode::InvalidArgument);
+    for (usize index = 1; index < to.Size(); ++index) {
+        if (to[index - 1]->Type().Id() == to[index]->Type().Id()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return Result<NetSchemaTable>::Success(Move(table));
+    return Result<void>::Success();
 }
 
-uint32 NetSchemaTable::Find(TypeId type) const noexcept {
+template <class Schema>
+uint32 FindSorted(Span<const SharedPtr<const Schema>> types, TypeId type) noexcept {
+    const auto count = static_cast<uint32>(types.Size());
     uint32 low = 0;
-    uint32 high = Count();
+    uint32 high = count;
     while (low < high) {
         const uint32 middle = low + (high - low) / 2;
-        if (GuidLess(types_[middle]->Type().Id(), type)) {
+        if (GuidLess(types[middle]->Type().Id(), type)) {
             low = middle + 1;
         } else {
             high = middle;
         }
     }
 
-    return low < Count() && types_[low]->Type().Id() == type ? low : NotFound;
+    return low < count && types[low]->Type().Id() == type ? low : NetSchemaTable::NotFound;
+}
+
+} // namespace
+
+NetSchemaTable::NetSchemaTable() noexcept : types_(NetAllocator()), inputs_(NetAllocator()) {
+}
+
+Result<NetSchemaTable>
+NetSchemaTable::TryMake(Span<const SharedPtr<const NetTypeSchema>> types,
+                        Span<const SharedPtr<const NetInputSchema>> inputs) noexcept {
+    NetSchemaTable table;
+    auto gathered = Gather(types, table.types_);
+    if (gathered) {
+        gathered = Gather(inputs, table.inputs_);
+    }
+
+    return gathered ? Result<NetSchemaTable>::Success(Move(table))
+                    : Result<NetSchemaTable>::Failure(gathered.Error());
+}
+
+uint32 NetSchemaTable::Find(TypeId type) const noexcept {
+    return FindSorted(types_.View(), type);
+}
+
+SharedPtr<const NetInputSchema> NetSchemaTable::FindInput(TypeId type) const noexcept {
+    const uint32 found = FindSorted(inputs_.View(), type);
+    return found != NotFound ? inputs_[found] : SharedPtr<const NetInputSchema>{};
 }
 
 } // namespace rocks::net

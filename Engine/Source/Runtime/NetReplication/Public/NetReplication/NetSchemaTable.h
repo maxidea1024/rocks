@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <NetReplication/NetInputSchema.h>
 #include <NetReplication/NetTypeSchema.h>
 
 namespace rocks::net {
@@ -15,13 +16,16 @@ namespace rocks::net {
 //   const SharedPtr<const NetTypeSchema> types[] = {actor, mesh};
 //   auto table = NetSchemaTable::TryMake(types);
 //   const uint32 number = table.Value().Find(typeId);
+//
+// 입력 타입(NetInput)은 번호를 wire에 싣지 않으므로 따로 둔다. 두 쪽이 같은 것을 가졌는지만 본다.
 class NetSchemaTable {
 public:
     static constexpr uint32 NotFound = NumericLimits<uint32>::Max();
 
     // 오류: 빈 포인터나 같은 타입이 두 번 있으면 InvalidArgument, OutOfMemory.
     ROCKS_NETREPLICATION_API static Result<NetSchemaTable>
-    TryMake(Span<const SharedPtr<const NetTypeSchema>> types) noexcept;
+    TryMake(Span<const SharedPtr<const NetTypeSchema>> types,
+            Span<const SharedPtr<const NetInputSchema>> inputs = {}) noexcept;
 
     ROCKS_NETREPLICATION_API NetSchemaTable() noexcept;
 
@@ -36,8 +40,17 @@ public:
     // 없으면 NotFound다.
     ROCKS_NETREPLICATION_API uint32 Find(TypeId type) const noexcept;
 
+    // 안정 타입 ID 순이다.
+    Span<const SharedPtr<const NetInputSchema>> Inputs() const noexcept {
+        return inputs_.View();
+    }
+
+    // 없으면 null이다.
+    ROCKS_NETREPLICATION_API SharedPtr<const NetInputSchema> FindInput(TypeId type) const noexcept;
+
 private:
     Array<SharedPtr<const NetTypeSchema>> types_;
+    Array<SharedPtr<const NetInputSchema>> inputs_;
 };
 
 } // namespace rocks::net
