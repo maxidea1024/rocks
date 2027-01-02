@@ -55,9 +55,12 @@ public:
     }
 
 private:
+    friend class VoxelSurroundings;
+
     struct Placed {
         PolyteAttachment source;
         Placement placement;
+        BoxTree::Box box;
     };
 
     const VoxelSurface& SurfaceOf(uint32 placed) const noexcept {
