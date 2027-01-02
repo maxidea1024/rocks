@@ -1,0 +1,27 @@
+# Rocks 메시 모델링 도구 상세 설계
+
+기준일: 2027-01-02, 개정 1. 상태: **설계(교차 검증 반영)**.
+
+이 문서 묶음은 에디터 안에서 메시를 직접 고치는 도구를 정한다. 첫 대상은 스킨 메시 편집기다. 툴바의 "Editing Tools"를 켜면 도구 목록(Toolbox)이 나오고, 도구를 하나 골라 미리 보며 고친 뒤 Accept나 Cancel로 끝낸다. 예: 어깨가 접힐 때 무너지는 팔의 가중치를 칠해 고친다. [메시 편집기](../MeshEditor/20-MX9iRelatedAssets.ko.md)의 MX9i4가 이 문서로 옮겨 왔다.
+
+근거 문서:
+
+- [메시 편집기](../MeshEditor/README.ko.md): 창, 미리보기, 탭.
+- [동적 메시](../DynamicMesh/README.ko.md): 편집할 수 있는 메시(`DynamicMesh`), 변경 기록(`MeshChange`).
+- [에디터의 Transaction](../RocksStrata/15-Transactions.ko.md), [편집 문서](../RocksStrata/19-EditDocuments.ko.md).
+- UE 5.8 원본(로컬 클론). 경로 약어: `ITF/` = `Engine/Source/Runtime/InteractiveToolsFramework/`, `SKM/` = `Engine/Plugins/Animation/SkeletalMeshModelingTools/Source/SkeletalMeshModelingTools/Private/`, `EM` = `SKM/SkeletalMeshModelingToolsEditorMode.cpp`, `MTE/` = `Engine/Plugins/Editor/ModelingToolsEditorMode/Source/ModelingToolsEditorMode/`.
+
+| 장 | 내용 |
+|---|---|
+| [1. 범위·모듈·단계·결정](01-ScopeStages.ko.md) | 범위, 모듈, 이름 대응, 단계 MM1–MM13, 결정 MMD1– |
+| [2. 도구 틀](02-ToolSession.ko.md) | MM1 — 도구 하나의 수명, 되돌리기, 입력, 설정, 시험 |
+| [3. 편집 중인 메시](03-EditingMesh.ko.md) | MM2·MM3 — 스킨을 아는 메시, 미리보기, 적용과 버리기, 시험 |
+| [4. Toolbox](04-Toolbox.ko.md) | MM4 — 창의 확장 자리, 툴바, 패널, 첫 도구 둘, 시험 |
+
+MM5 뒤의 도구는 저마다 구현하기 전에 자기 장을 쓴다.
+
+## 개정 이력
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2027-01-02 | 첫 설계(1–4장). 독립 교차 검증의 지적 15건을 반영했다 |

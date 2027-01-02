@@ -1,0 +1,105 @@
+# 2. 도구 틀 (MM1)
+
+## 2.1 도구
+
+```cpp
+// 메시를 고치는 도구 하나다. 시작할 때마다 새로 만들고 끝나면 부순다.
+class MeshTool : public EditorViewportInteraction {
+public:
+    virtual Result<void> Start(MeshToolContext& context) noexcept = 0;
+    // end가 Accept면 결과를 context.Commit으로 넘긴다. 실패하면 도구는 끝나지 않는다.
+    virtual Result<void> Finish(MeshToolEnd end) noexcept = 0;
+
+    virtual bool HasAccept() const noexcept;    // 기본 참
+    virtual bool CanAccept() const noexcept;    // 바뀐 것이 있는가
+    virtual Result<void> DrawElements(const render::ViewDesc&, SceneViewElements&) noexcept;
+    virtual bool NeedsTick() const noexcept;
+    virtual void Tick(double seconds) noexcept;
+    virtual bool OnKeyEvent(const ui::KeyEvent&) noexcept;
+    virtual EditorViewportGizmoTarget* GizmoTarget() noexcept;
+    // Inspector에 보일 설정 객체다. 사용자가 고치면 OnSettingsChanged가 온다.
+    virtual Span<const ObjectHandle> Settings() const noexcept;
+    virtual void OnSettingsChanged(ObjectHandle settings) noexcept;
+};
+```
+
+`HasAccept`가 거짓인 도구는 고치는 대로 결과이고 `Complete`로 끝난다. 화면에는 Accept와 Cancel 대신 Complete 하나가 보인다.
+
+## 2.2 세션
+
+`MeshToolSession`은 등록한 도구를 시작하고 끝낸다. 창이 하나를 갖는다.
+
+- `Register(MeshToolDesc)`: id, 이름, 도움말, 아이콘, 묶음, 쓸 수 있는지 묻는 함수, 만드는 함수. 토큰을 놓으면 뗀다. 켜진 도구를 떼면 먼저 `Cancel`로 끝낸다.
+- `Start(id)`: 켜진 도구가 있으면 먼저 끝낸다. 수락할 수 있으면 수락, 아니면 취소, 둘 다 없는 도구면 완료다(`ITF/Private/InteractiveToolManager.cpp` 264–290행, 기본값 `CustomizableAcceptIfAble`). 앞 도구의 수락이 실패하면 새 도구를 시작하지 않고 앞 도구가 남는다.
+- `End(MeshToolEnd)`: 2.4절의 차례로 끝낸다. `Finish`가 실패하면 도구는 켜진 채 남는다. `Cancel`은 실패할 수 없다. 오류를 돌려주면 Error를 남기고 끝낸다.
+- 도구의 함수 안에서 부른 `Start`와 `End`는 그 함수가 끝난 뒤로 미룬다. 자기 안에서 부서지지 않는다. 마지막 요청 하나만 남긴다.
+- 알림: 시작함, 끝남(까닭 포함), 설정이 바뀜. 패널과 덮개가 듣는다.
+
+세션은 창, 에셋, 스킨 메시를 모른다. `MeshToolContext`가 대상을 준다: 편집 중인 메시, 미리보기 viewport, 기록부, 알림 글. 그래서 창 없이 시험하고, 레벨의 모델링 모드도 같은 세션을 쓴다.
+
+## 2.3 키
+
+세션이 미리보기 viewport의 도구(`EditorPreviewViewportTool`)가 된다. 스킨 메시 창에는 이미 `SkeletalMeshViewTool`이 있어 viewport에 거는 것은 지금처럼 그것이고, 그것이 세션을 품는다(천 칠하기를 품는 방식과 같다). 도구가 켜진 동안 본 고르기와 섹션 고르기는 도구가 허락할 때만 한다.
+
+Enter는 수락하거나 완료하고, Esc는 취소하거나 완료한다. UE는 레벨의 모델링 모드에서만 두 키를 잇는다(`MTE/Private/ModelingToolsEditorMode.cpp` 2149행과 2159행). 우리는 세션이 이어 두 곳이 같다. 글 칸에 초점이 있으면 그 칸이 먼저 받는다. 천 칠하기와 도구는 함께 켜지지 않는다. 하나를 켜면 다른 하나가 끝난다.
+
+## 2.4 되돌리기
+
+도구가 켜진 동안의 변경은 `MeshToolStep`으로 문서 기록부에 들어간다. 이 단계는 에셋의 내용을 바꾸지 않으므로(`ChangesContent`가 거짓) 문서에 저장할 것이 생겼다고 표시되지 않는다. 단계의 크기(`SnapshotBytes`)는 쥔 `MeshChange`의 byte다.
+
+**시작.** "도구 시작" 단계를 하나 넣는다. 사용자가 이것까지 되돌리면 도구가 취소된다. 기록부가 적용하는 동안에는 단계를 뗄 수 없으므로 취소를 예약하고, 기록부가 쉬게 된 첫 `Tick`에서 끝낸다. 예약이 있는 동안 도구는 입력과 계산 결과를 받지 않는다. 그 전에 다시 하기로 시작 단계가 돌아오면 예약을 지운다.
+
+**끝.** 수락은 아래 차례다.
+
+1. 바깥 Transaction을 연다.
+2. `Finish(Accept)`를 부른다. 도구는 결과를 `context.Commit`으로 넘긴다. 실패하면 Transaction을 취소한다. 도구와 도구 안의 되돌리기는 그대로 남는다.
+3. 에셋에도 적용하기로 했으면 같은 Transaction에서 적용한다(3.3절). 적용이 실패하면 고친 것은 편집 중인 메시에 남고 도구는 끝난다. 까닭은 Error다.
+4. Transaction을 닫고 도구의 단계를 뗀다. 도구를 부순다.
+
+사용자는 되돌리기 한 번으로 수락 전으로 간다. 도구가 다시 켜지지는 않는다(UE와 같다). 취소는 단계를 떼기만 한다. 되돌리기 목록은 도구를 켜기 전과 같다. 예외는 둘이다.
+
+- 도구를 켤 때 지워진 다시 하기 목록은 돌아오지 않는다(UE와 같다).
+- 도구 안의 기록이 커서 기록부의 예산을 넘으면 오래된 항목부터 밀려난다. 시작 단계가 밀려나면 되돌리기로는 도구를 취소할 수 없고, Cancel 단추와 Esc로는 된다.
+
+어떻게 끝나느냐에 따라 적용이 다르다.
+
+| 끝나는 길 | 도구 | 에셋에 적용 |
+|---|---|---|
+| Accept 단추, Enter | 수락 | 고른 대로(MMD6) |
+| Cancel 단추, Esc | 취소 | 안 함 |
+| 다른 도구 시작, 요소 선택 방식 바꾸기 | 수락할 수 있으면 수락, 아니면 완료나 취소 | 안 함 |
+| 창의 저장 | 위와 같다. 저장한 뒤 같은 도구를 다시 켠다 | 함 |
+| 밖에서 에셋을 고치는 명령(3.4절) | 위와 같다 | 함 |
+| 창 닫기 | 위와 같다 | 물어서 정한다 |
+
+**기록부에 더하는 것.** `DetachSelection(const SelectionSet&)`을 주인 하나를 떼는 함수로 넓힌다.
+
+```cpp
+// owner가 넣은 단계와 objects를 대상으로 한 값 기록을 모든 기록(닫힌 것, redo 목록, 열린
+// Transaction, 떼어 둔 것)에서 빼고, 효과 있는 단계가 없는 닫힌 Transaction을 없앤다.
+Result<void> TransactionHistory::DetachSteps(const void* owner,
+                                             Span<const ObjectHandle> objects = {}) noexcept;
+// 이 단계의 주인이 owner면 참조를 놓고 참이다. 뗀 단계는 HasEffect가 거짓이고 적용하면 아무 일도 없다.
+virtual bool StructuralStep::DetachFrom(const void* owner) noexcept;
+```
+
+`objects`가 필요한 까닭: 도구의 설정은 Inspector가 고치므로 단계가 아니라 값 기록으로 들어간다. 도구가 끝나면 설정 객체도 사라지므로 그 기록도 빼야 한다.
+
+`DetachSelection`은 없애고 부르는 세 곳(`AssetEditing.cpp`)을 새 함수로 옮긴다. 선택 단계의 주인은 선택 집합이다. 동작은 같다: 적용 중과 통지 중에는 Busy, 열린 Transaction이 있으면 떼기만 하고 항목은 남는다. 그래서 세션은 남이 연 Transaction 안에서는 도구를 끝내지 않고 미룬다.
+
+기록부는 에셋 창 전체가 나눠 쓴다. 창이 닫힐 때도 세션과 편집 중인 메시가 자기 단계를 떼므로 기록이 부서진 객체를 가리키지 않는다.
+
+## 2.5 설정
+
+도구의 설정은 리플렉션 struct를 담은 임시 객체이고 Inspector가 보인다. 도구가 끝날 때 값을 적어 두고 같은 도구를 다시 시작하면 채운다. 에디터를 끄면 사라진다(UE `SaveProperties`, `RestoreProperties`와 같다). 설정을 고친 것은 되돌리기에 들어간다.
+
+## 2.6 오래 걸리는 계산
+
+Smooth처럼 메시 전체를 고치는 도구는 계산을 작업 스레드에서 한다. 도구는 시작할 때의 메시 사본과 설정 사본을 넘긴다. 설정이 바뀌면 도는 계산을 그만두게 하고 마지막 설정으로 다시 시작한다. 끝난 결과는 `Tick`에서 받는다. 계산이 끝나지 않았으면 `CanAccept`는 거짓이다. 도구가 끝날 때는 그만두게 한 뒤 기다린다(UE `UMeshOpPreviewWithBackgroundCompute`).
+
+## 2.7 시험
+
+- 세션: 시작, 수락, 취소, 완료. 켜진 채 다른 도구 시작(수락할 수 있을 때, 없을 때, 수락이 실패할 때). 도구의 함수 안에서 끝내기와 시작하기. 등록을 떼면 취소.
+- 되돌리기: 도구 안의 변경 셋을 되돌리고 다시 함. 시작 단계까지 되돌리면 취소, 그 전에 다시 하면 도구가 남음. 한 프레임에 되돌리기 두 번. 수락과 적용이 항목 하나. 수락이 실패하면 도구 안의 되돌리기가 남음. 설정을 두 번 고치고 취소하면 목록이 시작 전과 같음. 예산이 시작 단계를 밀어낸 뒤의 취소. 도구를 켠 채 세부 창에서 고친 것이 있을 때의 차례. 다시 하기 쪽에 있는 단계도 떨어짐. 저장할 것 표시가 생기지 않음.
+- 기록부: 선택 집합 시험이 새 함수로도 통과. 주인 둘이 섞인 Transaction에서 하나만 떼면 남음. 값 기록에서 객체 둘 중 하나만 뺌. 적용 중과 열린 Transaction 안. 장벽과 redo 수.
+- 계산: 늦은 결과를 버림, 도는 동안 끝내기, 오류를 돌려준 계산. 잠들기 없이 gate로 순서를 정한다.
