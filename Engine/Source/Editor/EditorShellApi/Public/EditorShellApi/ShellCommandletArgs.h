@@ -40,6 +40,10 @@ struct ShellCommandletArgs {
     // 장면을 그리는 명령이 쓰는 장치의 backend다. 그 모듈을 호스트가 먼저 실었다(다른 명령에서는
     // 쓰지 않는다).
     graphics::Backend graphicsBackend = graphics::Backend::D3D12;
+    // 실행을 멈추라는 요청(Ctrl-C)이 왔는지 묻는 함수다. 없으면 요청이 오지 않는 실행이다
+    // (CommandletStopsOnRequest가 거짓인 명령). 아무
+    // 스레드에서나 불릴 수 있다.
+    bool (*isStopRequested)() noexcept = nullptr;
 };
 
 } // namespace rocks::editor

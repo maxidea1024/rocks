@@ -209,7 +209,8 @@ Result<int32> RunShellCommandlet(const ShellCommandletArgs& args, CommandletOutp
                                    .levels = levels,
                                    .worldServices = worldServices,
                                    .output = output,
-                                   .scenes = rendering.scenes.Get()};
+                                   .scenes = rendering.scenes.Get(),
+                                   .isStopRequested = args.isStopRequested};
     return extensions.RunCommandlet(args.name, context, args.arguments);
 }
 
