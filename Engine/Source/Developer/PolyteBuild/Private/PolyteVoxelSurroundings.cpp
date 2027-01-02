@@ -12,8 +12,8 @@ namespace polyte_voxel_surroundings {
 constexpr double Padding = 1.0e-6;
 
 Vec3d Padded(const Vec3d& center, const Vec3d& half) noexcept {
-    const Vec3d far = center.GetAbs() + half;
-    return half + far * Padding;
+    const Vec3d extent = center.GetAbs() + half;
+    return half + extent * Padding;
 }
 
 // 선분이 상자에 들어가는 자리까지 가리지 않고, 지날 수 없는 것만 거른다. inverse는 방향의 역수다.

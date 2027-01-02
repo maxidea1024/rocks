@@ -114,18 +114,18 @@ void Compare(const VoxelSource& source, RandomStream& random, float reach, doubl
                      Vec3d(half, half, half);
         }
 
-        const VoxelSurroundings near(source, center, half);
-        counts.emptyCells += near.IsEmpty() ? 1 : 0;
+        const VoxelSurroundings surroundings(source, center, half);
+        counts.emptyCells += surroundings.IsEmpty() ? 1 : 0;
         for (uint32 trial = 0; trial < 40; ++trial) {
             Vec3d origin;
             Vec3d direction;
             RayIn(random, trial, center, half, origin, direction);
             const VoxelSourceHit wanted = source.Trace(origin, direction);
-            const VoxelSourceHit found = near.Trace(origin, direction);
+            const VoxelSourceHit found = surroundings.Trace(origin, direction);
             ++counts.rays;
             counts.hits += wanted.found ? 1 : 0;
             counts.placedHits += wanted.placed != 0 ? 1 : 0;
-            CHECK(!near.IsEmpty() || !wanted.found);
+            CHECK(!surroundings.IsEmpty() || !wanted.found);
             CHECK(found.found == wanted.found && found.distance == wanted.distance &&
                   found.triangle == wanted.triangle && found.placed == wanted.placed);
         }
@@ -195,10 +195,10 @@ TEST(PolyteVoxelSurroundings_MatchFarFromTheOrigin) {
     Fill(random, Shape::Scattered, 24, 6.0f, 3.0f, part, allocator);
     const VoxelSurface* const surfaces[] = {&part};
     PolyteAttachment attachments[40];
-    const Vec3 far(40000.0f, -25000.0f, 9000.0f);
+    const Vec3 place(40000.0f, -25000.0f, 9000.0f);
     for (uint32 index = 0; index < 40; ++index) {
         attachments[index].transform = TransformOf(random, index, 12.0f);
-        attachments[index].transform.origin += far;
+        attachments[index].transform.origin += place;
     }
 
     VoxelSource source(allocator);
@@ -206,14 +206,14 @@ TEST(PolyteVoxelSurroundings_MatchFarFromTheOrigin) {
                          Span<const PolyteAttachment>(attachments, 40)));
     uint32 hits = 0;
     for (uint32 cell = 0; cell < 600; ++cell) {
-        const Vec3d center = Vec3d(far) + Vec3d(PointIn(random, 14.0f));
-        const VoxelSurroundings near(source, center, 0.7);
+        const Vec3d center = Vec3d(place) + Vec3d(PointIn(random, 14.0f));
+        const VoxelSurroundings surroundings(source, center, 0.7);
         for (uint32 trial = 0; trial < 40; ++trial) {
             Vec3d origin;
             Vec3d direction;
             RayIn(random, trial, center, 0.7, origin, direction);
             const VoxelSourceHit wanted = source.Trace(origin, direction);
-            const VoxelSourceHit found = near.Trace(origin, direction);
+            const VoxelSourceHit found = surroundings.Trace(origin, direction);
             hits += wanted.found ? 1 : 0;
             CHECK(found.found == wanted.found && found.distance == wanted.distance &&
                   found.triangle == wanted.triangle && found.placed == wanted.placed);
