@@ -583,6 +583,46 @@ TEST(PlumeCollectionMaterialLink_CreatedAndCopies) {
           ErrorCode::Unsupported);
 }
 
+namespace {
+
+// Free 기본값만 바꾼 Gust 패키지 새 판이다(모양 같음).
+Array<uint8> CookGustVersion(Allocator& allocator, float freeDefault) noexcept {
+    SystemCookScene scene;
+    Need(scene.ready, "cook scene did not start");
+    LinkedObjects objects = MakeLinked(scene);
+    SetFloatDefault(scene, objects.gust, 3, freeDefault);
+    return CopyBytes(allocator, asset_test::Write(scene.env.allocator, scene.Objects(),
+                                                  objects.gustPackage.Handle(), CookedOptions())
+                                    .View());
+}
+
+} // namespace
+
+// Plume 컬렉션 제자리 새 판(12.12.8절)이 연결 값을 컬렉션 기본값으로 덮어도, 반영 1이 지금 머티리얼
+// 값을 다시 쓴다(12.13.6절). 연결 안 된 Free는 새 기본값이다.
+TEST(PlumeCollectionMaterialLink_PlumeReloadKeepsMaterial) {
+    CookLoadRig rig;
+    rig.refreshable = true;
+    REQUIRE(StartLinked(rig));
+    auto world = Collections(rig).WorldValues(SystemCookId(GustLow));
+    REQUIRE(world);
+    const ObjectHandle values = world.Value().Handle();
+    REQUIRE(Materials(rig).SetScalar(SystemCookId(WeatherLow), NameOf(rig, "Speed"), 9.0f));
+    REQUIRE(rig.Tick());
+    const SharedPtr<PlumeCollectionStore> before = StoreOf(rig, values);
+
+    constexpr float NewFree = 8.0f;
+    REQUIRE(rig.Resave(GustLow, CookGustVersion(rig.allocator, NewFree)));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Tick());
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Tick());
+    CHECK(StoreOf(rig, values) == before);
+    CHECK(Published(rig, values, "Free") == NewFree);
+    CHECK(Published(rig, values, "Speed") == 9.0f);
+    CHECK(Published(rig, values, "Gusty") == WeatherGusty);
+}
+
 // 머티리얼 컬렉션 값이 없는 World: Warning 한 번, 컬렉션 값(기본 인스턴스 3)이고 효과는 돈다.
 TEST(PlumeCollectionMaterialLink_NoMaterialSubsystem) {
     plume_compiler_test::PlumeCompilerTestLogs logs;
