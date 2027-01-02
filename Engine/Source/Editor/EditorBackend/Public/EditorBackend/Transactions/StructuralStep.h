@@ -144,12 +144,22 @@ public:
     // TransactionHistory::RemapObjects가 부른다). 쥔 handle을 모두 table.Map으로 바꾼다(pairs의
     // old는 새 handle로, ended는 빼거나 null로). 고정은 놓기만 한다 — 기록부가 끝에
     // RefreshAllPins로 새 handle에 다시 잡는다(바꾼 항목의 고정만 놓는다). 값은 쥔 handle을
-    // 하나라도 바꿨거나 뺐는지다(기록부가 구간을 닫을 때 HistoryChanged를 낼지 정한다). 오류:
-    // 되살리거나 다시 이을 객체(루트·owner·부착 child·parent 등)가 ended면 Destroyed(아무것도
-    // 바꾸지 않는다 — 기록부가 구간 끝에 비운다), 할당 실패 등 그 밖의 오류(기록부가 구간 끝에
-    // 비운다 — 일부만 바꿔도 된다). World 객체를 쥐지 않는 단계는 무동작 성공(거짓)이다. 순수
-    // 가상이다(handle을 쥐는 단계가 빠뜨리지 않게).
+    // 하나라도 바꿨거나 뺐는지다(기록부가 구간을 닫을 때 HistoryChanged를 낼지 정한다). 이을 수
+    // 없게 된 항목은 빼고, 남은 것이 없으면 HasEffect가 거짓이 된다. 오류: 항목만 뺄 수 없으면
+    // Destroyed(Level이 끝남 등 — 아무것도 바꾸지 않는다, 기록부가 구간 끝에 비운다), 할당 실패 등
+    // 그 밖의 오류(기록부가 구간 끝에 비운다 — 일부만 바꿔도 된다). World 객체를 쥐지 않는 단계는
+    // 무동작 성공(거짓)이다. 순수 가상이다(handle을 쥐는 단계가 빠뜨리지 않게).
     virtual Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept = 0;
+
+    // RemapObjects(table)가 뺄 항목의 객체를 out에 더한다(아무것도 바꾸지 않는다). 뺀 객체는 다시
+    // 만들어지지 않으므로 기록부가 본 걷기 앞에 물어 끝난 것으로 친다. 다른 기록에 그 handle이 남지
+    // 않게 한다. 오류: 할당 실패. 기본은 없음이다.
+    virtual Result<void> CollectDropped(const ObjectRemapTable& table,
+                                        Array<ObjectHandle>& out) const noexcept {
+        (void)table;
+        (void)out;
+        return Result<void>::Success();
+    }
 
     // 예산 계수다(15.5절 상자 수 — 스냅샷 byte는 따로 센다, 17.8절).
     virtual usize BoxCount() const noexcept = 0;

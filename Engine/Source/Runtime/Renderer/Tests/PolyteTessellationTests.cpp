@@ -550,6 +550,18 @@ TEST(PolyteTessellation_PlacesTheLists) {
     CHECK(least.Value().patchCapacity == 1 && least.Value().microCapacity == 1);
     const auto none = PlacePolyteTessellation(Rows, Clusters, 64, 1024, Least - 1);
     CHECK(!none && none.Error() == ErrorCode::CapacityExceeded);
+
+    // 상한에서 구한 용량보다 크지 않은 용량은 줄이지 않는다. 따로 자라는 두 용량이 서로를 줄이지
+    // 않게 하는 성질이다.
+    const auto most = PlacePolyteTessellation(Rows, Clusters, 256, 4096, Whole);
+    REQUIRE(most);
+    const uint32 mostPatches = most.Value().patchCapacity;
+    const uint32 mostTriangles = most.Value().microCapacity;
+    const auto grown =
+        PlacePolyteTessellation(Rows, Clusters, mostPatches, mostTriangles / 2, Whole);
+    REQUIRE(grown);
+    CHECK(grown.Value().patchCapacity == mostPatches);
+    CHECK(grown.Value().microCapacity == mostTriangles / 2);
 }
 
 } // namespace polyte_tessellation_tests

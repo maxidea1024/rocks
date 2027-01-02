@@ -86,6 +86,11 @@ public:
         unavailable_ = false;
     }
 
+    // MarkUnavailable 뒤로 아직 MarkAvailable을 부르지 않았는가다.
+    bool IsUnavailable() const noexcept {
+        return unavailable_;
+    }
+
     // 지금 스킨 메시를 Polyte로 그릴 수 있는가다(8.1.1절). Polyte 메시가 없어도 답한다. view의
     // 조건은 보지 않는다.
     RenderPolyteUse Use() const noexcept;

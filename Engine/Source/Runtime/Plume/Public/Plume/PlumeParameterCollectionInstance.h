@@ -16,7 +16,7 @@ class PlumeParameterCollection;
 // UNiagaraParameterCollectionInstance). overrides에 없는 매개변수는 컬렉션 기본값이다.
 //
 // 스레드: 자산 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_PLUME_API PlumeParameterCollectionInstance final : public Asset {
     ROCKS_GENERATED_BODY()
 

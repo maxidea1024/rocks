@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.MetaCompiler;
 
@@ -207,7 +208,7 @@ internal sealed partial class ClangAstParser
     {
         if (!node.TryGetProperty("loc", out JsonElement nameLocation) || nameLocation.TryGetProperty("expansionLoc", out _) ||
             !locations.TryGetValue(Text(node, "id"), out var location) || location.File is null || location.Offset < 0 ||
-            !File.Exists(location.File))
+            !PathProbe.IsFile(location.File))
         {
             return false;
         }

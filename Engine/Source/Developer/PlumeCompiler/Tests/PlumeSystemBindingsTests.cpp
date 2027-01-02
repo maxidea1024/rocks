@@ -137,6 +137,94 @@ TEST(PlumeCompiler_SystemUniformSources) {
     CHECK(BindSourceIs(a.particleUpdate, "A.Age", Kind::Engine, BindEngineIndex("Emitter.Age"), 0));
 }
 
+TEST(PlumeCompiler_SystemOwnAttributeReads) {
+    // 시스템 단계가 읽는데 아무 스크립트도 쓰지 않는 자기 인스턴스 속성(System.·이미터 이름
+    // 이름공간)은 처음 값 0(Unbound)이고 메시지가 없다(06.12.11 uniform 근원 4a, PUD553). 시스템 틀
+    // 읽기(System.·A.), 이미터 틀 읽기(System.·별칭 Emitter. → A.)가 그 경우다.
+    using Kind = PlumeUniformSourceKind;
+    {
+        ScriptEnv env;
+        SystemEmitterDoc emitterA(env);
+        SystemReads(emitterA, emitterA.emitterSpawn,
+                    {{"System.Unwritten", "float", "Emitter.P1"},
+                     {"Emitter.Unwritten", "float", "Emitter.P2"}});
+        emitterA.Pass(emitterA.emitterUpdate);
+        emitterA.Pass(emitterA.particleSpawn);
+        emitterA.Pass(emitterA.particleUpdate);
+        SystemDoc system(env, true, "System.Silent");
+        PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+        const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+        REQUIRE(compiled.succeeded);
+        if (!compiled.messages.IsEmpty()) {
+            PrintCompileMessages(compiled.messages);
+        }
+
+        CHECK(compiled.messages.IsEmpty());
+        const PlumeCompiledScript& spawn = compiled.systemSpawn;
+        CHECK(BindSourceIs(spawn, "System.Silent", Kind::Unbound, -1, -1));
+        CHECK(BindSourceIs(spawn, "System.Unwritten", Kind::Unbound, -1, -1));
+        CHECK(BindSourceIs(spawn, "A.Unwritten", Kind::Unbound, -1, -1));
+    }
+
+    {
+        // 시스템 틀이 직접 읽는 이미터 이름공간 A.X도 같다.
+        ScriptEnv env;
+        SystemEmitterDoc emitterA(env);
+        emitterA.Pass(emitterA.emitterSpawn);
+        emitterA.Pass(emitterA.emitterUpdate);
+        emitterA.Pass(emitterA.particleSpawn);
+        emitterA.Pass(emitterA.particleUpdate);
+        SystemDoc system(env, true, "A.Unwritten");
+        PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+        const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(BindSourceIs(compiled.systemSpawn, "A.Unwritten", Kind::Unbound, -1, -1));
+    }
+}
+
+TEST(PlumeCompiler_SystemOwnAttributeReadsStillWarn) {
+    // 4a에 걸리지 않는 읽기는 그대로 ParameterNotProvided다: 시스템 틀의 별칭 없는 Emitter.X(아무도
+    // 쓸 수 없는 이름), 입자 단계가 읽는 System.X·Emitter.X(외부 상수).
+    {
+        ScriptEnv env;
+        SystemEmitterDoc emitterA(env);
+        emitterA.Pass(emitterA.emitterSpawn);
+        emitterA.Pass(emitterA.emitterUpdate);
+        emitterA.Pass(emitterA.particleSpawn);
+        emitterA.Pass(emitterA.particleUpdate);
+        SystemDoc system(env, true, "Emitter.Unwritten");
+        PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+        const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.Size() == 1);
+        CHECK(
+            BindHas(compiled, PlumeCompileMessageCode::ParameterNotProvided, "Emitter.Unwritten"));
+    }
+
+    {
+        ScriptEnv env;
+        SystemEmitterDoc emitterA(env);
+        emitterA.Pass(emitterA.emitterSpawn);
+        emitterA.Pass(emitterA.emitterUpdate);
+        SystemReads(emitterA, emitterA.particleSpawn,
+                    {{"System.Unwritten", "float", "Particles.Q1"},
+                     {"Emitter.Unwritten", "float", "Particles.Q2"}});
+        emitterA.Pass(emitterA.particleUpdate);
+        SystemDoc system(env);
+        PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+        const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+        REQUIRE(compiled.succeeded);
+        if (compiled.messages.Size() != 2) {
+            PrintCompileMessages(compiled.messages);
+        }
+
+        CHECK(compiled.messages.Size() == 2);
+        CHECK(BindHas(compiled, PlumeCompileMessageCode::ParameterNotProvided, "System.Unwritten"));
+        CHECK(BindHas(compiled, PlumeCompileMessageCode::ParameterNotProvided, "A.Unwritten"));
+    }
+}
+
 TEST(PlumeCompiler_SystemHandlerUniformSources) {
     // 처리기 스크립트도 자기 uniform 근원을 가진다(08.21.3절): Engine.ExecutionCount(실행마다
     // 바꾸는 값)·이미터 별칭 Emitter.SpawnGroup(처리기에서 런타임이 0을 넣는다)·User 값은 갱신과

@@ -174,7 +174,8 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     const bool failed = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;
     const PolyteDrawSettings polyteDraws{
         inputs.polyte.maxPixelsPerEdge, inputs.polyte.minPixelsPerEdgeHardware,
-        inputs.polyte.dicingRate, inputs.polyte.computeRaster, inputs.polyte.tessellation};
+        inputs.polyte.dicingRate,       polyte_.Culling().Dicing().Scale(),
+        inputs.polyte.computeRaster,    inputs.polyte.tessellation};
     const bool changed = !(polyteDraws == entry.polyteDraws);
     pages.redrawAll = failed || changed || !settings.cache;
     pages.occlusion = settings.occlusion;

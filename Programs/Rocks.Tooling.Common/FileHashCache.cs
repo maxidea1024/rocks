@@ -16,6 +16,7 @@ public readonly record struct FileStamp(long Size, long ModifiedTicks, string Fi
 /// <item>인스턴스마다 따로 기억한다: <see cref="BuildInputs"/>(빌드 입력 — 크기·수정 시각·파일 ID), <see cref="SourceSnapshots"/>(빌드 증거의 소스 스냅샷 — 디렉터리
 /// 열거가 주는 크기·수정 시각). 정체 기준이 달라 섞지 않는다.</item>
 /// <item>해시한 뒤 정체가 바뀌었으면(쓰는 중인 파일) 기억하지 않는다.</item>
+/// <item>방금 쓴 파일도 기억하지 않는다. 파일 시각은 시계의 눈금마다 바뀌므로, 같은 눈금 안에 같은 크기로 다시 쓰면 정체가 그대로다.</item>
 /// <item><see cref="Attach"/>가 정한 파일에 빌드 사이로 남긴다(Docs/Design/UnityBuildPch.ko.md 4.8절). 도는 중의 <see cref="Share"/>와 끝의 <see cref="Save"/>가
 /// 쓰고, 같은 파일을 쓰는 다른 프로세스의 항목과 합친다. 붙이지 않으면 프로세스 안에서만 기억한다. 저장 파일이 깨졌으면 알리고 새로 만든다(잃는 것은
 /// 다시 해시하는 시간뿐이다).</item>
@@ -37,6 +38,12 @@ public sealed class FileHashCache
 
     // 새로 해시한 파일이 이보다 적으면 도는 중에는 저장하지 않는다. 수십 MB를 다시 쓰는 시간이 더 든다.
     private const int WorthSharing = 1000;
+
+    // 수정한 지 이보다 짧은 파일은 기억하지 않는다. 파일 시각의 눈금(Windows 15.6 ms, ext4 10 ms)보다 넉넉하다.
+    private static readonly TimeSpan FreshFile = TimeSpan.FromMilliseconds(100);
+
+    // Windows의 빌드 입력은 수정 시각을 1601년부터 센다(FILETIME). 다른 정체는 DateTime의 tick이라 이 값보다 작을 수 없다.
+    private static readonly long FileTimeEpoch = DateTime.FromFileTimeUtc(0).Ticks;
 
     private static readonly TimeSpan ShareWait = TimeSpan.FromSeconds(5);
 
@@ -65,7 +72,7 @@ public sealed class FileHashCache
 
     /// <summary>
     /// path(전체 경로)의 내용 해시다. stamp가 기억한 정체와 같으면 기억한 값이고, 아니면 compute로 계산한 뒤 restamp(다시 잰 정체 — 못 재면 null)가 stamp와
-    /// 같을 때만 기억한다.
+    /// 같을 때만 기억한다. 방금 쓴 파일은 기억하지 않는다.
     /// </summary>
     public string Get(string path, FileStamp stamp, Func<string, string> compute, Func<string, FileStamp?> restamp)
     {
@@ -74,8 +81,9 @@ public sealed class FileHashCache
             return entry.Hash;
         }
 
+        bool settled = IsSettled(stamp);
         string hash = compute(path);
-        if (restamp(path) == stamp)
+        if (settled && restamp(path) == stamp)
         {
             Remember(path, new Entry(hash, null, stamp, DateTime.UtcNow.Ticks));
         }
@@ -92,8 +100,9 @@ public sealed class FileHashCache
             return (entry.Hash, normalized);
         }
 
+        bool settled = IsSettled(stamp);
         (string Raw, string Normalized) digests = compute(path);
-        if (restamp(path) == stamp)
+        if (settled && restamp(path) == stamp)
         {
             Remember(path, new Entry(digests.Raw, digests.Normalized, stamp, DateTime.UtcNow.Ticks));
         }
@@ -143,6 +152,10 @@ public sealed class FileHashCache
             Write(SaveWait);
         }
     }
+
+    // 지금부터 누가 고치면 수정 시각이 반드시 달라지는지다. 내용을 읽기 전에 묻는다.
+    private static bool IsSettled(FileStamp stamp) =>
+        DateTime.UtcNow.Ticks - (stamp.ModifiedTicks < FileTimeEpoch ? stamp.ModifiedTicks + FileTimeEpoch : stamp.ModifiedTicks) >= FreshFile.Ticks;
 
     private void Remember(string path, Entry entry)
     {

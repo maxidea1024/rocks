@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -25,6 +26,7 @@
 
 namespace rocks {
 
+class PlumeCollectionStore;
 class PlumeDebugLineSource;
 class PlumeSceneBridge;
 class PlumeSkinningDataCache;
@@ -142,10 +144,28 @@ public:
     // handle을 본다, UE ActivateInternal의 동기 완료와 같다).
     // 오류(효과를 만들지 않는다): 정리됨·초기화 전 ShuttingDown, 무리 tick 안(완료 처리기)
     // WrongContext, 빈 data·phase ≥ 4 InvalidArgument, 묶음 만들기·인스턴스 더하기 오류
-    // (PlumeSimulationHost::AddSystem·PlumeSystemBatch::AddInstance), 할당 실패.
+    // (PlumeSimulationHost::AddSystem·PlumeSystemBatch::AddInstance), 컬렉션 고르기 오류
+    // (ResolveCollections), 할당 실패.
     Result<PlumeEffectHandle> AddEffect(SharedPtr<const PlumeSystemRuntimeData> data, uint32 phase,
                                         const PlumeEffectOwner& owner,
                                         const PlumeInstanceSimSettings& instanceSettings) noexcept;
+
+    // 효과의 컬렉션 저장소를 다시 고르고 묶는다(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.12-Pu11a2CollectionRuntime.ko.md 12.12.8절 — 컴포넌트 override가 바뀐 뒤). 소유자
+    // collectionsOf → 시스템 override → World 값 차례다. 호스트가 알림 중이면 다음 경계(phase 항목
+    // 0 처음·프레임 끝)에서 하고 성공이다. 컬렉션을 읽지 않는 시스템이면 아무것도 하지 않는다.
+    // 고르기·묶기 실패는 Error 로그 뒤 인스턴스를 곧바로 완료하고 그 오류를 돌려준다.
+    // 오류: 낡은 handle StaleHandle, 무리 tick 안 WrongContext, 고르기 오류(ResolveCollections),
+    // PlumeSystemInstance::SetCollections 오류.
+    Result<void> RebindEffectCollections(PlumeEffectHandle effect) noexcept;
+
+    // data의 형식 컬렉션 표 차례로 저장소를 고른다(12.12.5절 — overrides는 컴포넌트 override 값
+    // 객체, 그 뒤 시스템 override, World 값). AddEffect는 instanceSettings.collections가 비고
+    // data가 컬렉션을 읽으면 소유자 collectionsOf의 목록으로 이것을 부른다. 오류: World에
+    // PlumeCollectionSubsystem이 없으면 NotReady와 Error(PUD555), 값 만들기 오류.
+    Result<void> ResolveCollections(const PlumeSystemRuntimeData& data,
+                                    Span<const ObjectHandle> overrides,
+                                    Array<SharedPtr<PlumeCollectionStore>>& out) noexcept;
 
     // 효과를 지운다(인스턴스를 지우고 handle을 무효로 만든다 — 늘 바로, PUD169). 빈 묶음은 프레임
     // 끝 정리가 지운다. 프레임이 닫혀 있으면(프레임 사이·편집 World) 바로 지운다(알림 중인 묶음은
@@ -365,6 +385,8 @@ private:
         // 원하는 solo 표지다(실제 값은 instance->IsForcedSolo — 다르면 경계가 맞춘다).
         bool solo = false;
         bool soloWarned = false;
+        // 알림 중에 미룬 컬렉션 다시 묶기가 있다(경계가 한다 — 12.12.8절).
+        bool collectionsPending = false;
     };
 
     // 무리 tick 안에서 모은 완료 알림이다.
@@ -400,6 +422,14 @@ private:
     void DispatchNotices() noexcept;
     // 닫힌 프레임이면 빈 묶음을 지운다.
     void RemoveEmptyEntriesIfIdle() noexcept;
+    // AddEffect가 실패할 때 고른 기록 자리를 돌린다.
+    void ReleaseEffectSlot(uint32 index, bool reused) noexcept;
+    // 소유자 override로 효과 data의 저장소를 고른다(ResolveCollections).
+    Result<void> ResolveOwnerCollections(const PlumeSystemRuntimeData& data,
+                                         const PlumeEffectOwner& owner,
+                                         Array<SharedPtr<PlumeCollectionStore>>& out) noexcept;
+    // 기록 하나를 지금 다시 묶는다(실패는 Error 로그와 인스턴스 완료).
+    Result<void> ApplyEffectCollections(EffectRecord& record) noexcept;
     void RunPhase(uint32 phase, const TickContext& context) noexcept;
     void Cleanup(World& world) noexcept;
 

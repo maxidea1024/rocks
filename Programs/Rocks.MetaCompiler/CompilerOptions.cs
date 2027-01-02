@@ -339,7 +339,7 @@ internal sealed class CompilerOptions
             throw new MetadataException("identity inventory requires a path and an identity manifest", "RMC1000");
         }
 
-        if (inventory is not null && (Directory.Exists(inventory) || CanonicalPath.Equals(manifest!, inventory) ||
+        if (inventory is not null && (PathProbe.IsDirectory(inventory) || CanonicalPath.Equals(manifest!, inventory) ||
             CanonicalPath.Equals(descriptor, inventory) || pairs.Any(input => CanonicalPath.Equals(input.Path, inventory))))
         {
             throw new MetadataException("identity inventory must be a separate scratch file", "RMC1000",
@@ -348,7 +348,7 @@ internal sealed class CompilerOptions
 
         foreach (string import in imports)
         {
-            if (!File.Exists(import) || !import.EndsWith(".rocksmeta.json", StringComparison.Ordinal))
+            if (!PathProbe.IsFile(import) || !import.EndsWith(".rocksmeta.json", StringComparison.Ordinal))
             {
                 throw new MetadataException("import descriptor does not exist: " + import, "RMC1000", "Pass dependency <Module>.rocksmeta.json files.");
             }
@@ -356,7 +356,7 @@ internal sealed class CompilerOptions
 
         foreach (string includeDirectory in includes)
         {
-            if (string.IsNullOrWhiteSpace(includeDirectory) || !Directory.Exists(includeDirectory))
+            if (string.IsNullOrWhiteSpace(includeDirectory) || !PathProbe.IsDirectory(includeDirectory))
             {
                 throw new MetadataException("include directory does not exist: " + includeDirectory, "RMC1000", "Pass each real include directory in the native target's search order.");
             }
@@ -380,7 +380,7 @@ internal sealed class CompilerOptions
         if (single.TryGetValue("--definitions-header", out string? definitionsText))
         {
             definitionsHeader = Path.GetFullPath(definitionsText);
-            if (!File.Exists(definitionsHeader))
+            if (!PathProbe.IsFile(definitionsHeader))
             {
                 throw new MetadataException("definitions header not found: " + definitionsHeader, "RMC1000",
                     "Pass the module definitions header written by the build (<out>/Definitions/<Module>.Definitions.h).");

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -44,7 +45,7 @@ public sealed class InputMemo
     }
 
     /// <summary>파일이 있는가(<see cref="File.Exists"/>). 처음 답을 메모한다.</summary>
-    public bool Exists(string path) => existence.GetOrAdd(Path.GetFullPath(path), File.Exists);
+    public bool Exists(string path) => existence.GetOrAdd(Path.GetFullPath(path), PathProbe.IsFile);
 
     /// <summary>
     /// 디렉터리 열거 결과의 digest다(<see cref="Rocks.Tooling.Common.RecordedEnumeration.Files"/>의 결과를 디렉터리 기준 상대 경로로 —
@@ -83,7 +84,7 @@ public sealed class InputMemo
         foreach ((string path, Lazy<ContentEntry> lazy) in contents.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
             ContentEntry entry = lazy.Value;
-            if (!File.Exists(path))
+            if (!PathProbe.IsFile(path))
             {
                 return "input deleted: " + path;
             }
@@ -101,7 +102,7 @@ public sealed class InputMemo
 
         foreach ((string path, bool exists) in existence.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
-            if (File.Exists(path) != exists)
+            if (PathProbe.IsFile(path) != exists)
             {
                 return (exists ? "file disappeared: " : "file appeared: ") + path;
             }
@@ -119,7 +120,7 @@ public sealed class InputMemo
         foreach ((string key, Lazy<string> value) in listings.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
             string[] parts = key.Split('\0');
-            if (!Directory.Exists(parts[0]) || ListingDigest(parts[0], parts[1], parts[2]) != value.Value)
+            if (!PathProbe.IsDirectory(parts[0]) || ListingDigest(parts[0], parts[1], parts[2]) != value.Value)
             {
                 return "header names changed: " + parts[0];
             }
@@ -156,7 +157,7 @@ public sealed class InputMemo
 
     private static string ListingDigest(string directory, string root, string outputRoot)
     {
-        if (!Directory.Exists(directory))
+        if (!PathProbe.IsDirectory(directory))
         {
             throw new DirectoryNotFoundException(directory);
         }
