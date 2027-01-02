@@ -91,6 +91,21 @@ public:
     // 가변 출력을 모두 0으로 쓴다.
     void ZeroRow(const PlumeVmExternalContext& context, int32 row) const noexcept;
 
+    // 행 row의 가변 입력 성분을 모두 store 원소 index의 같은 성분과 op(PlumeConditionalOperator
+    // 값)로 맞춰 본다([입력] [op] [채널 값] — UE SpawnConditional EvalConditional, Docs/Design/Plume/
+    // 12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.7절). 모두 맞으면 참이다. 핀이
+    // 없으면 참, 맞지 않는 핀(없는 변수·다른 타입)이 하나라도 있으면 거짓이다. position 성분은 효과
+    // 좌표(채널 값 − origin)로 맞춘다. bool은 참·거짓으로 맞춘다. 모르는 op는 거짓이다.
+    // 전제: index < store.Count(), store layout이 Build의 layout이다.
+    bool MatchRow(const PlumeVmExternalContext& context, int32 row, const PlumeChannelStore& store,
+                  usize index, const Vec3d& origin, int32 op) const noexcept;
+
+    // store 원소 index의 맞는 핀 성분을 핀·성분 차례로 double로 out에 쓰고 쓴 수를 돌려준다(out이
+    // 모자라면 거기까지). position 성분은 효과 좌표(− origin), bool은 1·0이다. 생성 함수의 specifier
+    // 변수 읽기에 쓴다(12.15.7절). 전제: index < store.Count(), store layout이 Build의 layout이다.
+    usize ReadComponents(const PlumeChannelStore& store, usize index, const Vec3d& origin,
+                         Span<double> out) const noexcept;
+
 private:
     Array<ChannelPinBinding> pins_;
     Array<ChannelPinComponent> components_;
