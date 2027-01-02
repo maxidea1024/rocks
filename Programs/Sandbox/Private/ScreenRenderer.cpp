@@ -277,7 +277,13 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
     }
 
     opened_ = true;
-    auto cache = UniquePtr<render::PipelineCache>::TryMake(allocator_, allocator_, device);
+    auto compiler = resources_.Compiler();
+    if (!compiler) {
+        return Result<void>::Failure(compiler.Error());
+    }
+
+    auto cache =
+        UniquePtr<render::PipelineCache>::TryMake(allocator_, allocator_, device, compiler.Value());
     if (!cache) {
         return Result<void>::Failure(cache.Error());
     }
@@ -391,14 +397,13 @@ void ScreenRenderer::OnLaneStop(render::RenderLaneContext& context) noexcept {
     resources_.Retire(device);
 }
 
-bool ScreenRenderer::ApplyShaderSwap(render::RenderFrameContext& context) noexcept {
+bool ScreenRenderer::ApplyShaderSwap(render::RenderFrameContext& context,
+                                     const render::PipelinePrewarmSettings& prewarm) noexcept {
     // 감시 재컴파일의 셰이더 교체(ShaderSystem 16.3절 SSD76)다. 장면 렌더러가 열려 있으면 옛
     // 파이프라인은 장면 렌더러가 새 집합을 연 뒤에 회수하므로 여기서는 캐시를 넘기지 않는다.
     const bool follows = scenes_.IsOpen();
     const bool swapped = resources_.ApplyShaderUpdates(follows ? nullptr : cache_.Get());
-    if (follows) {
-        scenes_.FollowShaders(*cache_, resources_.Shaders(), resources_.ProjectShaders());
-    }
+    scenes_.FollowResources(*cache_, resources_, prewarm);
 
     if (!swapped) {
         return true;
@@ -1060,7 +1065,7 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
         return;
     }
 
-    if (!renderer.ApplyShaderSwap(context)) {
+    if (!renderer.ApplyShaderSwap(context, packet.system.pipelinePrewarm)) {
         renderer.DropSceneFrame(context, packet);
         return;
     }

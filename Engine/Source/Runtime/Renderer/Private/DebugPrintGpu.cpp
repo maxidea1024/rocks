@@ -26,27 +26,12 @@ TraceScopeName DebugPrintDrawPassName("Renderer.DebugPrintDraw");
 // 간접 그리기 셋(선·삼각형·glyph — DebugPrintArgs.rsf 순서)이다.
 constexpr uint32 DebugPrintDrawCount = 3;
 
-graphics::PipelineBindingNames DebugPrintWriteNames(const char* writable) noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableBuffers[0] = writable;
-    return names;
-}
-
-graphics::PipelineBindingNames DebugPrintArgsNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "printArgsEntries";
-    names.writableBuffers[0] = "printArgsTarget";
-    return names;
-}
-
 graphics::PipelineBindingNames DebugPrintReadNames(const char* entries) noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = entries;
     return names;
 }
 
-constexpr char ClearEntriesName[] = "printClearEntries";
-constexpr char ExpandEntriesName[] = "printExpandEntries";
 constexpr char PrimitiveEntriesName[] = "printEntries";
 constexpr char TextEntriesName[] = "printTextEntries";
 
@@ -121,14 +106,18 @@ Result<void> OpenDebugPrint(Allocator& allocator, ShaderSet& shaders,
         *entry.entry = found.Value();
     }
 
-    const auto build = [&](const shader::ShaderParameterLayout& layout, uint32 first, uint32 second,
-                           const graphics::PipelineBindingNames& names,
+    const auto build = [&](const shader::ShaderParameterLayout& layout, uint32 first, uint32 pixel,
+                           const char* entriesName,
                            UniquePtr<ShaderResourceMap>& map) noexcept -> Result<void> {
+        // pixel이 없으면 compute다.
         const shader::ShaderBindingLayout* stages[] = {
             shaders.BindingLayout(first),
-            second != NoShaderSetEntry ? shaders.BindingLayout(second) : nullptr};
+            pixel != NoShaderSetEntry ? shaders.BindingLayout(pixel) : nullptr};
         const char* reason = nullptr;
-        auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
+        auto built = pixel == NoShaderSetEntry
+                         ? ShaderResourceMap::BuildCompute(allocator, layout, stages[0], &reason)
+                         : ShaderResourceMap::Build(allocator, layout, stages,
+                                                    DebugPrintReadNames(entriesName), &reason);
         if (!built) {
             Log::Error(LogRenderer, "Renderer debug print resource map failed: {Reason}",
                        reason != nullptr ? reason : "no reason");
@@ -143,37 +132,34 @@ Result<void> OpenDebugPrint(Allocator& allocator, ShaderSet& shaders,
         map = Move(owned.Value());
         return Result<void>::Success();
     };
-    if (auto built =
-            build(shader::ShaderParameterLayoutOf<DebugPrintClearParameters>(), opened.clearEntry,
-                  NoShaderSetEntry, DebugPrintWriteNames(ClearEntriesName), opened.clearMap);
+    if (auto built = build(shader::ShaderParameterLayoutOf<DebugPrintClearParameters>(),
+                           opened.clearEntry, NoShaderSetEntry, nullptr, opened.clearMap);
         !built) {
         return built;
     }
 
-    if (auto built =
-            build(shader::ShaderParameterLayoutOf<DebugPrintExpandParameters>(), opened.expandEntry,
-                  NoShaderSetEntry, DebugPrintWriteNames(ExpandEntriesName), opened.expandMap);
+    if (auto built = build(shader::ShaderParameterLayoutOf<DebugPrintExpandParameters>(),
+                           opened.expandEntry, NoShaderSetEntry, nullptr, opened.expandMap);
         !built) {
         return built;
     }
 
-    if (auto built =
-            build(shader::ShaderParameterLayoutOf<DebugPrintArgsParameters>(), opened.argsEntry,
-                  NoShaderSetEntry, DebugPrintArgsNames(), opened.argsMap);
+    if (auto built = build(shader::ShaderParameterLayoutOf<DebugPrintArgsParameters>(),
+                           opened.argsEntry, NoShaderSetEntry, nullptr, opened.argsMap);
         !built) {
         return built;
     }
 
     if (auto built = build(shader::ShaderParameterLayoutOf<DebugPrintPrimitiveParameters>(),
                            opened.primitiveVertexEntry, opened.primitivePixelEntry,
-                           DebugPrintReadNames(PrimitiveEntriesName), opened.primitiveMap);
+                           PrimitiveEntriesName, opened.primitiveMap);
         !built) {
         return built;
     }
 
-    if (auto built = build(shader::ShaderParameterLayoutOf<DebugPrintTextParameters>(),
-                           opened.textVertexEntry, opened.textPixelEntry,
-                           DebugPrintReadNames(TextEntriesName), opened.textMap);
+    if (auto built =
+            build(shader::ShaderParameterLayoutOf<DebugPrintTextParameters>(),
+                  opened.textVertexEntry, opened.textPixelEntry, TextEntriesName, opened.textMap);
         !built) {
         return built;
     }
@@ -239,8 +225,7 @@ AddDebugPrintClearPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shad
     constants.clearLimits = {buffers.layout.maxCharacters, buffers.layout.maxLines,
                              buffers.layout.maxTriangles, buffers.layout.MaxGlyphs()};
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.clearEntry, *opened.clearMap,
-            DebugPrintWriteNames(ClearEntriesName), parameters, &constants,
+            graph, cache, shaders, opened.clearEntry, *opened.clearMap, parameters, &constants,
             ComputeGroupCount{1, 1, 1}, DebugPrintClearPassName, "debug print clear");
         !added) {
         return ResultType::Failure(added.Error());
@@ -270,8 +255,7 @@ Result<void> AddDebugPrintDrawPasses(RenderGraph& graph, PipelineCache& cache, S
         const uint32 groups = (buffers.layout.maxCharacters + DebugPrintExpandGroupSize - 1) /
                               DebugPrintExpandGroupSize;
         if (auto added = AddComputeParametersPass(
-                graph, cache, shaders, opened.expandEntry, *opened.expandMap,
-                DebugPrintWriteNames(ExpandEntriesName), expand,
+                graph, cache, shaders, opened.expandEntry, *opened.expandMap, expand,
                 static_cast<const NoComputeRootConstants*>(nullptr),
                 ComputeGroupCount{groups, 1, 1}, DebugPrintExpandPassName, "debug print expand");
             !added) {
@@ -307,7 +291,7 @@ Result<void> AddDebugPrintDrawPasses(RenderGraph& graph, PipelineCache& cache, S
     args->printArgsEntries.view = buffers.readRaw;
     args->printArgsTarget.view = argumentsWrite.Value();
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.argsEntry, *opened.argsMap, DebugPrintArgsNames(), args,
+            graph, cache, shaders, opened.argsEntry, *opened.argsMap, args,
             static_cast<const NoComputeRootConstants*>(nullptr), ComputeGroupCount{1, 1, 1},
             DebugPrintArgsPassName, "debug print indirect arguments");
         !added) {

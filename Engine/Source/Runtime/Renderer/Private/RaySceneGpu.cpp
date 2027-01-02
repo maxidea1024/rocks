@@ -57,32 +57,6 @@ constexpr uint64 RayScratchStep = 4ull * 1024 * 1024;
 using TriangleBuildRecord =
     engine_compute::DispatchRecord<RayTriangleBuildParameters, RayTriangleBuildConstants>;
 
-graphics::PipelineBindingNames TriangleBuildNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RayMeshVerticesName;
-    names.bufferViews[1] = RayMeshIndicesName;
-    names.writableBuffers[0] = RayTrianglesOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames InstanceFillNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RayInstanceInputsName;
-    names.bufferViews[1] = RayGpuSceneInstancesName;
-    names.writableBuffers[0] = RayInstancesOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames TraceSampleNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RaySceneName;
-    names.bufferViews[1] = RayGeometriesName;
-    names.bufferViews[2] = RayTrianglesName;
-    names.bufferViews[3] = RaySceneTraceInputsName;
-    names.writableBuffers[0] = RaySceneTraceResultsName;
-    return names;
-}
-
 Result<GraphBufferView> CreateRawView(RenderGraph& graph, GraphBuffer buffer,
                                       graphics::ViewAccess access) noexcept {
     graphics::BufferViewDesc view;
@@ -233,9 +207,9 @@ struct RaySceneGpu::DeformPlan {
 
 Result<void> OpenRaySceneShaders(Allocator& allocator, ShaderSet& shaders,
                                  RaySceneShaders& out) noexcept {
-    auto triangleBuild = post_pass::OpenPass(
-        allocator, shaders, RayTriangleBuildComputeType, 0,
-        shader::ShaderParameterLayoutOf<RayTriangleBuildParameters>(), TriangleBuildNames());
+    auto triangleBuild =
+        post_pass::OpenPass(allocator, shaders, RayTriangleBuildComputeType, 0,
+                            shader::ShaderParameterLayoutOf<RayTriangleBuildParameters>());
     if (!triangleBuild) {
         return Result<void>::Failure(triangleBuild.Error());
     }
@@ -244,16 +218,16 @@ Result<void> OpenRaySceneShaders(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    auto instanceFill = post_pass::OpenPass(
-        allocator, shaders, RayInstanceFillComputeType, 0,
-        shader::ShaderParameterLayoutOf<RayInstanceFillParameters>(), InstanceFillNames());
+    auto instanceFill =
+        post_pass::OpenPass(allocator, shaders, RayInstanceFillComputeType, 0,
+                            shader::ShaderParameterLayoutOf<RayInstanceFillParameters>());
     if (!instanceFill) {
         return Result<void>::Failure(instanceFill.Error());
     }
 
-    auto traceSample = post_pass::OpenPass(
-        allocator, shaders, RaySceneTraceSampleComputeType, 0,
-        shader::ShaderParameterLayoutOf<RaySceneTraceSampleParameters>(), TraceSampleNames());
+    auto traceSample =
+        post_pass::OpenPass(allocator, shaders, RaySceneTraceSampleComputeType, 0,
+                            shader::ShaderParameterLayoutOf<RaySceneTraceSampleParameters>());
     if (!traceSample) {
         return Result<void>::Failure(traceSample.Error());
     }
@@ -1069,7 +1043,7 @@ Result<void> RaySceneGpu::AddTrianglePass(const SceneGpuFrame& frame, const RayG
                                                         build.mirrored ? 1u : 0u, 0u};
             auto record = engine_compute::PrepareDispatch(
                 graph, frame.cache, frame.shaders, shaders_.triangleBuild.entry,
-                *shaders_.triangleBuild.map, TriangleBuildNames(), parameters, constants,
+                *shaders_.triangleBuild.map, parameters, constants,
                 WrapGroupCount(GroupsFor(run.triangleCount, RayTriangleGroupSize)),
                 engine_compute::IndirectGroups{}, accesses);
             if (!record) {
@@ -1269,9 +1243,8 @@ Result<void> RaySceneGpu::AddView(const SceneGpuFrame& frame, const RayGeometryC
         constants.originLow = shader::ShaderFloat4{low.x, low.y, low.z, 0.0f};
         if (auto added = engine_compute::AddDispatch(
                 graph, frame.cache, frame.shaders, shaders_.instanceFill.entry,
-                *shaders_.instanceFill.map, InstanceFillNames(), parameters, constants,
-                GraphTextureView{}, WrapGroupCount(GroupsFor(count, RayInstanceGroupSize)),
-                RayInstanceFillPassName);
+                *shaders_.instanceFill.map, parameters, constants,
+                WrapGroupCount(GroupsFor(count, RayInstanceGroupSize)), RayInstanceFillPassName);
             !added) {
             return added;
         }
@@ -1400,9 +1373,8 @@ Result<GraphBuffer> RaySceneGpu::AddTraceSamplePass(const SceneGpuFrame& frame,
     constants.sampleControl = shader::ShaderUint4{rayCount, 0u, 0u, 0u};
     if (auto added = engine_compute::AddDispatch(
             frame.graph, frame.cache, frame.shaders, shaders_.traceSample.entry,
-            *shaders_.traceSample.map, TraceSampleNames(), parameters, constants,
-            GraphTextureView{}, WrapGroupCount(GroupsFor(rayCount, 64)),
-            RaySceneTraceSamplePassName);
+            *shaders_.traceSample.map, parameters, constants,
+            WrapGroupCount(GroupsFor(rayCount, 64)), RaySceneTraceSamplePassName);
         !added) {
         return Out::Failure(added.Error());
     }

@@ -47,33 +47,6 @@ constexpr uint32 RadiaSceneDepthGroup = 8;
 
 using RadiaReflectionRecorder = radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants>;
 
-graphics::PipelineBindingNames RadiaReflectionReadNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaReflectionTilesName;
-    names.bufferViews[1] = RadiaReflectionTileCountsName;
-    return names;
-}
-
-// 추적하지 않는 CS들의 이름이다. 쓰는 자원이 여덟이라 추적하는 쪽과 나눈다.
-graphics::PipelineBindingNames RadiaReflectionScreenNames() noexcept {
-    graphics::PipelineBindingNames names = RadiaReflectionReadNames();
-    names.writableBuffers[0] = RadiaReflectionTilesTargetName;
-    names.writableBuffers[1] = RadiaReflectionTileCountsTargetName;
-    names.writableTextures[2] = RadiaReflectionRaysTargetName;
-    names.writableTextures[3] = RadiaReflectionRayDepthTargetName;
-    names.writableTextures[4] = RadiaReflectionResolvedTargetName;
-    names.writableTextures[5] = RadiaReflectionAccumulatedTargetName;
-    names.writableTextures[6] = RadiaReflectionFramesTargetName;
-    names.writableTextures[7] = RadiaReflectionLayerTargetName;
-    return names;
-}
-
-graphics::PipelineBindingNames RadiaSceneDepthNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = RadiaSceneDepthTargetName;
-    return names;
-}
-
 // 결과와, 그것을 만드는 동안만 쓰는 자원이다.
 struct RadiaReflectionWork {
     RadiaReflectionTargets targets;
@@ -367,16 +340,11 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
     const RadiaProbeConstants traceConstants = MakeReflectionTraceConstants(inputs, layout);
     const RadiaProbeConstants screenConstants =
         MakeReflectionScreenConstants(inputs, layout, traceConstants);
-    const graphics::PipelineBindingNames screenNames = RadiaReflectionScreenNames();
-    const graphics::PipelineBindingNames traceNames =
-        radia_trace::TraceNames(RadiaReflectionReadNames());
-    const graphics::PipelineBindingNames fieldNames =
-        radia_trace::TraceNames(radia_trace::FieldNames());
     const SharedConstantBindings& bindings = *inputs.trace->bindings;
     const RadiaReflectionParameterSets& sets = parameters.Value();
     RadiaReflectionRecorder screen(frame, sets.surface, screenConstants, bindings);
     RadiaReflectionRecorder trace(frame, sets.screen, traceConstants, bindings);
-    screen.Add(shaders.tiles, screenNames, RadiaReflectionTilesPassName,
+    screen.Add(shaders.tiles, RadiaReflectionTilesPassName,
                ComputeGroupCount{static_cast<uint32>(layout.tiles.x),
                                  static_cast<uint32>(layout.tiles.y), 1});
     if (auto added = screen.Status(); !added) {
@@ -394,16 +362,14 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
     // 고른 타일마다 묶음 하나다.
     const engine_compute::IndirectGroups eachTile{work.tileArguments,
                                                   RadiaLightingArgumentsPerElement};
-    screen.Add(shaders.rays, screenNames, RadiaReflectionRaysPassName, ComputeGroupCount{},
-               eachTile);
+    screen.Add(shaders.rays, RadiaReflectionRaysPassName, ComputeGroupCount{}, eachTile);
     if (auto added = screen.Status(); !added) {
         return added;
     }
 
-    trace.Add(shaders.screenTrace, traceNames, RadiaReflectionScreenTracePassName,
-              ComputeGroupCount{}, eachTile);
-    trace.Add(shaders.compact, traceNames, RadiaReflectionCompactPassName, ComputeGroupCount{},
+    trace.Add(shaders.screenTrace, RadiaReflectionScreenTracePassName, ComputeGroupCount{},
               eachTile);
+    trace.Add(shaders.compact, RadiaReflectionCompactPassName, ComputeGroupCount{}, eachTile);
     if (auto added = trace.Status(); !added) {
         return added;
     }
@@ -435,19 +401,16 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
         }
     } else {
         trace.SetParameters(sets.field);
-        trace.Add(shaders.fieldTrace, fieldNames, RadiaReflectionFieldTracePassName,
-                  ComputeGroupCount{}, engine_compute::IndirectGroups{work.remainingArguments, 0});
+        trace.Add(shaders.fieldTrace, RadiaReflectionFieldTracePassName, ComputeGroupCount{},
+                  engine_compute::IndirectGroups{work.remainingArguments, 0});
         if (auto added = trace.Status(); !added) {
             return added;
         }
     }
 
-    screen.Add(shaders.resolve, screenNames, RadiaReflectionResolvePassName, ComputeGroupCount{},
-               eachTile);
-    screen.Add(shaders.temporal, screenNames, RadiaReflectionTemporalPassName, ComputeGroupCount{},
-               eachTile);
-    screen.Add(shaders.spatial, screenNames, RadiaReflectionSpatialPassName, ComputeGroupCount{},
-               eachTile);
+    screen.Add(shaders.resolve, RadiaReflectionResolvePassName, ComputeGroupCount{}, eachTile);
+    screen.Add(shaders.temporal, RadiaReflectionTemporalPassName, ComputeGroupCount{}, eachTile);
+    screen.Add(shaders.spatial, RadiaReflectionSpatialPassName, ComputeGroupCount{}, eachTile);
     return screen.Status();
 }
 
@@ -458,36 +421,29 @@ Result<void> OpenRadiaReflections(Allocator& allocator, ShaderSet& shaders,
                                   RadiaReflectionShaders& out) noexcept {
     struct Request {
         const shader::ShaderTypeName& type;
-        graphics::PipelineBindingNames names;
         RadiaProbeShaderPass* target;
     };
 
     RadiaReflectionShaders opened;
-    const graphics::PipelineBindingNames screen = RadiaReflectionScreenNames();
-    const graphics::PipelineBindingNames trace =
-        radia_trace::TraceNames(RadiaReflectionReadNames());
-    const graphics::PipelineBindingNames field = radia_trace::TraceNames(radia_trace::FieldNames());
-    const Request requests[] = {
-        {RadiaReflectionTilesComputeType, screen, &opened.tiles},
-        {RadiaReflectionRaysComputeType, screen, &opened.rays},
-        {RadiaReflectionScreenTraceComputeType, trace, &opened.screenTrace},
-        {RadiaReflectionCompactComputeType, trace, &opened.compact},
-        {RadiaReflectionFieldTraceComputeType, field, &opened.fieldTrace},
-        {RadiaReflectionResolveComputeType, screen, &opened.resolve},
-        {RadiaReflectionTemporalComputeType, screen, &opened.temporal},
-        {RadiaReflectionSpatialComputeType, screen, &opened.spatial},
-        {RadiaSceneDepthComputeType, RadiaSceneDepthNames(), &opened.sceneDepth}};
+    const Request requests[] = {{RadiaReflectionTilesComputeType, &opened.tiles},
+                                {RadiaReflectionRaysComputeType, &opened.rays},
+                                {RadiaReflectionScreenTraceComputeType, &opened.screenTrace},
+                                {RadiaReflectionCompactComputeType, &opened.compact},
+                                {RadiaReflectionFieldTraceComputeType, &opened.fieldTrace},
+                                {RadiaReflectionResolveComputeType, &opened.resolve},
+                                {RadiaReflectionTemporalComputeType, &opened.temporal},
+                                {RadiaReflectionSpatialComputeType, &opened.spatial},
+                                {RadiaSceneDepthComputeType, &opened.sceneDepth}};
     for (const Request& request : requests) {
-        auto made = radia_probe::OpenPass<RadiaProbeParameters>(
-            allocator, shaders, slots, request.type, 0, request.names, *request.target);
+        auto made = radia_probe::OpenPass<RadiaProbeParameters>(allocator, shaders, slots,
+                                                                request.type, 0, *request.target);
         if (!made) {
             return made;
         }
     }
 
     if (auto rays = radia_trace::OpenRayTracePasses<RadiaProbeParameters>(
-            allocator, shaders, slots, RadiaReflectionRayTraceComputeType, radia_trace::RayNames(),
-            opened.rayTrace);
+            allocator, shaders, slots, RadiaReflectionRayTraceComputeType, opened.rayTrace);
         !rays) {
         return rays;
     }
@@ -543,7 +499,7 @@ Result<GraphTexture> AddRadiaSceneDepthPass(const SceneGpuFrame& frame,
 
     const RadiaProbeConstants constants{};
     RadiaReflectionRecorder recorder(frame, parameters, constants, *inputs.bindings);
-    recorder.Add(shaders.sceneDepth, RadiaSceneDepthNames(), RadiaSceneDepthPassName,
+    recorder.Add(shaders.sceneDepth, RadiaSceneDepthPassName,
                  ComputeGroupCount{
                      GroupsFor(static_cast<uint32>(inputs.renderSize.x), RadiaSceneDepthGroup),
                      GroupsFor(static_cast<uint32>(inputs.renderSize.y), RadiaSceneDepthGroup), 1});

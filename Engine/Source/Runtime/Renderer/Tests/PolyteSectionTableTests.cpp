@@ -26,8 +26,8 @@ using renderer_test::TranslationOf;
 
 // 섹션 상태의 아래 16 bit다. 위는 셰이딩 bin이다.
 constexpr uint32 StateBits = (1u << polyte_layout::PolyteSectionBinShift) - 1u;
-// 섹션 하나의 줄 수(UV 밀도와 상태)다. 상태 앞에 밀도가 온다.
-constexpr uint32 SectionElements = polyte_layout::PolyteSectionDensityWords + 1u;
+// 섹션 하나의 줄 수(값과 상태)다. 상태 앞에 값이 온다.
+constexpr uint32 SectionElements = polyte_layout::PolyteSectionValueWords + 1u;
 constexpr uint32 FirstStart = SectionElements;
 
 bool SetFlags(PolyteSceneBench& bench, uint32 index, uint32 flags) {
@@ -113,7 +113,8 @@ TEST(PolyteSectionTable_StatesFollowTheMaterials) {
         {PolyteSceneBench::MaskedAnimatedId,
          polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionPixelAnimation,
          true},
-        {PolyteSceneBench::WorldOffsetId, polyte_layout::PolyteSectionMaterialRaster, true},
+        {PolyteSceneBench::WorldOffsetId,
+         polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionOffsets, true},
         {PolyteSceneBench::ResponsiveId, 0, true},
         {PolyteSceneBench::DisplacedId,
          polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionDisplaced, true}};
@@ -145,6 +146,154 @@ TEST(PolyteSectionTable_HoldsTheUvDensities) {
             CHECK(platform::PlatformMath::HalfToFloat(half) == expected[channel]);
         }
     }
+}
+
+// 변위가 사라지는 깊이는 밀기만 하는 머티리얼에만 있다. WPO나 마스크를 함께 쓰면 변위가 없어도
+// 머티리얼이 래스터한다(9.4.2절).
+TEST(PolyteSectionTable_HoldsTheFlatDepth) {
+    using Options = renderer_test::TestMaterialOptions;
+    struct Case {
+        RenderMaterialId material;
+        bool fades;
+        bool usesWpo;
+        bool usesMask;
+        float expected;
+    };
+
+    const Case cases[] = {{RenderMaterialId{SlotHandle{20, 1}}, true, false, false, 4.0f},
+                          {RenderMaterialId{SlotHandle{21, 1}}, false, false, false, 0.0f},
+                          {RenderMaterialId{SlotHandle{22, 1}}, true, true, false, 0.0f},
+                          {RenderMaterialId{SlotHandle{23, 1}}, true, false, true, 0.0f}};
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
+    const PolyteSectionTable& sections = *bench.Sections();
+    const uint32 place =
+        sections.StartOf(0) - SectionElements + polyte_layout::PolyteSectionFlatDepthWord;
+    const auto flatDepth = [&]() noexcept {
+        return platform::BitCast<float>(sections.States()[place]);
+    };
+    CHECK(flatDepth() == 0.0f);
+    for (const Case& value : cases) {
+        REQUIRE(bench.AddMaterial(value.material, [&value](Options& options) {
+            options.usesDisplacement = true;
+            options.usesWpo = value.usesWpo;
+            options.usesOpacityMask = value.usesMask;
+            options.blendMode =
+                value.usesMask ? rocks::BlendMode::Masked : rocks::BlendMode::Opaque;
+            options.displacement.magnitude = 8.0f;
+            options.displacement.center = 0.0f;
+            options.displacement.fadeStartSizePixels = value.fades ? 4.0f : 0.0f;
+            options.displacement.fadeEndSizePixels = value.fades ? 2.0f : 0.0f;
+        }));
+        REQUIRE(bench.Assign(0, value.material));
+        CHECK(flatDepth() == value.expected);
+    }
+
+    REQUIRE(bench.Assign(0, DrawMaterialId));
+    CHECK(flatDepth() == 0.0f);
+    // 변위의 길이가 0이면 보통 섹션이다. WPO를 함께 쓰면 머티리얼이 래스터한다.
+    constexpr uint32 Raster =
+        polyte_layout::PolyteSectionDisplaced | polyte_layout::PolyteSectionMaterialRaster;
+    constexpr bool Offsets[] = {false, true};
+    for (const bool usesWpo : Offsets) {
+        const RenderMaterialId still{SlotHandle{usesWpo ? 25u : 24u, 1}};
+        REQUIRE(bench.AddMaterial(still, [usesWpo](Options& options) {
+            options.usesDisplacement = true;
+            options.usesWpo = usesWpo;
+            options.displacement.magnitude = 0.0f;
+        }));
+        REQUIRE(bench.Assign(0, still));
+        const uint32 state = sections.States()[sections.StartOf(0) - 1u];
+        CHECK((state & Raster) == (usesWpo ? Raster : 0u));
+    }
+}
+
+// 나누기를 끄면 밀기만 하는 머티리얼은 보통 섹션이다. 켜고 끄는 것만으로 모든 줄을 다시 적는다.
+TEST(PolyteSectionTable_FollowsTheTessellationSetting) {
+    using Options = renderer_test::TestMaterialOptions;
+    constexpr uint32 Raster =
+        polyte_layout::PolyteSectionDisplaced | polyte_layout::PolyteSectionMaterialRaster;
+    const RenderMaterialId moving{SlotHandle{26, 1}};
+    const RenderMaterialId waving{SlotHandle{27, 1}};
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.AddMaterial(moving, [](Options& options) {
+        options.usesDisplacement = true;
+        options.displacement.magnitude = 8.0f;
+    }));
+    REQUIRE(bench.AddMaterial(waving, [](Options& options) {
+        options.usesDisplacement = true;
+        options.usesWpo = true;
+        options.displacement.magnitude = 8.0f;
+    }));
+    REQUIRE(bench.Add(0, moving) && bench.Add(1, waving) && bench.Add(2, DrawMaterialId));
+    PolyteSectionTable& sections = *bench.Sections();
+    const auto raster = [&sections](uint32 row) noexcept {
+        return sections.States()[sections.StartOf(row) - 1u] & Raster;
+    };
+    const uint32 bin = sections.BinsOf(0)[0];
+    CHECK(raster(0) == Raster && raster(1) == Raster && raster(2) == 0u);
+    sections.MarkUploaded();
+
+    PolyteSettings settings = bench.polyte.Settings();
+    settings.tessellation = false;
+    bench.polyte.SetSettings(settings);
+    REQUIRE(bench.Apply());
+    CHECK(raster(0) == 0u && raster(1) == Raster && raster(2) == 0u);
+    CHECK(sections.DirtyRanges().Size() == 1);
+    CHECK(sections.BinsOf(0)[0] == bin && sections.IsDrawable(0));
+    sections.MarkUploaded();
+    REQUIRE(bench.Apply());
+    CHECK(sections.DirtyRanges().IsEmpty());
+
+    settings.tessellation = true;
+    bench.polyte.SetSettings(settings);
+    REQUIRE(bench.Apply());
+    CHECK(raster(0) == Raster && raster(1) == Raster && raster(2) == 0u);
+}
+
+// WPO가 꺼지면 고정 기능으로 그려도 되는 것은, 머티리얼이 래스터하는 까닭이 WPO뿐일 때다. 늘
+// 평가하는 WPO는 꺼지지 않고, 변위·마스크·PDO는 WPO가 꺼져도 머티리얼이 깊이를 정한다.
+TEST(PolyteSectionTable_MarksSectionsThatOnlyOffset) {
+    using Options = renderer_test::TestMaterialOptions;
+    struct Case {
+        bool usesWpo;
+        bool always;
+        bool displaces;
+        bool masks;
+        bool usesPdo;
+        bool expected;
+    };
+
+    const Case cases[] = {
+        {true, false, false, false, false, true},  {true, true, false, false, false, false},
+        {true, false, true, false, false, false},  {true, false, false, true, false, false},
+        {true, false, false, false, true, false},  {false, false, false, true, false, false},
+        {false, false, false, false, true, false}, {false, false, true, false, false, false}};
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
+    PolyteSectionTable& sections = *bench.Sections();
+    uint32 index = 0;
+    for (const Case& value : cases) {
+        const RenderMaterialId id{SlotHandle{30 + index, 1}};
+        ++index;
+        REQUIRE(bench.AddMaterial(id, [&value](Options& options) {
+            options.usesWpo = value.usesWpo;
+            options.alwaysEvaluatesWpo = value.always;
+            options.usesDisplacement = value.displaces;
+            options.displacement.magnitude = value.displaces ? 8.0f : 0.0f;
+            options.blendMode = value.masks ? BlendMode::Masked : BlendMode::Opaque;
+            options.usesOpacityMask = value.masks;
+            options.usesPdo = value.usesPdo;
+        }));
+        REQUIRE(bench.Assign(0, id));
+        const uint32 state = sections.States()[sections.StartOf(0) - 1u];
+        CHECK((state & polyte_layout::PolyteSectionMaterialRaster) != 0);
+        CHECK(((state & polyte_layout::PolyteSectionOffsets) != 0) == value.expected);
+    }
+
+    REQUIRE(bench.Assign(0, DrawMaterialId));
+    CHECK((sections.States()[sections.StartOf(0) - 1u] & polyte_layout::PolyteSectionOffsets) == 0);
 }
 
 // 숨긴 섹션과 외곽선에서 뺀 섹션은 줄의 bit로 남는다(Docs/Design/Renderer 49.10절). 숨긴 섹션은
@@ -255,7 +404,7 @@ TEST(PolyteSectionTable_FullTableFallsBack) {
     SceneChangeList changes;
     changes.adds = adds;
     REQUIRE(scene.ApplyInstanceChanges(changes, bench.meshes, bench.materials, 1));
-    REQUIRE(small.Update(scene, bench.meshes, bench.materials));
+    REQUIRE(small.Update(scene, bench.meshes, bench.materials, true));
     CHECK((small.StartOf(0) != 0) != (small.StartOf(1) != 0));
     CHECK(!small.TakeRecovered());
 
@@ -269,16 +418,16 @@ TEST(PolyteSectionTable_FullTableFallsBack) {
     swap.removes = removes;
     swap.materialAssignments = repaint;
     REQUIRE(scene.ApplyInstanceChanges(swap, bench.meshes, bench.materials, 2));
-    REQUIRE(small.Update(scene, bench.meshes, bench.materials));
+    REQUIRE(small.Update(scene, bench.meshes, bench.materials, true));
     if (small.StartOf(1u - dropped) == 0) {
         // 지운 행보다 먼저 보았으면 다음 갱신에서 얻는다.
-        REQUIRE(small.Update(scene, bench.meshes, bench.materials));
+        REQUIRE(small.Update(scene, bench.meshes, bench.materials, true));
     }
 
     CHECK(small.StartOf(1u - dropped) != 0 && small.StartOf(dropped) == 0);
     CHECK(small.TakeRecovered() && !small.TakeRecovered());
     scene.Clear(bench.meshes, bench.materials);
-    REQUIRE(small.Update(scene, bench.meshes, bench.materials));
+    REQUIRE(small.Update(scene, bench.meshes, bench.materials, true));
     CHECK(small.StartOf(0) == 0 && small.StartOf(1) == 0);
 }
 

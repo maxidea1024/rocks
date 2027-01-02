@@ -22,27 +22,14 @@ TraceScopeName ExposureIlluminancePassName("Renderer.ExposureIlluminance");
 // 두 CS의 한 group 폭(셰이더 numthreads(8, 8, 1))이다.
 constexpr uint32 ExposureIlluminanceGroupSide = 8;
 
-graphics::PipelineBindingNames IlluminanceSetupBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "illuminanceSetupTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames CalculateBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "illuminanceTarget";
-    return names;
-}
-
 Result<UniquePtr<ShaderResourceMap>> BuildResourceMap(Allocator& allocator, ShaderSet& shaders,
                                                       uint32 entry,
                                                       const shader::ShaderParameterLayout& layout,
-                                                      const graphics::PipelineBindingNames& names,
                                                       StringView type) noexcept {
     using ResultType = Result<UniquePtr<ShaderResourceMap>>;
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry)};
     const char* reason = nullptr;
-    auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
+    auto built =
+        ShaderResourceMap::BuildCompute(allocator, layout, shaders.BindingLayout(entry), &reason);
     if (!built) {
         Log::Error(LogRenderer,
                    "Renderer exposure illuminance {Type} resource map failed: {Reason}", type,
@@ -145,10 +132,9 @@ Result<GraphTexture> AddLuminancePass(RenderGraph& graph, PipelineCache& cache, 
                                       inputs.renderSize.x, inputs.renderSize.y};
     constants.illuminanceWeights = WeightsOf(*inputs.exposure);
     constants.illuminanceScales = {colorScale, luminanceScale, clamped ? 1.0f : 0.0f, 0.0f};
-    if (auto added =
-            AddComputeParametersPass(graph, cache, shaders, opened.setupEntry, *opened.setupMap,
-                                     IlluminanceSetupBindingNames(), parameters, &constants,
-                                     IlluminanceGroupsOf(rect), pass, texture);
+    if (auto added = AddComputeParametersPass(graph, cache, shaders, opened.setupEntry,
+                                              *opened.setupMap, parameters, &constants,
+                                              IlluminanceGroupsOf(rect), pass, texture);
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -188,7 +174,7 @@ Result<void> OpenExposureIlluminance(Allocator& allocator, ShaderSet& shaders,
     auto setupMap =
         BuildResourceMap(allocator, shaders, setup.Value(),
                          shader::ShaderParameterLayoutOf<ExposureIlluminanceSetupParameters>(),
-                         IlluminanceSetupBindingNames(), ExposureIlluminanceSetupComputeType.name);
+                         ExposureIlluminanceSetupComputeType.name);
     if (!setupMap) {
         return Result<void>::Failure(setupMap.Error());
     }
@@ -231,7 +217,7 @@ Result<void> OpenExposureIlluminance(Allocator& allocator, ShaderSet& shaders,
     auto calculateMap =
         BuildResourceMap(allocator, shaders, calculate.Value(),
                          shader::ShaderParameterLayoutOf<ExposureIlluminanceParameters>(),
-                         CalculateBindingNames(), ExposureIlluminanceComputeType.name);
+                         ExposureIlluminanceComputeType.name);
     if (!calculateMap) {
         return Result<void>::Failure(calculateMap.Error());
     }
@@ -278,8 +264,6 @@ AddExposureIlluminancePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.calculateEntry;
-    request.state.drawConstantBytes = static_cast<uint32>(sizeof(ExposureIlluminanceConstants));
-    request.state.bindings = CalculateBindingNames();
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -342,7 +326,9 @@ AddExposureIlluminancePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
             const bool bound =
                 record.bindings.Apply(commands, record.slotMap).IsOk() &&
                 pass.SetParameters(*record.resourceMap, record.parameters).IsOk() &&
-                commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+                record.resourceMap
+                    ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.constants))
+                    .IsOk();
             if (!bound) {
                 Log::Error(LogRenderer,
                            "Renderer exposure illuminance could not bind its constants or "

@@ -1,6 +1,6 @@
 # 다중 스레드 trace 설계
 
-기준일: 2026-12-25, 개정 10. 여러 스레드의 CPU 구간·카운터·표지·task 수명·GPU 구간을 하나의 시간축에 기록하는 **trace 수집**(TraceCapture)과, 이를 읽는 **trace 분석**(TraceAnalysis)을 정한다.
+기준일: 2027-01-02, 개정 11. 여러 스레드의 CPU 구간·카운터·표지·task 수명·GPU 구간을 하나의 시간축에 기록하는 **trace 수집**(TraceCapture)과, 이를 읽는 **trace 분석**(TraceAnalysis)을 정한다.
 
 [렌더 기반](RenderBase/README.ko.md)의 선행 작업 CP5(다중 스레드 CPU 구간 계측·카운터·GPU 상관)이고 RB7(`GpuScope`, RenderBase 13절)의 기반이다. 요구는 다음 문서에서 온다.
 - [엔진 구현 계획](EngineImplementationPlan.ko.md) 29.1절(계측 체계), 29.4절(필수 로깅·프로파일러), 29.5절(OB01–OB06)
@@ -202,6 +202,12 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론)의 현재 기본 경로다. 경�
   - 세션 Stop 때 아직 내지 않은 살아 있는 스레드의 배치(열린 바깥 구간 등)는 버려진다. 다른 스레드의 TLS를 Stop이 안전하게 비울 수 없기 때문이다. 스레드 종료 때는 낸다.
   - 동적 이름 표(결정 T4)는 칸 수를 세션 설정 `nameTableCapacity`(기본 16384, 2의 거듭제곱)로 고정한 열린 주소법 표다. 읽기는 잠금 없고 삽입만 잠근다. 칸의 3/4이 차면 새 이름은 넣지 않고 그 구간은 기록하지 않는다(통계 `scopeNamesRejected`). 스레드 앞단 캐시는 64칸이며, 표가 가진 이름 byte와 비교하므로 해시 충돌에도 맞다.
   - `ProfileScope`(`Core/Diagnostics/ProfileScope.h`)는 지웠다(T8). 사용처는 Core 시험 두 곳이었다.
+- **엔진 프레임의 구간 이름(개정 11)**: 프레임이 어디서 오래 걸리는지 가리도록 큰 단계에만 이름을 붙인다. 채널은 `cpu`다.
+  - 게임 스레드: `Engine.Frame` 아래에 `Engine.PumpEvents`, `Engine.BeginFrame`, `Engine.PendingWork`, `Engine.SubsystemFrameBegin`, `Engine.ClientTick`, `Engine.WorldTick`(그 안에 `World.PrePhysics`, `World.Physics`, `World.PostPhysics`, `World.LateUpdate`, `World.PreRender`), `Engine.DeferredWork`, `Engine.SubsystemFrameEnd`, `Engine.EndFrame`이 있다. 장면을 모으는 시간은 `RenderScene.BuildFrame`이다.
+  - `RenderLane.WaitForFrame`은 게임 스레드가 앞 프레임의 render lane과 GPU를 기다린 시간이다. 길면 게임 스레드가 아니라 그 뒤가 막는다.
+  - render lane: `Renderer.ApplyFrame` 아래에 `Renderer.AddMeshes`, `Renderer.Materials`, `Renderer.InstanceChanges`, `Renderer.PolyteStreaming`, `Renderer.PolyteSections`, `Renderer.GpuScene`, `Renderer.BuildViews`, `Renderer.BuildShadows`, `Renderer.BuildTerrain`, `Renderer.RayScenes`가 있고, 그다음이 `Renderer.UploadScene`, `Renderer.AddScenePasses`, `RenderGraph.Compile`과 그래프의 패스 이름이다.
+  - GPU 시간은 `Renderer.PolyteMaterialRaster`와 `Renderer.PolyteVirtualShadows`의 안을 머티리얼 기능으로 나눈다. 이름 뒤에 `.Displaced`(변위, 주로 지형), `.WorldOffset`(바람 등 정점 이동, 주로 식생), `.Masked`, `.Other`가 붙는다. 여러 기능을 쓰는 머티리얼은 이 차례의 앞쪽에 든다. pass 안에서 일부만 재는 장부는 `GraphPassContext::Trace()`로 얻고, 병렬 기록과 compute 기록에서는 null이다.
+  - 꺼진 채널의 비용은 구간마다 읽기 하나와 분기 하나다. 물체나 그리기마다 도는 안쪽 반복에는 붙이지 않는다.
 
 ### 6.2 카운터
 
@@ -415,6 +421,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론)의 현재 기본 경로다. 경�
 ## 13. 개정 이력
 
 - 개정 10(2026-12-25, 능력 체계 AB10c 후속): 5절에 명령줄이 아직 없는 채널을 기다리는 규칙을 더했다. 모듈이 시작할 때 올리는 채널(`abilities` 등)이 `--trace=`로 켜지지 않던 문제를 고쳤다.
+- 개정 11(2027-01-02): 엔진 프레임과 render lane의 큰 단계에 CPU 구간 이름을 붙였다(6.1절).
 - 개정 9(2026-11-20, 모듈 로더 ML1 후속): 4절 형 id·5절 채널 등록에 "다시 등록"을 더했다 — 등록을 푼 같은 이름 채널은 id를 다시 쓰고 채널 정보를 다시 기록하며, 같은 이름·같은 스키마 형은 형 id와 스키마를 다시 쓴다. 모듈 수명에 묶인 등록(RenderBase GPU 형 — 모듈 로더 3.12절)이 같은 세션에서 되풀이되기 때문이다.
 - 개정 8(2026-11-19, CVar 세션): 5절 TraceControl 세션 설정을 CVar 핸들(`trace.*` — CVarSystem CVR7)로, 엔진 층 파일의 `"Trace"` 섹션 거부, 콘솔 명령 인자 표기를 CVR6 명령 핸들(줄의 나머지)로 고쳤다.
 - 개정 7(2026-11-18, 로깅 세션 작성·rocks-95 합의): 상관 id 스택을 Core `CorrelationScope`로 옮기고 trace는 확장 칸·관찰자로 기록을 유지한다(6.4절). 문맥 전파는 task 채널과 무관하게 늘 하고 `DedicatedLane::Post`도 전파한다(7절). 표준 채널 `log`와 `Trace.LogMessageSpec`·`Trace.LogMessage`, 분석 `Logs()`·report `logs`를 더했다(5절·6.6절, 로깅 LG15). 재리뷰 반영: spec id 위치는 문자열 내용 해시, 정의 상한 초과 spec은 바로 동봉, 동봉 템플릿 1024 byte 상한과 잘림 비트 2, 동봉 실패는 sink만 센다(6.6절).

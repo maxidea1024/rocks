@@ -96,6 +96,7 @@
 #include <Renderer/StaticAmbientOcclusionGpu.h>
 #include <Renderer/StationaryLightOverlapGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
+#include <Renderer/SlottedCompute.h>
 #include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
 #include <Renderer/SpecularProfileAtlasGpu.h>
@@ -879,6 +880,15 @@ public:
     // *resources.Shaders()). 오류: Open 전 NotReady, 새 집합 열기 실패(항목 없음 NotFound·지도
     // 실패 — Log Error, 지금 상태 유지), 할당 실패 OutOfMemory.
     Result<void> ReplaceEngineShaders(PipelineCache& cache, ShaderSet& shaders) noexcept;
+
+    // 지금 그리는 데 쓰는 집합이다(Open 전이면 null). 새 집합을 열지 못했으면 옛 집합이다.
+    ShaderSet* EngineShaders() const noexcept {
+        return shaders_;
+    }
+
+    ShaderSet* ProjectShaders() const noexcept {
+        return project_;
+    }
 
     // 공급자 묶음 상태 세대가 바뀌었으면 모든 머티리얼을 다시 판정한다(프레임 첫머리).
     void RefreshBundleProvision() noexcept;
@@ -2444,7 +2454,7 @@ private:
     struct HzbPipeline {
         bool ready = false;
         graphics::PixelFormat format = graphics::PixelFormat::R16Float;
-        graphics::PipelineHandle pipeline;
+        SlottedComputePipeline pipeline;
         uint32 furthestSourceSlot = 0;
         uint32 closestSourceSlot = 0;
     };
@@ -2535,6 +2545,10 @@ private:
         bool compute = false;
         ShaderSet* computeSet = nullptr;
         uint32 computeEntry = 0;
+        // compute pass가 쓰는 자원의 slot이다. OpenMaterialComputePass에 준 이름의 차례이고,
+        // 셰이더가 쓰지 않는 것은 NoMaterialBindingSlot이다.
+        static constexpr uint32 MaxOutputs = 8;
+        uint32 outputSlots[MaxOutputs] = {};
         // VS가 읽는 정점 location 비트다(binding layout attributeMask).
         uint32 attributeMask = 0;
         // PS가 쓰는 색 타깃 비트다(binding layout renderTargetMask — GBuffer PS bit 4가 GBuffer D,
@@ -3008,8 +3022,7 @@ private:
     // 공유 상수를 읽으면 ready는 거짓 그대로이고, 쓸 때 알린다. 부르는 쪽이 공유 상수를 하나 더
     // 묶으면 그 이름이 ownConstant다. 실패 원인 또는 nullptr이다.
     const char* PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
-                                       uint64 meshInput,
-                                       const graphics::PipelineBindingNames& names,
+                                       uint64 meshInput, Span<const char* const> outputs,
                                        uint32 textureCount, MaterialPassShaders& shaders,
                                        bool& ready, const char* ownConstant = nullptr) noexcept;
 
@@ -3220,11 +3233,12 @@ private:
                      uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
                      const shader::ShaderParameterLayout* passLayout = nullptr) noexcept;
     // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
-    // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 테이블이다(쓰기 텍스처는
-    // 구조체 멤버가 아니라 이 테이블로 자리를 정한다).
+    // 상수 지도·자원 지도·머티리얼 자리를 만든다. outputs는 셰이더가 쓰는 버퍼와 텍스처의 이름이고
+    // 그 slot을 out.outputSlots에 같은 차례로 적는다(BindMaterialOutput이 쓴다). 컴파일러가 지운
+    // 자원은 이름이 있어도 되지만, 셰이더가 쓰는 자원이 outputs에 없으면 NotFound다.
     Result<void> OpenMaterialComputePass(ShaderSet& set, uint32 entry,
-                                         const graphics::PipelineBindingNames& names,
-                                         uint32 textureCount, MaterialPassShaders& out) noexcept;
+                                         Span<const char* const> outputs, uint32 textureCount,
+                                         MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
     // PrepareMaterial이 지금 값의 머티리얼을 만들지 못한 것으로 적었는가다. 값이 바뀔 때까지 다시

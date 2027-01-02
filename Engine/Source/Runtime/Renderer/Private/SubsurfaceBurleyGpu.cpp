@@ -39,35 +39,10 @@ constexpr shader::ShaderTypeName SubsurfaceBurleyTypes[SubsurfaceBurleyShaders::
 constexpr const char* SubsurfaceBurleyLabels[SubsurfaceBurleyShaders::Count] = {
     "profile id clear", "mip", "sample", "variance"};
 
-// 자원 이름(SubsurfaceBurleyPassParameters 멤버 — HLSL 이름)이다.
-constexpr char BurleyTileListName[] = "tileList";
-constexpr char BurleyTileCountsName[] = "tileCounts";
-constexpr char BurleyTargetName[] = "burleyTarget";
-constexpr char BurleyHistoryTargetName[] = "historyTarget";
-constexpr char BurleyProfileIdTargetName[] = "profileIdTarget";
 // 결과 텍스처 형식(UE PF_FloatRGBA)과 profile id cache 형식이다(32.9.2절 — R8 정수 storage가 엔진
 // 셰이더 계약에 없어 R32Uint).
 constexpr graphics::PixelFormat BurleyTextureFormat = graphics::PixelFormat::RGBA16Float;
 constexpr graphics::PixelFormat ProfileIdFormat = graphics::PixelFormat::R32Uint;
-
-graphics::PipelineBindingNames SubsurfaceBurleyBindingNames(uint32 index) noexcept {
-    graphics::PipelineBindingNames names;
-    if (index == BurleyClearIndex) {
-        names.writableTextures[0] = BurleyProfileIdTargetName;
-    } else if (index == BurleyMipIndex) {
-        names.writableTextures[0] = BurleyTargetName;
-    } else if (index == BurleySampleIndex) {
-        names.bufferViews[0] = BurleyTileListName;
-        names.bufferViews[1] = BurleyTileCountsName;
-        names.writableTextures[0] = BurleyTargetName;
-    } else {
-        names.bufferViews[0] = BurleyTileListName;
-        names.writableTextures[0] = BurleyTargetName;
-        names.writableTextures[1] = BurleyHistoryTargetName;
-    }
-
-    return names;
-}
 
 // pass 람다가 값으로 잡는 기록이다. 간접 dispatch면 dispatch 버퍼·offset, 아니면 그룹 수다. mip
 // CS는 원본 view의 기준 mip을 기록 때 장치 능력으로 정한다(TextureViewBaseMip).
@@ -103,7 +78,8 @@ void ExecuteSubsurfaceBurley(GraphPassContext& pass,
     }
 
     const bool constantsSet =
-        commands.SetDrawConstants(graphics::DrawConstantBytes(constants)).IsOk();
+        record.resourceMap->SetDrawConstants(commands, graphics::DrawConstantBytes(constants))
+            .IsOk();
     const bool bound = record.bindings.Apply(commands, record.slotMap) &&
                        pass.SetParameters(*record.resourceMap, record.parameters) && constantsSet;
     if (!bound) {
@@ -130,8 +106,6 @@ Result<graphics::PipelineHandle> SubsurfaceBurleyPipeline(PipelineCache& cache, 
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entries[index];
-    request.state.bindings = SubsurfaceBurleyBindingNames(index);
-    request.state.drawConstantBytes = sizeof(SubsurfaceBurleyConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -192,9 +166,9 @@ Result<void> OpenSubsurfaceBurley(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(slotMap.Error());
         }
 
-        auto resourceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<SubsurfaceBurleyPassParameters>(), stages,
-            SubsurfaceBurleyBindingNames(index), &reason);
+        auto resourceMap = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<SubsurfaceBurleyPassParameters>(),
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!resourceMap) {
             Log::Error(LogRenderer,
                        "Renderer subsurface Burley {Type} resource map failed: {Reason}",

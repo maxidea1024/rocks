@@ -40,34 +40,6 @@ TraceScopeName SparseVolumeTextureUploadPassName("Renderer.SparseVolumeTextureUp
 TraceScopeName SparseVolumeTexturePageTablePassName("Renderer.SparseVolumeTexturePageTable");
 TraceScopeName SparseVolumeTextureSamplePassName("Renderer.SparseVolumeTextureSample");
 
-// 올리기 CS의 이름 표다(버퍼 view slot 0–3 대상 좌표·occupancy·시작 voxel·voxel 바이트, 쓰기
-// 텍스처 slot 0 tile 텍스처 — 원문 선언).
-graphics::PipelineBindingNames SparseVolumeTextureUploadBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = SparseVolumeUploadDstCoordsName;
-    names.bufferViews[1] = SparseVolumeUploadOccupancyName;
-    names.bufferViews[2] = SparseVolumeUploadVoxelStartsName;
-    names.bufferViews[3] = SparseVolumeUploadVoxelsName;
-    names.writableTextures[0] = SparseVolumeTextureUploadTargetName;
-    return names;
-}
-
-// page table 갱신 CS의 이름 표다(버퍼 view slot 0 갱신, 쓰기 텍스처 slot 0 page table mip).
-graphics::PipelineBindingNames SparseVolumeTexturePageTableBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = SparseVolumePageTableUpdatesName;
-    names.writableTextures[0] = SparseVolumePageTableName;
-    return names;
-}
-
-// 표본 대조 CS의 이름 표다(버퍼 view slot 0 표본 입력, 쓰기 버퍼 slot 0 결과).
-graphics::PipelineBindingNames SparseVolumeTextureSampleBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = SparseVolumeSampleInputsName;
-    names.writableBuffers[0] = SparseVolumeSampleResultsName;
-    return names;
-}
-
 // page table mip 크기다(max(1, 해상도 >> mip)).
 IntVec3 SparseVolumePageTableMipSize(const IntVec3& resolution, uint32 mip) noexcept {
     const auto axis = [mip](int32 value) noexcept {
@@ -161,11 +133,10 @@ Result<void> OpenSparseVolumeTextureShaders(Allocator& allocator, ShaderSet& sha
                                             SparseVolumeTextureShaders& out) noexcept {
     SparseVolumeTextureShaders opened;
     const auto build = [&](uint32 entry, const shader::ShaderParameterLayout& layout,
-                           const graphics::PipelineBindingNames& names,
                            UniquePtr<ShaderResourceMap>& map) noexcept -> Result<void> {
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry)};
         const char* reason = nullptr;
-        auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
+        auto built = ShaderResourceMap::BuildCompute(allocator, layout,
+                                                     shaders.BindingLayout(entry), &reason);
         if (!built) {
             Log::Error(LogRenderer, "Renderer sparse volume texture resource map failed: {Reason}",
                        reason != nullptr ? reason : "no reason");
@@ -190,7 +161,7 @@ Result<void> OpenSparseVolumeTextureShaders(Allocator& allocator, ShaderSet& sha
     if (auto built =
             build(pageTable.Value(),
                   shader::ShaderParameterLayoutOf<SparseVolumeTexturePageTableUpdateParameters>(),
-                  SparseVolumeTexturePageTableBindingNames(), opened.pageTableMap);
+                  opened.pageTableMap);
         !built) {
         return built;
     }
@@ -203,7 +174,7 @@ Result<void> OpenSparseVolumeTextureShaders(Allocator& allocator, ShaderSet& sha
         if (auto built =
                 build(sample.Value(),
                       shader::ShaderParameterLayoutOf<SparseVolumeTextureSampleParameters>(),
-                      SparseVolumeTextureSampleBindingNames(), opened.sampleMap);
+                      opened.sampleMap);
             !built) {
             return built;
         }
@@ -222,7 +193,7 @@ Result<void> OpenSparseVolumeTextureShaders(Allocator& allocator, ShaderSet& sha
         if (auto built =
                 build(found.Value(),
                       shader::ShaderParameterLayoutOf<SparseVolumeTextureUploadParameters>(),
-                      SparseVolumeTextureUploadBindingNames(), opened.uploadMaps[format]);
+                      opened.uploadMaps[format]);
             !built) {
             return built;
         }
@@ -926,9 +897,9 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
             const uint32 format = uint32(upload);
             if (auto added = engine_compute::AddDispatch(
                     graph, cache, *shaders_, sparseVolumeTextureShaders_.uploadEntries[format],
-                    *sparseVolumeTextureShaders_.uploadMaps[format],
-                    SparseVolumeTextureUploadBindingNames(), parameters, constants, target.Value(),
-                    ComputeGroupCount{groups, 1, 1}, SparseVolumeTextureUploadPassName);
+                    *sparseVolumeTextureShaders_.uploadMaps[format], parameters, constants,
+                    ComputeGroupCount{groups, 1, 1}, SparseVolumeTextureUploadPassName, {},
+                    {target.Value(), SparseVolumeTextureUploadTargetName});
                 !added) {
                 return added;
             }
@@ -968,9 +939,7 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
         constants.pageTableUpdates = shader::ShaderUint4{dispatch.count, dispatch.first, 0u, 0u};
         if (auto added = engine_compute::AddDispatch(
                 graph, cache, *shaders_, sparseVolumeTextureShaders_.pageTableEntry,
-                *sparseVolumeTextureShaders_.pageTableMap,
-                SparseVolumeTexturePageTableBindingNames(), parameters, constants,
-                GraphTextureView{},
+                *sparseVolumeTextureShaders_.pageTableMap, parameters, constants,
                 WrapGroupCount(GroupsFor(dispatch.count, SparseVolumeTextureUploadGroupSize)),
                 SparseVolumeTexturePageTablePassName);
             !added) {
@@ -1020,8 +989,7 @@ Result<void> RendererGpu::RecordSparseVolumeTextureSample(RenderGraph& graph, Pi
         shader::ShaderUint4{addressModes[0], addressModes[1], addressModes[2], count};
     return engine_compute::AddDispatch(
         graph, cache, *shaders_, sparseVolumeTextureShaders_.sampleEntry,
-        *sparseVolumeTextureShaders_.sampleMap, SparseVolumeTextureSampleBindingNames(), parameters,
-        constants, GraphTextureView{},
+        *sparseVolumeTextureShaders_.sampleMap, parameters, constants,
         WrapGroupCount(GroupsFor(count, SparseVolumeTextureUploadGroupSize)),
         SparseVolumeTextureSamplePassName);
 }

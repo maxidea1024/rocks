@@ -21,6 +21,11 @@ namespace rocks::render {
 namespace polyte_material_raster {
 
 TraceScopeName PassName("Renderer.PolyteMaterialRaster");
+// 머티리얼 기능마다의 몫이다. 지형의 변위와 식생의 바람 가운데 어느 쪽이 비싼지 가른다.
+polyte_bins::DrawKindScopes KindScopes{{TraceScopeName("Renderer.PolyteMaterialRaster.Displaced"),
+                                        TraceScopeName("Renderer.PolyteMaterialRaster.WorldOffset"),
+                                        TraceScopeName("Renderer.PolyteMaterialRaster.Masked"),
+                                        TraceScopeName("Renderer.PolyteMaterialRaster.Other")}};
 
 // 장면 깊이로 시험만 하고 visibility buffer에 남긴다. 버리는 쪽은 섹션마다 PS가 정한다.
 graphics::PipelineDesc StateOf(graphics::PixelFormat depthFormat) noexcept {
@@ -141,6 +146,7 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
     record.viewport = inputs.viewport;
     record.scissor = inputs.scissor;
     record.passName = "material raster";
+    record.scopes = &polyte_material_raster::KindScopes;
     auto added =
         graph.AddPass(polyte_material_raster::PassName, GraphPassKind::Raster, GraphPassFlags::None,
                       accesses, [record](GraphPassContext& context) noexcept {

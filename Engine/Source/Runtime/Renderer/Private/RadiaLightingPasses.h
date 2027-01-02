@@ -35,12 +35,6 @@ struct Targets {
     uint32 indirectSide = 0;
 };
 
-graphics::PipelineBindingNames SelectNames() noexcept;
-graphics::PipelineBindingNames ArgumentsNames() noexcept;
-graphics::PipelineBindingNames LightingNames() noexcept;
-graphics::PipelineBindingNames MeshShadowNames() noexcept;
-graphics::PipelineBindingNames CombineNames() noexcept;
-
 // 공유 상수를 읽는 CS들의 자리를 찾는다.
 Result<void> BuildSlotMaps(ShaderSet& shaders, const SharedConstantSlotTable& slots,
                            RadiaLightingShaders& opened) noexcept;

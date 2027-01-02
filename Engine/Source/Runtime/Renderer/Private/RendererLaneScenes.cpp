@@ -5,6 +5,9 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
+#include <RenderBase/EngineShaderHost.h>
+#include <RenderBase/PipelineCompiler.h>
+#include <RenderBase/UtilityShaderTypes.h>
 #include <RenderData/SceneBufferLimits.h>
 #include <Renderer/FsrUpscaler.h>
 #include <Renderer/PathTracingDenoiserRegistry.h>
@@ -18,7 +21,8 @@ RendererLaneScenes::RendererLaneScenes(Allocator& allocator, const RendererDesc&
                                        const RendererGpuDesc& gpuDesc) noexcept
     : allocator_(allocator), temporalUpscalers_(gpuDesc.temporalUpscalers),
       pathTracingDenoisers_(gpuDesc.pathTracingDenoisers), renderer_(allocator, desc),
-      gpu_(allocator, renderer_, gpuDesc), unsettledViews_(allocator), viewsToRedraw_(allocator) {
+      gpu_(allocator, renderer_, gpuDesc), utilityPrewarm_(GenerateMipsComputeType.hash),
+      unsettledViews_(allocator), viewsToRedraw_(allocator) {
 }
 
 Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTable& handles,
@@ -103,6 +107,31 @@ void RendererLaneScenes::FollowShaders(PipelineCache& cache, ShaderSet* engineSh
         // 실패한 까닭은 InstallMaterialContext가 적는다. 다음 프레임에 다시 시도한다.
         (void)gpu_.InstallMaterialContext(*handles_, hooks_);
     }
+}
+
+void RendererLaneScenes::PrewarmEngineCompute(PipelineCache& cache) noexcept {
+    if (open_) {
+        enginePrewarm_.Follow(cache, gpu_.EngineShaders());
+        projectPrewarm_.Follow(cache, gpu_.ProjectShaders());
+    }
+}
+
+void RendererLaneScenes::FollowResources(PipelineCache& cache, EngineRenderResources& resources,
+                                         const PipelinePrewarmSettings& settings) noexcept {
+    // 스레드의 수는 첫 요청에서 굳는다. 그래서 설정이 먼저다.
+    if (auto compiler = resources.Compiler()) {
+        compiler.Value()->ApplySettings(settings);
+    }
+
+    FollowShaders(cache, resources.Shaders(), resources.ProjectShaders());
+    if (open_ && settings.enabled && settings.engineCompute) {
+        PrewarmEngineCompute(cache);
+        if (auto utilities = resources.UtilityPipelines()) {
+            utilityPrewarm_.Follow(*utilities.Value(), resources.Shaders());
+        }
+    }
+
+    (void)cache.Collect();
 }
 
 Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTable& handles,
@@ -305,6 +334,10 @@ void RendererLaneScenes::Close(graphics::Device& device, Array<RenderHandle>& re
     // 다시 열면 가상 텍스처도 처음부터 채운다. 닫기 전에 센 바퀴를 잇지 않는다.
     unsettledViews_.Clear();
     viewsToRedraw_.Clear();
+    // 다시 열면 캐시도 새것이라 같은 집합이어도 다시 청해야 한다.
+    enginePrewarm_.Reset();
+    projectPrewarm_.Reset();
+    utilityPrewarm_.Reset();
     open_ = false;
 }
 

@@ -28,18 +28,8 @@ namespace {
 
 TraceScopeName RayHitSurfacePassName("Renderer.RayHitSurface");
 
-// 메시 pass의 이름 테이블이고, Forward+ 광원 자리 둘과 간접광 볼륨 자리 셋을 정점과 index, 레코드,
-// 히트가 쓴다.
-graphics::PipelineBindingNames RayHitSurfaceBindingNames() noexcept {
-    graphics::PipelineBindingNames names = MeshPassBindingNames();
-    names.bufferViews[ForwardLightDataSlot] = RayDeformVerticesName;
-    names.bufferViews[ForwardLightGridSlot] = RayDeformRecordsName;
-    names.bufferViews[RadiaTranslucencySlot] = RayDeformIndicesName;
-    names.bufferViews[RadiaTranslucencyProbeTableSlot] = RayHitsName;
-    names.bufferViews[RadiaTranslucencyProbeCellsSlot] = RayHitListsName;
-    names.writableBuffers[0] = RaySurfacesOutputName;
-    return names;
-}
+// 셰이더가 쓰는 버퍼다.
+constexpr const char* RayHitSurfaceOutputs[] = {RaySurfacesOutputName};
 
 // dispatch 하나를 실행할 값이다(그래프 arena).
 struct RayHitSurfaceRecord {
@@ -70,7 +60,7 @@ void ExecuteRayHitSurfaces(GraphPassContext& pass, const RayHitSurfacePass& inpu
         }
 
         if (failed == nullptr) {
-            commands.SetWritableBufferView(0, pass.View(inputs.output));
+            BindMaterialOutput(pass, *record.material.material, 0, inputs.output);
             commands.DispatchIndirect(pass.Buffer(inputs.arguments), record.arguments);
         } else if (platform::AtomicFetchAdd(inputs.failures, 1u) == 0) {
             Log::Error(LogRenderer,
@@ -129,8 +119,6 @@ Result<uint32> RendererGpu::RayHitPasses::EvaluatorOf(const SceneGpuFrame& frame
     ComputePipelineRequest request;
     request.set = passes->rayHitSurface.computeSet;
     request.computeEntry = passes->rayHitSurface.computeEntry;
-    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-    request.state.bindings = RayHitSurfaceBindingNames();
     auto pipeline = frame.cache.FindOrCreate(request);
     if (!pipeline) {
         // 캐시가 까닭을 알린다.
@@ -463,7 +451,7 @@ const char* RendererGpu::PrepareRayHitSurfacePass(const RenderMaterial& material
                                                   uint32 textureCount,
                                                   MaterialGpu& target) noexcept {
     return PrepareRayMaterialPass(material, RayHitSurfaceComputeType.hash, meshInput,
-                                  RayHitSurfaceBindingNames(), textureCount, target.rayHitSurface,
+                                  RayHitSurfaceOutputs, textureCount, target.rayHitSurface,
                                   target.hasRayHitSurface);
 }
 

@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
+#include <TraceCapture/TraceCpuScope.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -676,7 +677,14 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
         outcome = Move(started);
     }
 
+    // TickPhase의 차례와 같다.
+    static TraceScopeName phaseNames[] = {
+        TraceScopeName{"World.PrePhysics"}, TraceScopeName{"World.Physics"},
+        TraceScopeName{"World.PostPhysics"}, TraceScopeName{"World.LateUpdate"},
+        TraceScopeName{"World.PreRender"}};
+    static_assert(sizeof(phaseNames) / sizeof(phaseNames[0]) == TickPhaseCount);
     for (uint32 phaseIndex = 0; phaseIndex < TickPhaseCount; ++phaseIndex) {
+        const CpuScope traced(phaseNames[phaseIndex]);
         const TickPhase phase = static_cast<TickPhase>(phaseIndex);
         const uint64 phaseStart = platform::MonotonicNanoseconds();
         // Subsystem 단계 시작(12.14.3절): 그 단계의 엔진 단계·tick보다 앞이다. Physics는 프레임에

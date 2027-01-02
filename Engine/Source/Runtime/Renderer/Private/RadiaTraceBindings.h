@@ -21,12 +21,6 @@
 // Docs/Design/Renderer 37.5m절 4·37.5o절 5).
 namespace rocks::render::radia_trace {
 
-// 거리장을 추적하는 CS가 읽는 버퍼의 이름이다(열여섯을 다 쓴다).
-graphics::PipelineBindingNames FieldNames() noexcept;
-
-// read에, 추적하는 CS가 쓰는 자원의 이름을 더한다. read는 읽는 버퍼의 이름만 담고 있어야 한다.
-graphics::PipelineBindingNames TraceNames(const graphics::PipelineBindingNames& read) noexcept;
-
 // world probe가 없을 때 묶는 것이다. 표의 clipmap 수가 0이라 나머지는 읽지 않는다.
 Result<RadiaWorldProbeBinding> MakeEmptyWorldProbes(RenderGraph& graph) noexcept;
 
@@ -50,25 +44,15 @@ uint32 FlagsOf(const RadiaProbeInputs& inputs) noexcept;
 
 // ---- 하드웨어 광선 추적(Docs/Design/RayScene 5장) ----
 
-// 화면 probe와 반사의 광선을 추적하는 CS가 단계마다 쓰는 자원의 이름이다.
-struct RayStageNames {
-    graphics::PipelineBindingNames trace;
-    graphics::PipelineBindingNames record;
-    graphics::PipelineBindingNames resolve;
-};
-
-RayStageNames RayNames() noexcept;
-
 // 광선을 추적하는 CS를 연다. 셰이더 집합에 없거나 장치가 받지 않으면 out을 닫힌 채 두고 성공이다.
 // 오류: 자원 map 오류.
 template <typename Parameters>
 Result<void> OpenRayPass(Allocator& allocator, ShaderSet& shaders,
                          const SharedConstantSlotTable& slots, const shader::ShaderTypeName& type,
-                         uint32 permutation, const graphics::PipelineBindingNames& names,
-                         RadiaProbeShaderPass& out) noexcept {
+                         uint32 permutation, RadiaProbeShaderPass& out) noexcept {
     RadiaProbeShaderPass opened;
-    auto made = radia_probe::OpenPass<Parameters>(allocator, shaders, slots, type, permutation,
-                                                  names, opened);
+    auto made =
+        radia_probe::OpenPass<Parameters>(allocator, shaders, slots, type, permutation, opened);
     if (made && shaders.EntryFeaturesSupported(opened.shader.entry)) {
         out = Move(opened);
     }

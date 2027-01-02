@@ -21,9 +21,9 @@ namespace rocks::plant {
 //
 // 오류: 점이나 가지의 수가 한도를 넘으면 CapacityExceeded, 취소, 할당 실패. 실패하면 host는 버려야
 // 한다.
-Result<void> JoinPlantGrafts(const PlantGraftStock& stock, Span<const PlantGraft> grafts,
-                             const PlantSkeletonTree& tree, Span<const float> baseRadii,
-                             float radiusMatch, PlantSkeleton& host,
-                             const CancelToken& cancel) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API Result<void>
+JoinPlantGrafts(const PlantGraftStock& stock, Span<const PlantGraft> grafts,
+                const PlantSkeletonTree& tree, Span<const float> baseRadii, float radiusMatch,
+                PlantSkeleton& host, const CancelToken& cancel) noexcept;
 
 } // namespace rocks::plant

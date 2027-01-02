@@ -52,22 +52,6 @@ struct Reservoirs {
     GraphTexture radiance;
 };
 
-graphics::PipelineBindingNames RayTracedGiNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RayHitsName;
-    names.bufferViews[1] = RayHitPlacesName;
-    names.bufferViews[2] = RayHitLightsName;
-    names.bufferViews[3] = RaySceneName;
-    names.bufferViews[4] = RayGeometriesName;
-    names.bufferViews[5] = RayTrianglesName;
-    names.writableBuffers[0] = RayPathsOutputName;
-    names.writableBuffers[1] = RayHitLightsOutputName;
-    names.writableTextures[2] = RayTracedGiSamplesTargetName;
-    names.writableTextures[3] = RayTracedGiRadianceTargetName;
-    names.writableTextures[4] = RadiaGatherTargetName;
-    return names;
-}
-
 bool HasRayTracedGiInputs(const RayTracedGiInputs& inputs) noexcept {
     if (inputs.trace == nullptr) {
         return false;
@@ -172,7 +156,7 @@ Result<void> AddRayTracedGiRays(const SceneGpuFrame& frame, const RayTracedGiSha
     RadiaProbeConstants constants = MakeRayTracedGiConstants(inputs);
     constants.probeScreen = shader::ShaderFloat4{RayTracedGiConeSpread, 0.0f, 0.0f, 0.0f};
     RayTracedGiRecorder recorder(frame, parameters.Value(), constants, *inputs.trace->bindings);
-    recorder.Add(shaders.rays, RayTracedGiNames(), RayTracedGiRaysPassName, GroupsOver(size));
+    recorder.Add(shaders.rays, RayTracedGiRaysPassName, GroupsOver(size));
     return recorder.Status();
 }
 
@@ -218,8 +202,7 @@ Result<Reservoirs> AddRayTracedGiTemporal(const SceneGpuFrame& frame,
         inputs.settings.maxRayIntensity, inputs.settings.temporalDepthThreshold,
         inputs.previousScale, static_cast<float>(inputs.settings.temporalHistory)};
     RayTracedGiRecorder recorder(frame, parameters.Value(), constants, *inputs.trace->bindings);
-    recorder.Add(shaders.temporal, RayTracedGiNames(), RayTracedGiTemporalPassName,
-                 GroupsOver(size));
+    recorder.Add(shaders.temporal, RayTracedGiTemporalPassName, GroupsOver(size));
     auto added = recorder.Status();
     return added ? Out::Success(made.Value()) : Out::Failure(added.Error());
 }
@@ -259,8 +242,7 @@ Result<Reservoirs> AddRayTracedGiSpatial(const SceneGpuFrame& frame,
         constants.probeTrace.x = last && settings.visibility ? RayTracedGiVisibility : 0u;
         constants.probeTrace.y = pass;
         RayTracedGiRecorder recorder(frame, parameters.Value(), constants, *inputs.trace->bindings);
-        recorder.Add(shaders.spatial, RayTracedGiNames(), RayTracedGiSpatialPassName,
-                     GroupsOver(size));
+        recorder.Add(shaders.spatial, RayTracedGiSpatialPassName, GroupsOver(size));
         if (auto added = recorder.Status(); !added) {
             return Out::Failure(added.Error());
         }
@@ -300,8 +282,7 @@ Result<GraphTexture> AddRayTracedGiIntegrate(const SceneGpuFrame& frame,
     constants.probeGrid.w = RayTracedGiGatherSamples;
     constants.probeScreen = shader::ShaderFloat4{RayTracedGiGatherRadius, 0.0f, 0.0f, 0.0f};
     RayTracedGiRecorder recorder(frame, parameters.Value(), constants, *trace.bindings);
-    recorder.Add(shaders.integrate, RayTracedGiNames(), RayTracedGiIntegratePassName,
-                 GroupsOver(trace.renderSize));
+    recorder.Add(shaders.integrate, RayTracedGiIntegratePassName, GroupsOver(trace.renderSize));
     auto added = recorder.Status();
     return added ? Out::Success(target.Value()) : Out::Failure(added.Error());
 }
@@ -335,8 +316,7 @@ Result<GraphTexture> AddRayTracedGiFilter(const SceneGpuFrame& frame,
     constants.probeScreen = shader::ShaderFloat4{
         inputs.settings.filterRadius * static_cast<float>(trace.renderSize.x), 0.0f, 0.0f, 0.0f};
     RayTracedGiRecorder recorder(frame, parameters.Value(), constants, *trace.bindings);
-    recorder.Add(shaders.filter, RayTracedGiNames(), RayTracedGiFilterPassName,
-                 GroupsOver(trace.renderSize));
+    recorder.Add(shaders.filter, RayTracedGiFilterPassName, GroupsOver(trace.renderSize));
     auto added = recorder.Status();
     return added ? Out::Success(target.Value()) : Out::Failure(added.Error());
 }
@@ -384,15 +364,14 @@ Result<void> OpenRayTracedGi(Allocator& allocator, ShaderSet& shaders,
     };
 
     RayTracedGiShaders opened;
-    const graphics::PipelineBindingNames names = RayTracedGiNames();
     const Request requests[] = {{RayTracedGiRaysComputeType, opened.rays},
                                 {RayTracedGiTemporalComputeType, opened.temporal},
                                 {RayTracedGiSpatialComputeType, opened.spatial},
                                 {RayTracedGiIntegrateComputeType, opened.integrate},
                                 {RayTracedGiFilterComputeType, opened.filter}};
     for (const Request& request : requests) {
-        auto made = radia_trace::OpenRayPass<RadiaProbeParameters>(
-            allocator, shaders, slots, request.type, 0, names, request.target);
+        auto made = radia_trace::OpenRayPass<RadiaProbeParameters>(allocator, shaders, slots,
+                                                                   request.type, 0, request.target);
         if (!made) {
             return made;
         }

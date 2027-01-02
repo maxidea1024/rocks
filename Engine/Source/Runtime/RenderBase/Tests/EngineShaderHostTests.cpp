@@ -1,6 +1,6 @@
 #include "LogErrorCapture.h"
 #include "RecordingDevice.h"
-#include "MipShaderLayout.h"
+#include "UtilityShaderLayout.h"
 #include "RegistryShaderSet.h"
 #include "TerrainTargetShaderLayout.h"
 
@@ -584,7 +584,7 @@ namespace {
 // 파이프라인을 만드는 데 쓴 셰이더의 mip 도우미를 렌더 target으로 돌리는 lane이다.
 struct MipLaneRig {
     MipLaneRig() noexcept : host(Allocator_()), processor(host), device(Allocator_()) {
-        provider.fill = &testing::FillMipLayout;
+        provider.fill = &testing::FillUtilityLayout;
         device.SetPixelFormatCaps(
             graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::RenderTarget |
             graphics::PixelFormatCaps::StorageWrite | graphics::PixelFormatCaps::Texture3D |
@@ -971,7 +971,7 @@ TEST(RenderBase_TerrainTargetNeedsItsShaderAndSources) {
     REQUIRE(logs.started);
     TerrainTargetLaneRig bare;
     // 자리 이름이 다른 셰이더다.
-    bare.rig.provider.fill = &testing::FillMipLayout;
+    bare.rig.provider.fill = &testing::FillUtilityLayout;
     REQUIRE(bare.Start());
     const uint32 passes = bare.rig.CountOps(RecordingDevice::Op::BeginOffscreen);
     REQUIRE(bare.Post(bare.Weights()));

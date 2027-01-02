@@ -22,7 +22,7 @@ struct PlantExportArguments {
 };
 
 // 사용법에 맞지 않으면 거짓이다. 오류: 할당 실패.
-Result<bool> ParsePlantExportArguments(Span<const StringView> args,
-                                       PlantExportArguments& out) noexcept;
+ROCKS_PLANTGRAPHEXPORT_API Result<bool>
+ParsePlantExportArguments(Span<const StringView> args, PlantExportArguments& out) noexcept;
 
 } // namespace rocks::plant

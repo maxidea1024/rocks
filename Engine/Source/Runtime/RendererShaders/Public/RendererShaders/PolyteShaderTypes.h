@@ -28,6 +28,7 @@ ROCKS_SHADER_TYPE_NAME(PolyteTessellateClustersComputeType, "PolyteTessellateClu
 ROCKS_SHADER_TYPE_NAME(PolyteTessellateArgsComputeType, "PolyteTessellateArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteTessellateTrianglesComputeType, "PolyteTessellateTrianglesCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteTessellateSplitComputeType, "PolyteTessellateSplitCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteTessellateRefitRowsComputeType, "PolyteTessellateRefitRowsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteTessellateRowsComputeType, "PolyteTessellateRowsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteTessellateListComputeType, "PolyteTessellateListCompute");
 // 머티리얼이 깊이를 정하는 섹션을 그리는 머티리얼 셰이더 타입이다(정점 입력 Polyte만 — 5.7절).

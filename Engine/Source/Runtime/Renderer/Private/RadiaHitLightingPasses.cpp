@@ -33,29 +33,6 @@ static_assert(static_cast<uint32>(RadiaHitShadows::None) == RayHitShadowsNone &&
 static_assert(RaySurfaceBytes <= RayHitRecordBytes && RayHitPlaceBytes <= RayHitRecordBytes &&
               RayHitLightBytes <= RayHitRecordBytes && RayPathBytes <= RayHitRecordBytes);
 
-// 비추는 CS와 튕긴 광선을 쏘는 CS가 함께 쓴다. CS마다 자기가 쓰는 것만 고른다.
-graphics::PipelineBindingNames RayHitLightingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "forwardLight_lightData";
-    names.bufferViews[1] = RaySceneName;
-    names.bufferViews[2] = RayGeometriesName;
-    names.bufferViews[3] = RayTrianglesName;
-    names.bufferViews[4] = RayHitsName;
-    names.bufferViews[5] = RayHitPlacesName;
-    names.bufferViews[6] = RaySurfacesName;
-    names.bufferViews[7] = RadiaCardsName;
-    names.bufferViews[8] = RadiaMeshCardsName;
-    names.bufferViews[9] = RadiaPagesName;
-    names.bufferViews[10] = RadiaCardPagesName;
-    names.bufferViews[11] = RadiaInstancesName;
-    names.bufferViews[12] = RayPathsName;
-    names.writableBuffers[0] = RayHitLightsOutputName;
-    names.writableBuffers[1] = RayPathsOutputName;
-    names.writableBuffers[2] = RayHitsOutputName;
-    names.writableBuffers[3] = RayHitPlacesOutputName;
-    return names;
-}
-
 } // namespace
 
 Result<void> OpenRadiaHitLighting(Allocator& allocator, ShaderSet& shaders,
@@ -73,8 +50,7 @@ Result<void> OpenRadiaHitLighting(Allocator& allocator, ShaderSet& shaders,
                                 {RadiaRayBounceTraceComputeType, 0, opened.bounce}};
     for (const Request& request : requests) {
         auto made = radia_trace::OpenRayPass<RadiaRayHitLightingParameters>(
-            allocator, shaders, slots, request.type, request.permutation, RayHitLightingNames(),
-            request.target);
+            allocator, shaders, slots, request.type, request.permutation, request.target);
         if (!made) {
             return made;
         }
@@ -101,17 +77,6 @@ Result<void> UploadRadiaHitLights(RenderGraph& graph, const RadiaLights& lights,
 }
 
 namespace radia_trace {
-
-graphics::PipelineBindingNames RecordNames(const graphics::PipelineBindingNames& trace) noexcept {
-    graphics::PipelineBindingNames names;
-    for (usize index = 0; index < graphics::MaxPipelineNamedSlots; ++index) {
-        names.bufferViews[index] = trace.bufferViews[index];
-    }
-
-    names.writableBuffers[0] = RayHitsOutputName;
-    names.writableBuffers[1] = RayHitPlacesOutputName;
-    return names;
-}
 
 bool FitsHitStreams(const SceneGpuFrame& frame, uint64 rays) noexcept {
     return rays <= NumericLimits<uint32>::Max() &&
@@ -284,7 +249,6 @@ Result<void> AddHitPaths(const SceneGpuFrame& frame, const RadiaProbeInputs& inp
     }
 
     const RadiaHitLightingShaders& shaders = *inputs.hitLighting->shaders;
-    const graphics::PipelineBindingNames names = RayHitLightingNames();
     const engine_compute::IndirectGroups indirect{groups.buffer, groups.offset};
     RadiaRayHitLightingConstants constants = MakeHitLightingConstants(inputs, paths);
     const uint32 skyLit = constants.hitLightingControl.w;
@@ -300,10 +264,9 @@ Result<void> AddHitPaths(const SceneGpuFrame& frame, const RadiaProbeInputs& inp
         constants.hitLightingControl.w =
             skyLit | (bounce == 0 ? RayPathFirst : 0u) | (continues ? RayPathContinues : 0u);
         HitLightingRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
-        recorder.Add(shaders.paths, names, RadiaRayHitLightingPassName, ComputeGroupCount{},
-                     indirect);
+        recorder.Add(shaders.paths, RadiaRayHitLightingPassName, ComputeGroupCount{}, indirect);
         if (continues) {
-            recorder.Add(shaders.bounce, names, RadiaRayBounceTracePassName, ComputeGroupCount{},
+            recorder.Add(shaders.bounce, RadiaRayBounceTracePassName, ComputeGroupCount{},
                          indirect);
         }
 
@@ -364,7 +327,6 @@ Result<void> AddDiffusePaths(const SceneGpuFrame& frame, const RadiaProbeInputs&
     }
 
     const RadiaHitLightingShaders& shaders = *inputs.hitLighting->shaders;
-    const graphics::PipelineBindingNames names = RayHitLightingNames();
     const ComputeGroupCount groups =
         WrapGroupCount(GroupsFor(static_cast<uint32>(request.rays), RayHitGroupSize));
     RadiaRayHitLightingConstants constants = MakeHitLightingConstants(inputs, HitPathSettings{});
@@ -380,7 +342,7 @@ Result<void> AddDiffusePaths(const SceneGpuFrame& frame, const RadiaProbeInputs&
         constants.hitLightingControl.w =
             RayPathDiffuse | (bounce == 0 ? RayPathPrimary : 0u) | (last ? RayPathSkyOnly : 0u);
         HitLightingRecorder recorder(frame, traced.Value(), constants, *inputs.bindings);
-        recorder.Add(shaders.bounce, names, RadiaRayBounceTracePassName, groups);
+        recorder.Add(shaders.bounce, RadiaRayBounceTracePassName, groups);
         if (!last) {
             auto lit = MakeHitLightingParameters(frame, inputs, current, &next, request.rays,
                                                  RayHitGroups{});
@@ -390,7 +352,7 @@ Result<void> AddDiffusePaths(const SceneGpuFrame& frame, const RadiaProbeInputs&
 
             constants.hitLightingControl.w = RayPathDiffuse;
             recorder.SetParameters(lit.Value());
-            recorder.Add(shaders.paths, names, RadiaRayHitLightingPassName, groups);
+            recorder.Add(shaders.paths, RadiaRayHitLightingPassName, groups);
         }
 
         if (auto added = recorder.Status(); !added) {
@@ -418,9 +380,8 @@ Result<void> AddHitLighting(const SceneGpuFrame& frame, const RadiaProbeInputs& 
 
     const RadiaRayHitLightingConstants constants = MakeHitLightingConstants(inputs, paths);
     HitLightingRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
-    recorder.Add(inputs.hitLighting->shaders->lighting, RayHitLightingNames(),
-                 RadiaRayHitLightingPassName, ComputeGroupCount{},
-                 engine_compute::IndirectGroups{groups.buffer, groups.offset});
+    recorder.Add(inputs.hitLighting->shaders->lighting, RadiaRayHitLightingPassName,
+                 ComputeGroupCount{}, engine_compute::IndirectGroups{groups.buffer, groups.offset});
     return recorder.Status();
 }
 

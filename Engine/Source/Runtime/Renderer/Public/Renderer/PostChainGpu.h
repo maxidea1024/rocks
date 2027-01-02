@@ -30,6 +30,7 @@
 #include <Renderer/PostVisualizeDepthOfFieldGpu.h>
 #include <Renderer/PostVisualizeMotionGpu.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
+#include <Renderer/SlottedCompute.h>
 #include <Renderer/Upscaler.h>
 
 // 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a–d). view 하나의
@@ -100,19 +101,19 @@ constexpr float PostQuantizationDitherWidth(const PostSettings& settings) noexce
 
 // 열린 사슬 셰이더다(OpenPostChain).
 struct PostChainShaders {
-    graphics::PipelineHandle histogram;
-    graphics::PipelineHandle eyeAdaptation;
+    SlottedComputePipeline histogram;
+    SlottedComputePipeline eyeAdaptation;
     // 톤 매핑 LUT CS들(51.8절 PP5a)이다.
     PostColorShaders color;
-    graphics::PipelineHandle bloomDownsample;
-    graphics::PipelineHandle bloomBlur;
+    SlottedComputePipeline bloomDownsample;
+    SlottedComputePipeline bloomBlur;
     // 노출 readback 판 CS(51.4.1절 PP1a)와 노출 읽기 slot이다.
-    graphics::PipelineHandle exposureReadback;
+    SlottedComputePipeline exposureReadback;
     uint32 exposureReadbackExposureSlot = 0;
     // 평균 지역 노출 읽기 slot(51.4.3절 PP1c1)이다.
     uint32 exposureReadbackLocalSlot = 0;
     // Basic 노출 CS(51.4.2절 PP1b2)와 사슬 마지막 단·직전 노출 읽기 slot이다.
-    graphics::PipelineHandle basicEyeAdaptation;
+    SlottedComputePipeline basicEyeAdaptation;
     uint32 basicColorSlot = 0;
     uint32 basicPreviousSlot = 0;
     // 보정 커브 LUT·미터링 mask 읽기 slot이다(51.4.2절 PP1b3).
@@ -121,13 +122,13 @@ struct PostChainShaders {
     uint32 eyeCurveSlot = 0;
     uint32 histogramMaskSlot = 0;
     // histogram CS의 진단 출력 판(51.4.6절 PP1f4)과 그 읽기 slot이다.
-    graphics::PipelineHandle histogramDebug;
+    SlottedComputePipeline histogramDebug;
     uint32 histogramDebugSceneColorSlot = 0;
     uint32 histogramDebugMaskSlot = 0;
     // 지역 노출(51.4.3절 PP1c1): grid CS·blurred 입력 log 휘도 CS와 입력 slot, 노출 CS 둘의 상수
     // 블록 LocalExposure slot이다.
-    graphics::PipelineHandle localExposureGrid;
-    graphics::PipelineHandle localExposureLogLuminance;
+    SlottedComputePipeline localExposureGrid;
+    SlottedComputePipeline localExposureLogLuminance;
     uint32 localExposureGridSceneSlot = 0;
     uint32 localExposureLogSceneSlot = 0;
     uint32 eyeLocalExposureSlot = 0;
@@ -142,10 +143,10 @@ struct PostChainShaders {
     uint32 bloomLocalExposureSlot = 0;
     // exposure fusion(51.4.4절 PP1d): setup CS와 장면 색·노출 읽기 slot, 섞기 CS와 노출·가중·굵은
     // 노출·굵은 결과 읽기 slot, tone map PS의 ExposureFusion 읽기 slot이다.
-    graphics::PipelineHandle fusionSetup;
+    SlottedComputePipeline fusionSetup;
     uint32 fusionSetupSceneSlot = 0;
     uint32 fusionSetupExposureSlot = 0;
-    graphics::PipelineHandle fusionBlend;
+    SlottedComputePipeline fusionBlend;
     uint32 fusionBlendExposuresSlot = 0;
     uint32 fusionBlendWeightsSlot = 0;
     uint32 fusionBlendCoarserSlot = 0;
@@ -191,7 +192,7 @@ struct PostChainShaders {
     uint32 visualizeHdrHistogramSlot = 0;
     uint32 visualizeHdrFontSlot = 0;
     uint32 visualizeHdrIlluminanceSlot = 0;
-    graphics::PipelineHandle histogramReduce;
+    SlottedComputePipeline histogramReduce;
     uint32 histogramReduceInputSlot = 0;
     // DOF 가시화 PS(51.5.11절 PP2f — LDR 중간에만 쓴다)다.
     VisualizeDepthOfFieldShaders visualizeDepthOfField;
@@ -218,7 +219,7 @@ struct PostChainShaders {
     uint32 fxaaInputSlot = 0;
     uint32 upscaleInputSlot = 0;
     // TAA 뒤 AfterMotionBlur 합성 CS(28.4.2절 RS5c3)와 읽기 slot이다.
-    graphics::PipelineHandle translucencyCompose;
+    SlottedComputePipeline translucencyCompose;
     uint32 translucencyComposeSceneSlot = 0;
     uint32 translucencyComposeColorSlot = 0;
     bool ready = false;

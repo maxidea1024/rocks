@@ -32,37 +32,6 @@ TraceScopeName SceneFftPassName("Renderer.BloomSceneFft");
 // 공유 메모리 FFT가 긴 줄(4096)을 담는 데 필요한 byte다.
 constexpr uint32 LongLineBytes = static_cast<uint32>(BloomFftLongLength) * 2 * sizeof(float);
 
-graphics::PipelineBindingNames KernelReduceBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "bloomReduceTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames KernelFilterBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "bloomFilterTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames ResizeBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "bloomResizeTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames ApplyBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "bloomApplyTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames FftBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "bloomFftSpectrumTarget";
-    names.writableTextures[1] = "bloomFftColorTarget";
-    return names;
-}
-
 // pass를 넣을 때 늘 같이 다니는 것이다.
 struct PassContext {
     RenderGraph& graph;
@@ -114,10 +83,9 @@ Result<GraphTexture> AddReduce(const PassContext& context, const PostLensTexture
         constants.reduceWindow = {-half, -half, survey.wrap.x, survey.wrap.y};
         constants.reduceShape = {survey.diameter, 0.0f, 0.0f, 0.0f};
         const PostShaderPass& pass = context.opened.kernelReduce[static_cast<uint32>(kind)];
-        if (auto added = AddComputeParametersPass(context.graph, context.cache, context.shaders,
-                                                  pass.entry, *pass.map, KernelReduceBindingNames(),
-                                                  parameters, &constants, GroupsOf(reduced),
-                                                  KernelReducePassName, "bloom kernel reduce");
+        if (auto added = AddComputeParametersPass(
+                context.graph, context.cache, context.shaders, pass.entry, *pass.map, parameters,
+                &constants, GroupsOf(reduced), KernelReducePassName, "bloom kernel reduce");
             !added) {
             return ResultType::Failure(added.Error());
         }
@@ -157,10 +125,9 @@ Result<GraphTexture> AddFilter(const PassContext& context, GraphTexture source, 
     BloomKernelFilterConstants constants{};
     constants.filterSizes = {inputSize.x, inputSize.y, outputSize.x, outputSize.y};
     const PostShaderPass& pass = context.opened.kernelFilter[downsample ? 1 : 0];
-    if (auto added = AddComputeParametersPass(context.graph, context.cache, context.shaders,
-                                              pass.entry, *pass.map, KernelFilterBindingNames(),
-                                              parameters, &constants, GroupsOf(outputSize),
-                                              KernelFilterPassName, "bloom kernel filter");
+    if (auto added = AddComputeParametersPass(
+            context.graph, context.cache, context.shaders, pass.entry, *pass.map, parameters,
+            &constants, GroupsOf(outputSize), KernelFilterPassName, "bloom kernel filter");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -215,8 +182,8 @@ Result<void> AddFft(const PassContext& context, const FftStep& step) noexcept {
         context.opened.fft[BloomFftPermutation(step.stage, step.length > BloomFftShortLength)];
     const ComputeGroupCount groups{static_cast<uint32>(step.lines), 1, 1};
     return AddComputeParametersPass(context.graph, context.cache, context.shaders, pass.entry,
-                                    *pass.map, FftBindingNames(), parameters, &constants, groups,
-                                    *step.name, "bloom FFT");
+                                    *pass.map, parameters, &constants, groups, *step.name,
+                                    "bloom FFT");
 }
 
 } // namespace
@@ -231,35 +198,32 @@ Result<void> OpenConvolutionBloom(Allocator& allocator, ShaderSet& shaders,
     ConvolutionBloomShaders opened;
     if (auto passes = OpenPasses(allocator, shaders, BloomKernelReduceComputeType,
                                  shader::ShaderParameterLayoutOf<BloomKernelReduceParameters>(),
-                                 KernelReduceBindingNames(), opened.kernelReduce);
+                                 opened.kernelReduce);
         !passes) {
         return passes;
     }
 
     if (auto passes = OpenPasses(allocator, shaders, BloomKernelFilterComputeType,
                                  shader::ShaderParameterLayoutOf<BloomKernelFilterParameters>(),
-                                 KernelFilterBindingNames(), opened.kernelFilter);
+                                 opened.kernelFilter);
         !passes) {
         return passes;
     }
 
     if (auto passes = OpenPasses(allocator, shaders, BloomFftComputeType,
-                                 shader::ShaderParameterLayoutOf<BloomFftParameters>(),
-                                 FftBindingNames(), opened.fft);
+                                 shader::ShaderParameterLayoutOf<BloomFftParameters>(), opened.fft);
         !passes) {
         return passes;
     }
 
     auto apply = OpenPass(allocator, shaders, BloomConvolutionApplyComputeType, 0,
-                          shader::ShaderParameterLayoutOf<BloomConvolutionApplyParameters>(),
-                          ApplyBindingNames());
+                          shader::ShaderParameterLayoutOf<BloomConvolutionApplyParameters>());
     if (!apply) {
         return Result<void>::Failure(apply.Error());
     }
 
     auto resize = OpenPass(allocator, shaders, BloomKernelResizeComputeType, 0,
-                           shader::ShaderParameterLayoutOf<BloomKernelResizeParameters>(),
-                           ResizeBindingNames());
+                           shader::ShaderParameterLayoutOf<BloomKernelResizeParameters>());
     if (!resize) {
         return Result<void>::Failure(resize.Error());
     }
@@ -383,10 +347,9 @@ Result<BloomKernelTextures> AddBloomKernelPasses(RenderGraph& graph, PipelineCac
     constants.resizeSizes = {plan.frequencySize.x, plan.frequencySize.y, kernel.size.x,
                              kernel.size.y};
     constants.resizeShape = {plan.kernelPixels, 0.0f, 0.0f, 0.0f};
-    if (auto added = AddComputeParametersPass(graph, cache, shaders, opened.kernelResize.entry,
-                                              *opened.kernelResize.map, ResizeBindingNames(),
-                                              parameters, &constants, GroupsOf(plan.frequencySize),
-                                              KernelResizePassName, "bloom kernel resize");
+    if (auto added = AddComputeParametersPass(
+            graph, cache, shaders, opened.kernelResize.entry, *opened.kernelResize.map, parameters,
+            &constants, GroupsOf(plan.frequencySize), KernelResizePassName, "bloom kernel resize");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -453,10 +416,10 @@ AddConvolutionBloomPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
     applyParameters->bloomApplyTarget.view = apply.Value().write;
     BloomConvolutionApplyConstants applyConstants{};
     applyConstants.applyIntensity = {ConvolutionBloomIntensity(settings), 0.0f, 0.0f, 0.0f};
-    if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.apply.entry, *opened.apply.map, ApplyBindingNames(),
-            applyParameters, &applyConstants, ComputeGroupCount{1, 1, 1}, ConvolutionApplyPassName,
-            "bloom convolution apply");
+    if (auto added =
+            AddComputeParametersPass(graph, cache, shaders, opened.apply.entry, *opened.apply.map,
+                                     applyParameters, &applyConstants, ComputeGroupCount{1, 1, 1},
+                                     ConvolutionApplyPassName, "bloom convolution apply");
         !added) {
         return ResultType::Failure(added.Error());
     }

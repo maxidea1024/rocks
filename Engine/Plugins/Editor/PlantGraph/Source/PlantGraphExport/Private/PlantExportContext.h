@@ -16,14 +16,16 @@ namespace rocks::plant {
 //   ... 실패하면 context.Failure()에 까닭이 있다.
 class PlantExportContext final : public AssetImportContext {
 public:
-    PlantExportContext(EditorPackageSet& packages, Allocator& allocator) noexcept;
+    ROCKS_PLANTGRAPHEXPORT_API PlantExportContext(EditorPackageSet& packages,
+                                                  Allocator& allocator) noexcept;
 
     // 이미 연 패키지의 대표 에셋을 출력으로 삼는다. 처음 더한 것이 진단에 적히는 주 출력이다.
     //
     // isNew: 이번에 만든 것인지다. 아니면 임포트가 사람이 고친 것을 지킨다.
     //
     // 오류: 열려 있지 않으면 NotFound, 타입이 다르면 TypeMismatch, 할당 실패.
-    Result<ObjectHandle> AddOutput(AssetId id, TypeId type, bool isNew) noexcept;
+    ROCKS_PLANTGRAPHEXPORT_API Result<ObjectHandle> AddOutput(AssetId id, TypeId type,
+                                                              bool isNew) noexcept;
 
     const AssetDiagnostic& Failure() const noexcept {
         return failure_;

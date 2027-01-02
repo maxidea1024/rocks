@@ -29,19 +29,6 @@ constexpr uint32 RadiaShadowGroupSize = 64;
 
 } // namespace
 
-graphics::PipelineBindingNames ShadowGridNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaLightingViewsName;
-    names.bufferViews[1] = DistanceFieldObjectsName;
-    names.bufferViews[2] = RadiaCardsName;
-    names.bufferViews[3] = RadiaHeightfieldsName;
-    names.writableBuffers[0] = RadiaShadowStateName;
-    names.writableBuffers[1] = RadiaShadowBlocksName;
-    names.writableBuffers[2] = RadiaShadowTilesName;
-    names.writableBuffers[3] = RadiaShadowObjectsName;
-    return names;
-}
-
 Result<ShadowLists> AddShadowGridPasses(const SceneGpuFrame& frame,
                                         const RadiaLightingShaders& shaders,
                                         const RadiaLightingInputs& inputs,
@@ -103,8 +90,8 @@ Result<ShadowLists> AddShadowGridPasses(const SceneGpuFrame& frame,
                               TraceScopeName& name,
                               engine_compute::IndirectGroups indirect = {}) noexcept {
         return engine_compute::AddDispatch(frame.graph, frame.cache, frame.shaders, pass.entry,
-                                           *pass.map, ShadowGridNames(), parameters, constants,
-                                           GraphTextureView{}, groups, name, indirect);
+                                           *pass.map, parameters, constants, groups, name,
+                                           indirect);
     };
     // 묶음마다 dispatch 묶음 하나다. 묶음 목록이 넘쳤으면 돌지 않는다.
     const engine_compute::IndirectGroups perBlock{arguments.Value(),

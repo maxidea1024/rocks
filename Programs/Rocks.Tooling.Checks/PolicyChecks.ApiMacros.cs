@@ -163,6 +163,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MaterialCompiler/Private/Generation/PixelShapeQueries.h",
         // 시험이 가상 그림자의 래스터 입력을 만들고 마스크를 쓰는 광원을 직접 고른다(VirtualShadows 6.1절 — EngineModular 링크).
         "Engine/Source/Runtime/Renderer/Private/EngineComputeDispatch.h",
+        "Engine/Source/Runtime/Renderer/Private/SlottedComputeGpu.h",
         "Engine/Source/Runtime/Renderer/Private/PostPassHelpers.h",
         "Engine/Source/Runtime/Renderer/Private/VirtualShadowMaskLights.h",
         // NetWorldReplication.h의 inline 함수가 부른다(GameNetworking 7.28절 — EngineModular 링크).
@@ -183,13 +184,22 @@ public static partial class PolicyChecks
         "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Spawn/FoliageSpawnGrid.h",
         "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Stroke/FoliageStrokeActors.h",
         "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Stroke/FoliageStrokeEdits.h",
-        // 시험이 나무의 성장과 몸통의 단계를 하나씩 직접 돌린다(PlantGraph — EngineModular 링크).
+        // 시험이 나무의 성장, 몸통, 분포와 내보내기의 단계를 하나씩 직접 돌린다(PlantGraph — EngineModular 링크).
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphExport/Private/PlantBarkMaterial.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphExport/Private/PlantExportArguments.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphExport/Private/PlantExportContext.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantShaping.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantSubdividing.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantThickness.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Distribution/PlantGraftAttaching.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Distribution/PlantGraftJoining.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Distribution/PlantGraftStock.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Edits/PlantMeasures.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Export/PlantSlotList.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantBoxTree.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantGrowthState.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantLeafing.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantLightEstimate.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantRandom.h",
         // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",

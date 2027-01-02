@@ -39,8 +39,8 @@ namespace {
 using shader::ShaderFloat4;
 
 constexpr uint32 ShadowFrames = VirtualShadowTestStage::MinFrames;
-// voxel의 구멍은 이만큼에 하나보다 드물다.
-constexpr uint32 HoleShare = 50;
+// voxel이 덮어야 하는 텍셀 가운데 적어도 이만큼에 하나는 CPU가 꼭 그려진다고 답할 수 있어야 한다.
+constexpr uint32 BlockedShare = 2;
 // page가 올라오는 동안 견주지 않는 texel은 본 것의 이만큼에 하나보다 많지 않다. 그런 구는
 // 하나뿐이다.
 constexpr uint32 LoadingShare = 4;
@@ -116,6 +116,8 @@ private:
     }
 
     PolyteTestLog& test_;
+    // voxel 메시의 cluster다. Open에 준 메시의 것이다.
+    const PolyteDag* voxelClusters_ = nullptr;
     PolyteTestRenderer renderer_;
     VirtualShadowTestStage stage_;
     render::PolyteVirtualShadowGpu shadows_;
@@ -144,6 +146,7 @@ private:
 bool PolyteVirtualShadowRun::Open(render::ShaderSet& shaders, PolyteTestMesh& triangles,
                                   PolyteTestMesh& voxels, const PolyteShadowMode& mode) noexcept {
     instances_ = mode.instances;
+    voxelClusters_ = &voxels.Dag();
     loadsOnDemand_ = mode.loadsOnDemand;
     occludes_ = mode.occlusion;
     comparesRasters_ = mode.rasters;
@@ -185,6 +188,12 @@ bool PolyteVirtualShadowRun::AddScene() noexcept {
             instance.IsOpen() ? Vec3d(turn.At(2, 0), turn.At(2, 1), turn.At(2, 2)) : Vec3d();
         sphere.twoSided = instance.IsTwoSided();
         const Mat4d linear = Mat4d::Scale(Vec3d(instance.scale, size, size)) * turn;
+        sphere.clusters = sphere.voxel ? voxelClusters_ : nullptr;
+        sphere.hiddenSections = instance.IsOpen() ? 1u : 0u;
+        for (uint32 axis = 0; axis < 3; ++axis) {
+            sphere.axes[axis] = Vec3d(linear.At(axis, 0), linear.At(axis, 1), linear.At(axis, 2));
+        }
+
         if (!AppendPolyteInstance(scene_, linear, sphere.center,
                                   renderer_.MeshRow(instance.mesh))) {
             return false;
@@ -286,21 +295,22 @@ PolyteShadowTally PolyteVirtualShadowRun::Compare() noexcept {
 
     (void)test_.Check(drawFailures_ == 0, "each draw binds its resources");
     if (tally.holes != 0 || tally.loading != 0) {
-        printf("    %s %s: holes of voxels by texels from the rim: %u of %u below 2, %u of %u "
-               "below 8, %u of %u below 32, %u of %u inside; %u texels may be loading, %u "
-               "settled\n",
-               test_.backend, test_.area, tally.holesAtRim[0], tally.voxelsAtRim[0],
-               tally.holesAtRim[1], tally.voxelsAtRim[1], tally.holesAtRim[2], tally.voxelsAtRim[2],
-               tally.holesAtRim[3], tally.voxelsAtRim[3], tally.loading, tally.settled);
+        printf("    %s %s: %u of %u voxel texels are holes and the mesh covers %u of them; %u of "
+               "%u sampled texels are surely covered; %u texels may be loading, %u settled\n",
+               test_.backend, test_.area, tally.holes, tally.voxels, tally.missed, tally.blocked,
+               tally.probed, tally.loading, tally.settled);
     }
 
-    (void)test_.Check(tally.holes * HoleShare <= tally.voxels, "the voxels have few holes");
+    // voxel은 가려진 양에 맞춰 칸을 솎으므로 메시에도 구멍이 있다(Docs/Design/Polyte 10.3.4절).
+    (void)test_.Check(tally.missed == 0, "the voxels have only the holes of their mesh");
     (void)test_.Check(tally.loading * LoadingShare <= tally.texels + tally.loading,
                       "most texels are compared while pages load");
     total_.covered += tally.covered;
     total_.coveredStatic += tally.coveredStatic;
     total_.voxels += tally.voxels;
     total_.voxelsStatic += tally.voxelsStatic;
+    total_.probed += tally.probed;
+    total_.blocked += tally.blocked;
     total_.clamped += tally.clamped;
     total_.inside += tally.inside;
     total_.open += tally.open;
@@ -494,6 +504,8 @@ bool PolyteVirtualShadowRun::RunRasters() noexcept {
 
 void PolyteVirtualShadowRun::Close() noexcept {
     // 시험이 빈 채로 통과하지 않는다.
+    (void)test_.Check(total_.blocked * BlockedShare >= total_.probed,
+                      "the mesh decides most voxel texels");
     if (loadsOnDemand_) {
         (void)test_.Check(total_.coarseStatic != 0 && total_.coarse > total_.coarseStatic,
                           "both layers wait for pages at first");

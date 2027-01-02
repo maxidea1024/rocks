@@ -20,19 +20,11 @@ namespace polyte_raster_args {
 
 TraceScopeName PassName("Renderer.PolyteRasterArgs");
 
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = PolyteStateReadName;
-    names.writableBuffers[0] = PolyteRasterArgumentsName;
-    return names;
-}
-
 } // namespace polyte_raster_args
 
 Result<void> PolyteRasterArgsGpu::Open(Allocator& allocator, ShaderSet& shaders) noexcept {
     auto pass = post_pass::OpenPass(allocator, shaders, PolyteRasterArgsComputeType, 0,
-                                    shader::ShaderParameterLayoutOf<PolyteRasterParameters>(),
-                                    polyte_raster_args::BindingNames());
+                                    shader::ShaderParameterLayoutOf<PolyteRasterParameters>());
     if (!pass) {
         return Result<void>::Failure(pass.Error());
     }
@@ -65,9 +57,8 @@ PolyteRasterArgsGpu::AddArguments(const SceneGpuFrame& frame,
     }
 
     const auto added = engine_compute::AddDispatch(
-        graph, frame.cache, frame.shaders, pass_.entry, *pass_.map,
-        polyte_raster_args::BindingNames(), parameters, engine_compute::NoConstants{},
-        GraphTextureView{}, ComputeGroupCount{1, 1, 1}, polyte_raster_args::PassName);
+        graph, frame.cache, frame.shaders, pass_.entry, *pass_.map, parameters,
+        engine_compute::NoConstants{}, ComputeGroupCount{1, 1, 1}, polyte_raster_args::PassName);
     return added ? Out::Success(arguments.Value()) : Out::Failure(added.Error());
 }
 

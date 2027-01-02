@@ -1304,9 +1304,11 @@ void GraphExecutionAccess::Run(RenderGraph& graph, GraphPassExecutor& executor,
                                graphics::CommandContext& commands, uint32 pass) noexcept {
     GraphState& state = *graph.state_;
     TraceScopeName& name = *state.passes[pass].name;
-    GraphPassContext context(graph, commands, pass);
+    const bool timed =
+        state.trace != nullptr && state.recordingQueue == graphics::QueueKind::Graphics;
+    GraphPassContext context(graph, commands, pass, timed ? state.trace : nullptr);
     CpuScope cpu(name);
-    if (state.trace != nullptr && state.recordingQueue == graphics::QueueKind::Graphics) {
+    if (timed) {
         GpuScope gpu(*state.trace, commands, name);
         executor.Execute(context);
         return;
@@ -1333,7 +1335,7 @@ void GraphExecutionAccess::Run(RenderGraph& graph, GraphPassExecutor& executor,
 void GraphExecutionAccess::Record(RenderGraph& graph, GraphPassExecutor& executor,
                                   GraphCommandList& list, uint32 pass) noexcept {
     GraphState& state = *graph.state_;
-    GraphPassContext context(graph, list, pass);
+    GraphPassContext context(graph, list, pass, nullptr);
     CpuScope cpu(*state.passes[pass].name);
     executor.Execute(context);
 }

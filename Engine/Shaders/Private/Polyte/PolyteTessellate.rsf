@@ -1,8 +1,9 @@
 // 변위 섹션의 삼각형을 화면 크기에 맞게 나눠 작은 삼각형의 목록을 만든다(엔진 셰이더 타입 PolyteTessellate*Compute —
 // Docs/Design/Polyte 9.3–9.4절, UE NaniteSplit.usf와 NaniteDice.ush). 나누는 식은 PolyteTessellation.rsh다.
 //
-// 차례: Clusters → Args → Triangles → (Args → Split) × PolytePatchSplits → Rows → Args → List. 자료는 버퍼
-// polyteTessellation 하나에 모은다(배치는 Shared/PolyteTessellationLayout.h). 줄은 PolyteMaterialClusters.rsf와 같다:
+// 차례: Clusters → 나누기 → Args → RefitRows → 나누기 → Rows → Args → List. 나누기는 Args → Triangles →
+// (Args → Split) × PolytePatchSplits다. 둘째 나누기는 첫째가 목록의 용량을 넘었을 때만 더 성기게 하고, 아니면 dispatch가 비어
+// 있다(9.4.1절). 자료는 버퍼 polyteTessellation 하나에 모은다(배치는 Shared/PolyteTessellationLayout.h). 줄은 PolyteMaterialClusters.rsf와 같다:
 // 메인 view는 셰이딩 bin, 깊이만 그리는 view는 view마다, 칸마다다.
 //
 // root 상수 PolyteTessellate:
@@ -109,6 +110,8 @@ PolyteBaseTriangle LoadPolyteBaseTriangle(PolyteDrawCluster draw, PolyteCluster 
         }
     }
 
+    const uint refit = polyteTessellation.Load(PolyteTessellationRefit * 4u);
+    base.use.scale *= refit != 0u ? asfloat(refit) : 1.0;
     const float pad = polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
     const float3 axisX = float3(base.toClip[0].x, base.toClip[1].x, base.toClip[2].x);
     const float3 axisY = float3(base.toClip[0].y, base.toClip[1].y, base.toClip[2].y);
@@ -200,6 +203,10 @@ void PushPolytePatch(PolyteBaseTriangle base, uint3 patchCorners, uint largestFa
     const uint3 factors = min(PolytePatchFactors(base, places), largestFactor);
     const uint count = PolytePatchCount(factors);
     const bool fits = count <= PolytePatchMaxFactor;
+    if (fits) {
+        polyteTessellation.InterlockedAdd(PolyteTessellationWanted * 4u, count * count);
+    }
+
     uint at = 0u;
     polyteTessellation.InterlockedAdd((fits ? PolyteTessellationPatches : PolyteTessellationPending) * 4u, 1u, at);
     if (at >= PolyteTessellate.polyteTessellationLimits.x) {
@@ -245,6 +252,28 @@ void PolyteTessellateClustersCompute(uint3 groupId : SV_GroupID, uint groupIndex
     }
 }
 
+// 넣으려 한 수를 culling의 카운터에 남긴다. CPU가 다음 프레임의 배율을 정한다.
+void ReportPolyteTessellation(uint patches, uint triangles) {
+    polyteState.InterlockedMax(PolyteStatePatches * 4u, patches);
+    polyteState.InterlockedMax(PolyteStateMicroTriangles * 4u, triangles);
+}
+
+// 목록이 넘쳤으면 다시 나눌 배율을 적고 카운터를 비운다. 참이면 다시 나눈다.
+bool BeginPolyteRefit(uint patches, uint4 limits) {
+    const uint triangles = polyteTessellation.Load(PolyteTessellationWanted * 4u);
+    if (patches <= limits.x && triangles <= limits.y) {
+        return false;
+    }
+
+    ReportPolyteTessellation(patches, triangles);
+    const float scale =
+        PolyteRefitScale(max(float(patches) / float(limits.x), float(triangles) / float(limits.y)));
+    polyteTessellation.Store(PolyteTessellationRefit * 4u, asuint(scale));
+    polyteTessellation.Store4(PolyteTessellationPending * 4u, uint4(0u, 0u, 0u, 0u));
+    polyteTessellation.Store(PolyteTessellationWanted * 4u, 0u);
+    return true;
+}
+
 // 다음 간접 dispatch의 인자다. 마지막 것은 넣으려 한 수를 culling의 카운터에 남긴다.
 [numthreads(1, 1, 1)]
 void PolyteTessellateArgsCompute() {
@@ -256,6 +285,11 @@ void PolyteTessellateArgsCompute() {
     uint threads = min(patches, limits.x) * PolyteTessellationGroupSize;
     if (limits.z == PolyteTessellationArgsTriangles) {
         threads = min(clusters, sizes.y) * PolyteLayoutMaxTriangles;
+    } else if (limits.z == PolyteTessellationArgsRefit) {
+        threads = BeginPolyteRefit(max(pending, patches), limits) ? sizes.x : 0u;
+    } else if (limits.z == PolyteTessellationArgsRefitTriangles) {
+        const bool refits = polyteTessellation.Load(PolyteTessellationRefit * 4u) != 0u;
+        threads = refits ? min(clusters, sizes.y) * PolyteLayoutMaxTriangles : 0u;
     } else if (limits.z == PolyteTessellationArgsSplit) {
         const uint begin = polyteTessellation.Load(PolyteTessellationLevelEnd * 4u);
         const uint end = min(pending, limits.x);
@@ -263,13 +297,23 @@ void PolyteTessellateArgsCompute() {
         threads = (end - begin) * PolyteTessellationGroupSize;
     } else {
         polyteState.InterlockedMax(PolyteStateMaterialClusters * 4u, clusters);
-        polyteState.InterlockedMax(PolyteStatePatches * 4u, max(pending, patches));
-        polyteState.InterlockedMax(PolyteStateMicroTriangles * 4u,
-                                   polyteTessellation.Load(PolyteTessellationTriangles * 4u));
+        const uint triangles = polyteTessellation.Load(PolyteTessellationWanted * 4u);
+        const bool isLost = max(pending, patches) > limits.x || triangles > limits.y;
+        ReportPolyteTessellation(max(pending, patches), triangles);
+        polyteState.InterlockedMax(PolyteStateDicingLost * 4u, isLost ? 1u : 0u);
         polyteTessellation.Store(PolyteTessellationPatchStart * 4u, PolyteTessellate.polyteTessellationPlaces.z);
     }
 
     WriteDispatchArguments(polyteArguments, 0u, DispatchArgumentsForThreads(threads, PolyteTessellationGroupSize));
+}
+
+// 다시 나누기 전에 줄마다 센 작은 삼각형의 수를 비운다.
+[numthreads(PolyteTessellationGroupSize, 1, 1)]
+void PolyteTessellateRefitRowsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint row = UnwrapDispatchThreadId(groupId, groupIndex, PolyteTessellationGroupSize);
+    if (row < PolyteTessellate.polyteTessellationSizes.x) {
+        polyteTessellation.Store(PolyteTessellationRowOffset(row, PolyteBinStateCount), 0u);
+    }
 }
 
 // 목록의 cluster에 든 변위 삼각형마다 바탕 삼각형 전체인 patch를 만든다.

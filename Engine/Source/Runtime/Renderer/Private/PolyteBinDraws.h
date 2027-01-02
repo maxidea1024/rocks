@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <RenderBase/GpuTrace.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderGraph/RenderGraph.h>
@@ -12,6 +13,7 @@
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 #include "RendererMaterialDraw.h"
 
@@ -27,6 +29,20 @@ struct PolyteViewOutput;
 // 래스터)가 함께 쓰는 도구다(Docs/Design/Polyte 5.7절, 6.1.2절, 6.2.3절).
 namespace rocks::render::polyte_bins {
 
+// 그리기의 깊이를 정하는 머티리얼 기능이다. 여럿이면 앞의 것이다. GPU 시간을 나눠 잴 때 쓴다.
+enum class DrawKind : uint8 {
+    Displaced,
+    WorldOffset,
+    Masked,
+    Other,
+    Count,
+};
+
+// DrawKind마다의 GPU 구간 이름이다.
+struct DrawKindScopes {
+    TraceScopeName names[static_cast<usize>(DrawKind::Count)];
+};
+
 // bin 하나의 그리기다(그래프 arena).
 struct Draw {
     graphics::PipelineHandle pipeline;
@@ -35,6 +51,7 @@ struct Draw {
     uint64 argumentOffset = 0;
     // cluster 목록 대신 나눈 작은 삼각형의 목록을 그린다(9.4절). 줄의 자리는 같다.
     bool displaced = false;
+    DrawKind kind = DrawKind::Other;
 };
 
 // 그리기가 읽는 cluster 목록의 줄을 정한다. 메인 view는 줄 번호가 bin 번호다.
@@ -55,17 +72,19 @@ struct PassRecord {
     graphics::Viewport viewport{};
     graphics::ScissorRect scissor{};
     StringView passName{};
+    // 있으면 종류마다 모아 그리고 GPU 시간을 따로 잰다. 그리는 차례가 결과를 바꾸지 않는 pass만
+    // 준다.
+    DrawKindScopes* scopes = nullptr;
 };
 
-// 묶지 못한 그리기는 건너뛰고 pass마다 한 번 알린다. 돌려주는 값은 건너뛴 수다.
+// kind의 그리기만 낸다(Count면 모두). failures는 이 pass에서 지금까지 건너뛴 수다.
 template <typename Parameters>
-uint32 Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noexcept {
+void ExecuteKind(GraphPassContext& pass, const PassRecord<Parameters>& record, DrawKind kind,
+                 uint32& failures) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetViewport(record.viewport);
-    commands.SetScissor(record.scissor);
-    uint32 failures = 0;
     for (const Draw& draw : record.draws) {
-        if (draw.displaced && record.displacedArguments.IsNull()) {
+        if ((kind != DrawKind::Count && draw.kind != kind) ||
+            (draw.displaced && record.displacedArguments.IsNull())) {
             continue;
         }
 
@@ -93,6 +112,25 @@ uint32 Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noe
         commands.DrawIndirect(
             pass.Buffer(draw.displaced ? record.displacedArguments : record.arguments),
             draw.argumentOffset);
+    }
+}
+
+// 묶지 못한 그리기는 건너뛰고 pass마다 한 번 알린다. 돌려주는 값은 건너뛴 수다.
+template <typename Parameters>
+uint32 Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetViewport(record.viewport);
+    commands.SetScissor(record.scissor);
+    uint32 failures = 0;
+    GpuTrace* const trace = pass.Trace();
+    if (record.scopes == nullptr || trace == nullptr) {
+        ExecuteKind(pass, record, DrawKind::Count, failures);
+        return failures;
+    }
+
+    for (usize index = 0; index < static_cast<usize>(DrawKind::Count); ++index) {
+        const GpuScope scope(*trace, commands, record.scopes->names[index]);
+        ExecuteKind(pass, record, static_cast<DrawKind>(index), failures);
     }
 
     return failures;

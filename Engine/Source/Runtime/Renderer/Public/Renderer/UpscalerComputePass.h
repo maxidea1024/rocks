@@ -33,7 +33,6 @@
 //   info.rootBytes = sizeof(FsrRcasConstants);
 //   info.name = &RcasPassName;
 //   info.what = "FSR RCAS";
-//   info.bindings.writableTextures[0] = "fsrUpscaledOutputTarget";
 //   UpscalerComputePass rcas;
 //   if (!rcas.Open(allocator, set, info, &shader::ShaderParameterLayoutOf<FsrUpscalerConstants>(),
 //                  missingLogged)) { ... }
@@ -55,8 +54,6 @@ struct UpscalerComputePassInfo {
     TraceScopeName* name = nullptr;
     // 로그 이름이다(예: "FSR accumulate").
     const char* what = "";
-    // 쓰기 텍스처 이름(slot 순서 — 파이프라인 state.bindings)이다.
-    graphics::PipelineBindingNames bindings;
 };
 
 // 엔진 집합에서 연 compute pass 하나다(CS 항목·자원 지도·공통 cbuffer 지도·루트 상수 크기). 객체는
@@ -66,9 +63,9 @@ public:
     // info의 CS를 연다. constants는 공통 cbuffer 구조체 layout이고 CS가 그것을 선언했으면(쓰지
     // 않는 cbuffer는 컴파일러가 지운다) 상수 지도를 만든다(null이면 공통 cbuffer 없음).
     // missingLogged는 호출자의 "항목 없음 로그를 냈다" 표지다(같은 원인의 Error를 한 번만 낸다).
-    // 실패: 집합에 항목 없음(쿠킹 누락 — FindEntry 오류와 Error 한 번), layout 없음·루트 상수가
-    // info.rootBytes(또는 UpscalerMaxRootBytes)보다 큼 InvalidArgument, 지도 실패는 그 오류(모두
-    // Log Error). 실패하면 닫힌 상태다.
+    // 실패: 집합에 항목 없음(쿠킹 누락 — FindEntry 오류와 Error 한 번), layout 없음·CS가 읽는 루트
+    // 상수가 info.rootBytes와 다름·rootBytes가 UpscalerMaxRootBytes보다 큼 InvalidArgument, 지도
+    // 실패는 그 오류(모두 Log Error). 실패하면 닫힌 상태다.
     Result<void> Open(Allocator& allocator, ShaderSet& set, const UpscalerComputePassInfo& info,
                       const shader::ShaderParameterLayout* constants, bool& missingLogged) noexcept;
 

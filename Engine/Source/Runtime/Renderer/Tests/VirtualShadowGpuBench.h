@@ -106,6 +106,7 @@ struct Bench {
         }
 
         return registry.Register(EngineShaderTypes()) && registry.Register(types.View()) &&
+               registry.RegisterVertexInputTypes(EngineVertexInputTypes()) &&
                registry.RegisterVertexInputTypes(RendererVertexInputTypes()) && registry.Freeze();
     }
 
