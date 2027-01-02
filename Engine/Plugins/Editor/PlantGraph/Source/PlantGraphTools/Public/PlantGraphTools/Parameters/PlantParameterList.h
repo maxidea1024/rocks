@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -16,7 +17,7 @@ namespace rocks::plant {
 
 // 목록에서 넣을 곳 하나의 자리다.
 struct PlantParameterPlace {
-    static constexpr usize None = ~usize{0};
+    static constexpr usize None = NumericLimits<usize>::Max();
 
     usize parameter = None;
     usize target = 0;
