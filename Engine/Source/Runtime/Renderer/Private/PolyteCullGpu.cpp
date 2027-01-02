@@ -572,6 +572,14 @@ Result<void> PolyteCullGpu::AddCounters(const SceneGpuFrame& frame) noexcept {
     return Result<void>::Success();
 }
 
+void PolyteCullGpu::RestartDicing() noexcept {
+    dicing_.Reset();
+    boardDicing_ = 0.0f;
+    for (float& scale : ringDicing_) {
+        scale = 0.0f;
+    }
+}
+
 void PolyteCullGpu::Collect(graphics::Device& device, const PolyteSettings& settings) noexcept {
     while (ring_.pending > 0) {
         uint8 bytes[PolyteCullCountersBytes] = {};
@@ -613,6 +621,7 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSetti
     }
 
     const bool lowered =
+        usedDicing > 0.0f &&
         dicing_.Update(PolyteDicingDemand{counters.patches, counters.microTriangles,
                                           settings.maxPatches, settings.maxMicroTriangles},
                        usedDicing);
