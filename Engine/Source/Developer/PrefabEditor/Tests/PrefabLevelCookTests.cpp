@@ -5,6 +5,7 @@
 #include <Prefab/PrefabResolve.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
+#include "../../LevelAssetsEditor/Tests/CookedLevelTestSupport.h"
 #include "PrefabLayeredTestScene.h"
 #include "PrefabLevelCookTestRig.h"
 
@@ -179,6 +180,7 @@ TEST(LevelCook_PlacementBaseRevisionIsCookedKey) {
 
 // 배치의 편집기 이름과 폴더는 쿠킹 레벨에 없다(E10). 편집 레벨에는 있다.
 TEST(LevelCook_PlacementEditorNameIsStripped) {
+    constexpr uint64 CookedNameRegistry = 224;
     PlacementScene scene("level-cook-placement-name");
     REQUIRE(scene.ready);
     const StringView label("QuietHarborGate");
@@ -208,7 +210,7 @@ TEST(LevelCook_PlacementEditorNameIsStripped) {
         return false;
     };
     const Span<const uint8> text(reinterpret_cast<const uint8*>(label.Data()), label.ByteCount());
-    // 배치가 들어 있다는 증거로 인스턴스 Guid를 함께 찾는다(쿠킹 본문은 압축하지 않는다).
+    // 배치가 들어 있다는 증거로 인스턴스 Guid를 함께 찾는다. 쿠킹 본문은 압축을 푼 뒤 본다.
     ArchiveWriter guid(scene.env.allocator);
     REQUIRE(guid.WriteGuid(FirstInstance));
     Array<uint8> body(scene.env.allocator);
@@ -221,8 +223,23 @@ TEST(LevelCook_PlacementEditorNameIsStripped) {
     CookOutput out(scene.env.allocator);
     REQUIRE(CookAsset(scene, cook.level, LevelId, out));
     CHECK(out.failure.code == AssetDiagnosticCode::None);
-    CHECK(holds(out.sink.Bytes(), guid.View()));
+    auto registry = cooked_level_test::MakeLoadRegistry(scene.env, CookedNameRegistry);
+    REQUIRE(registry);
+    {
+        cooked_level_test::LoadedCookedLevel loaded;
+        REQUIRE(cooked_level_test::LoadCooked(scene.env, *registry, out.sink.Bytes(), loaded));
+        const LevelAsset* level = Pointer<LevelAsset>(*registry, loaded.asset);
+        REQUIRE(level != nullptr);
+        bool inPackage = false;
+        REQUIRE(cooked_level_test::CookedBulkBytes(
+            scene.env, *registry, loaded, out.sink.Bytes(), out.sidecar.Bytes(), level->body,
+            level->bodyCodec, level->bodyRawBytes, body, inPackage));
+    }
+
+    CHECK(holds(body.View(), guid.View()));
+    CHECK(!holds(body.View(), text));
     CHECK(!holds(out.sink.Bytes(), text));
+    REQUIRE(registry->Shutdown(registry->OwnerAccess()));
 }
 
 #endif

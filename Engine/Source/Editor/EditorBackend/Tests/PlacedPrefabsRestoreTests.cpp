@@ -49,14 +49,10 @@ public:
     }
 };
 
-// 장면보다 오래 사는 타입 등록이다.
+// 장면보다 오래 사는 타입 등록이다. 부모 타입(Component)은 장면이 시작하며 등록하므로 그 뒤에
+// Register를 부른다.
 struct StubbornType {
     explicit StubbornType(TypeRegistry& registry) noexcept : types(registry) {
-        auto made = RegisterNativeClass<StubbornComponent>(types);
-        registered = made.IsOk();
-        if (registered) {
-            token = made.Value();
-        }
     }
 
     ~StubbornType() {
@@ -68,6 +64,16 @@ struct StubbornType {
 
     StubbornType(const StubbornType&) = delete;
     StubbornType& operator=(const StubbornType&) = delete;
+
+    bool Register() noexcept {
+        auto made = RegisterNativeClass<StubbornComponent>(types);
+        registered = made.IsOk();
+        if (registered) {
+            token = made.Value();
+        }
+
+        return registered;
+    }
 
     TypeRegistry& types;
     TypeRegistrationToken token;
@@ -274,10 +280,10 @@ TEST(PlacedPrefabRestore_RootsPointAtEachOther) {
 TEST(PlacedPrefabRestore_RetriesAfterHookFailure) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    const StubbornType type(env.types);
-    REQUIRE(type.registered);
+    StubbornType type(env.types);
     EditScene scene(env);
     REQUIRE(scene.Start());
+    REQUIRE(type.Register());
     World& world = scene.GetWorld();
     TransactionHistory& history = scene.History();
     const ObjectHandle placed = scene.expanded.Expanded();
