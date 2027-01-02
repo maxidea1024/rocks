@@ -72,10 +72,10 @@ inline Transform Place(const Vec3d& location, double yaw = 0.0,
     return Transform(Rotator<double>(0.0, yaw, 0.0).ToQuaternion(), location, scale);
 }
 
-// at에 정적 메시 Actor를 놓는다. 그 컴포넌트다(실패면 빈 handle). 시작한 게임의 Static 컴포넌트는
-// 메시를 바꿀 수 없으므로 Spawn을 끝내기 전에 정한다. 로드 정보는 loader처럼 등록한 뒤에 넣는다.
-inline ObjectHandle AddMesh(AttachFixture& fixture, const CubeMesh& mesh, const Transform& at,
-                            ObjectHandle level = {}) noexcept {
+// at에 정적 메시 Actor를 놓고 메시를 읽기 전으로 둔다. 그 컴포넌트다(실패면 빈 handle). 시작한
+// 게임의 Static 컴포넌트는 메시를 바꿀 수 없으므로 Spawn을 끝내기 전에 정한다.
+inline ObjectHandle AddUnloadedMesh(AttachFixture& fixture, const Transform& at,
+                                    ObjectHandle level = {}) noexcept {
     auto actor = fixture.world->SpawnActorDeferred<StaticMeshActor>(SpawnParams::At(at, level));
     if (!actor) {
         return {};
@@ -91,15 +91,26 @@ inline ObjectHandle AddMesh(AttachFixture& fixture, const CubeMesh& mesh, const 
         root.Value(), [&](StaticMeshComponent& component) noexcept {
             return CubeMesh::Assign(component, fixture.allocator);
         });
-    if (!assigned || !assigned.Value() || !fixture.world->FinishSpawning(actor.Value())) {
-        return {};
-    }
+    return assigned && assigned.Value() && fixture.world->FinishSpawning(actor.Value())
+               ? root.Value()
+               : ObjectHandle{};
+}
 
+// 등록한 컴포넌트에 읽은 메시를 넣는다. loader의 준비 통지가 하는 일이다.
+inline bool LoadMesh(AttachFixture& fixture, ObjectHandle component,
+                     const CubeMesh& mesh) noexcept {
     auto applied = fixture.world->With<StaticMeshComponent>(
-        root.Value(), [&](StaticMeshComponent& component) noexcept {
-            return component.ApplyLoadedMeshInfo(CubeAsset, mesh.info).IsOk();
+        component, [&](StaticMeshComponent& value) noexcept {
+            return value.ApplyLoadedMeshInfo(CubeAsset, mesh.info).IsOk();
         });
-    return applied && applied.Value() ? root.Value() : ObjectHandle{};
+    return applied && applied.Value();
+}
+
+// at에 정적 메시 Actor를 놓는다. 그 컴포넌트다(실패면 빈 handle).
+inline ObjectHandle AddMesh(AttachFixture& fixture, const CubeMesh& mesh, const Transform& at,
+                            ObjectHandle level = {}) noexcept {
+    const ObjectHandle component = AddUnloadedMesh(fixture, at, level);
+    return !component.IsNull() && LoadMesh(fixture, component, mesh) ? component : ObjectHandle{};
 }
 
 // 인스턴스 메시 컴포넌트를 at에 놓는다. mesh가 null이면 메시를 읽지 않은 채다(실패면 빈 handle).

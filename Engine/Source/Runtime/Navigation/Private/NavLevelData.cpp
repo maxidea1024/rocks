@@ -7,6 +7,7 @@
 #include "NavLevelDataFormat.h"
 #include "NavMeshState.h"
 #include "NavTileCanonical.h"
+#include "NavTileSurface.h"
 #include "NavigationLog.h"
 
 #include <Base/NumericLimits.h>
@@ -396,8 +397,8 @@ Result<NavLevelData> Corrupt() noexcept {
     return Result<NavLevelData>::Failure(ErrorCode::CorruptData);
 }
 
-// agent 항목 하나를 읽는다(tile 내용은 보지 않는다). 실패: CorruptData·OutOfMemory.
-ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
+// 판 format의 agent 항목 하나를 읽는다(tile 내용은 보지 않는다). 실패: CorruptData·OutOfMemory.
+ErrorCode ReadAgent(ByteReader& reader, uint32 format, NavLevelAgent& agent) noexcept {
     uint32 nameBytes = 0;
     Span<const uint8> name;
     if (!reader.U32(nameBytes) || nameBytes > NavMaxAgentNameBytes ||
@@ -424,6 +425,13 @@ ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
         return ErrorCode::CorruptData;
     }
 
+    const bool canHaveSurfaces = format > NavOldestLevelDataVersion;
+    uint32 hasSurfaces = 0;
+    if (canHaveSurfaces && (!reader.U32(hasSurfaces) || hasSurfaces > 1)) {
+        return ErrorCode::CorruptData;
+    }
+
+    agent.hasSurfaces = hasSurfaces != 0;
     uint32 boxCount = 0;
     if (!reader.U32(boxCount) || boxCount > NavMaxLevelBoxes) {
         return ErrorCode::CorruptData;
@@ -477,6 +485,13 @@ ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
             return ErrorCode::CorruptData;
         }
 
+        uint32 surfaceCount = 0;
+        if (canHaveSurfaces && (!reader.U32(surfaceCount) || surfaceCount > NavMaxTileBytes ||
+                                (surfaceCount > 0 && !agent.hasSurfaces) ||
+                                !reader.Bytes(surfaceCount, tile.surface))) {
+            return ErrorCode::CorruptData;
+        }
+
         if (i > 0 && !navigation::TileCoordBefore(agent.tiles[i - 1].coord, tile.coord)) {
             return ErrorCode::CorruptData;
         }
@@ -522,8 +537,8 @@ bool WriteTile(navigation::NavByteWriter& writer, const dtMeshTile& tile,
         return false;
     }
 
-    if (!writer.I32(header.x) || !writer.I32(header.y) || !writer.I32(header.layer) ||
-        !writer.U32(static_cast<uint32>(layout.total))) {
+    if (!navigation::WriteLevelDataTile(writer, NavTileCoord{header.x, header.y},
+                                        static_cast<uint32>(layout.total))) {
         return false;
     }
 
@@ -584,6 +599,7 @@ bool WriteLevelDataAgent(NavByteWriter& writer, const NavLevelAgentHead& head,
                    writer.F64(head.origin.x) && writer.F64(head.origin.y) &&
                    writer.F64(head.origin.z) && writer.F32(head.tileWidth) &&
                    writer.F32(head.minHeight) && writer.F32(head.maxHeight) &&
+                   writer.U32(head.hasSurfaces ? 1u : 0u) &&
                    writer.U32(static_cast<uint32>(head.boxes.Size()));
     for (usize i = 0; written && i < head.boxes.Size(); ++i) {
         const Box<double>& box = head.boxes[i];
@@ -597,6 +613,16 @@ bool WriteLevelDataAgent(NavByteWriter& writer, const NavLevelAgentHead& head,
     }
 
     return written && writer.U32(tileCount);
+}
+
+bool WriteLevelDataTile(NavByteWriter& writer, NavTileCoord coord, uint32 byteCount) noexcept {
+    constexpr int32 Layer = 0;
+    return writer.I32(coord.x) && writer.I32(coord.y) && writer.I32(Layer) && writer.U32(byteCount);
+}
+
+bool WriteLevelDataSurface(NavByteWriter& writer, Span<const uint8> surface) noexcept {
+    return writer.U32(static_cast<uint32>(surface.Size())) &&
+           writer.Bytes(surface.Data(), surface.Size());
 }
 
 } // namespace navigation
@@ -622,7 +648,7 @@ Result<NavLevelData> NavLevelData::Open(Span<const uint8> bytes) noexcept {
 }
 
 bool NavLevelData::IsTileValid(const NavLevelTile& tile) noexcept {
-    return ValidTile(tile.bytes, tile.coord);
+    return tile.bytes.IsEmpty() ? !tile.surface.IsEmpty() : ValidTile(tile.bytes, tile.coord);
 }
 
 Result<NavLevelData> NavLevelData::OpenFrame(Span<const uint8> bytes) noexcept {
@@ -642,8 +668,8 @@ Result<NavLevelData> NavLevelData::OpenFrame(Span<const uint8> bytes) noexcept {
         return Corrupt();
     }
 
-    if (format != NavLevelDataVersion || detour != static_cast<uint32>(DT_NAVMESH_VERSION) ||
-        layout != NavDetourLayoutKey) {
+    if (format < NavOldestLevelDataVersion || format > NavLevelDataVersion ||
+        detour != static_cast<uint32>(DT_NAVMESH_VERSION) || layout != NavDetourLayoutKey) {
         return Result<NavLevelData>::Failure(ErrorCode::Unsupported);
     }
 
@@ -661,7 +687,8 @@ Result<NavLevelData> NavLevelData::OpenFrame(Span<const uint8> bytes) noexcept {
 
     for (uint32 i = 0; i < agentCount; ++i) {
         (void)data.agents_.TryPushBack(NavLevelAgent());
-        if (const ErrorCode error = ReadAgent(reader, data.agents_[i]); error != ErrorCode::None) {
+        if (const ErrorCode error = ReadAgent(reader, format, data.agents_[i]);
+            error != ErrorCode::None) {
             return Result<NavLevelData>::Failure(error);
         }
 
@@ -684,27 +711,31 @@ NavLevelDataWriter::NavLevelDataWriter() noexcept : body_(NavigationAllocator())
 }
 
 Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView agentName,
-                                          Span<const Box<double>> boxes, NamePool* names) noexcept {
-    return WriteAgent(navMesh, nullptr, Span<const NavTileCoord>(), agentName, boxes, names);
+                                          Span<const Box<double>> boxes, NamePool* names,
+                                          bool withSurfaces) noexcept {
+    return WriteAgent(navMesh, nullptr, Span<const NavTileCoord>(), agentName, boxes, names,
+                      withSurfaces);
 }
 
-Result<void>
-NavLevelDataWriter::AddAgentReplacing(const NavMesh& navMesh, const NavMesh& replacement,
-                                      Span<const NavTileCoord> replaced, StringView agentName,
-                                      Span<const Box<double>> boxes, NamePool* names) noexcept {
-    return WriteAgent(navMesh, &replacement, replaced, agentName, boxes, names);
+Result<void> NavLevelDataWriter::AddAgentReplacing(const NavMesh& navMesh,
+                                                   const NavMesh& replacement,
+                                                   Span<const NavTileCoord> replaced,
+                                                   StringView agentName,
+                                                   Span<const Box<double>> boxes, NamePool* names,
+                                                   bool withSurfaces) noexcept {
+    return WriteAgent(navMesh, &replacement, replaced, agentName, boxes, names, withSurfaces);
 }
 
 Result<void> NavLevelDataWriter::WriteAgent(const NavMesh& navMesh, const NavMesh* replacement,
                                             Span<const NavTileCoord> replaced, StringView agentName,
-                                            Span<const Box<double>> boxes,
-                                            NamePool* names) noexcept {
+                                            Span<const Box<double>> boxes, NamePool* names,
+                                            bool withSurfaces) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
     if (state == nullptr || state->mesh == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    const dtNavMesh* other = nullptr;
+    const NavMesh::State* other = nullptr;
     if (replacement != nullptr) {
         const NavMesh::State* otherState = NavMeshInternal::StateOf(*replacement);
         if (otherState == nullptr || otherState->mesh == nullptr) {
@@ -719,16 +750,27 @@ Result<void> NavLevelDataWriter::WriteAgent(const NavMesh& navMesh, const NavMes
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        other = otherState->mesh;
+        other = otherState;
     }
 
-    // 좌표의 tile이다(없으면 null).
-    auto tileAt = [&](NavTileCoord coord) noexcept -> const dtMeshTile* {
+    // 좌표의 tile과 표면을 가진 navmesh다.
+    auto sourceOf = [&](NavTileCoord coord) noexcept -> const NavMesh::State& {
         const bool replaces =
             other != nullptr &&
             algo::BinarySearch(replaced, coord, &navigation::TileCoordBefore) != algo::NotFound;
-        const dtNavMesh& mesh = replaces ? *other : *state->mesh;
-        return mesh.getTileAt(coord.x, coord.y, 0);
+        return replaces ? *other : *state;
+    };
+
+    // 좌표의 tile이다(없으면 null).
+    auto tileAt = [&](NavTileCoord coord) noexcept -> const dtMeshTile* {
+        return sourceOf(coord).mesh->getTileAt(coord.x, coord.y, 0);
+    };
+
+    // 좌표의 표면이다(없거나 담지 않으면 null).
+    auto surfaceAt = [&](NavTileCoord coord) noexcept -> const navigation::NavTileSurface* {
+        const auto* found =
+            withSurfaces ? sourceOf(coord).surfaces.Find(navigation::TileKeyOf(coord)) : nullptr;
+        return found != nullptr ? found->Get() : nullptr;
     };
 
     if (agentName.ByteCount() > NavMaxAgentNameBytes) {
@@ -791,8 +833,19 @@ Result<void> NavLevelDataWriter::WriteAgent(const NavMesh& navMesh, const NavMes
             for (double tx = range.firstX; tx <= range.lastX; tx += 1.0) {
                 const int x = static_cast<int>(tx);
                 const int y = static_cast<int>(ty);
-                if (tileAt(NavTileCoord{x, y}) == nullptr) {
+                const navigation::NavTileSurface* surface = surfaceAt(NavTileCoord{x, y});
+                if (tileAt(NavTileCoord{x, y}) == nullptr && surface == nullptr) {
                     continue;
+                }
+
+                // 항목은 높이 범위를 agent마다 하나만 담는다.
+                if (surface != nullptr && (surface->minHeight != state->plan.minHeight ||
+                                           surface->maxHeight != state->plan.maxHeight)) {
+                    Log::Warning(navigation::LogNavigation,
+                                 "Navigation level data rejected: the surface of tile ({X}, {Y}) "
+                                 "was built for another height range",
+                                 x, y);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 
                 if (!coords.TryPushBack(NavTileCoord{x, y})) {
@@ -820,12 +873,18 @@ Result<void> NavLevelDataWriter::WriteAgent(const NavMesh& navMesh, const NavMes
     head.tileWidth = state->plan.tileWidth;
     head.minHeight = state->plan.minHeight;
     head.maxHeight = state->plan.maxHeight;
+    head.hasSurfaces = withSurfaces;
     head.boxes = sorted.View();
     bool written =
         navigation::WriteLevelDataAgent(writer, head, static_cast<uint32>(coords.Size()));
     Array<float> verts(NavigationAllocator());
     for (usize i = 0; written && i < coords.Size(); ++i) {
-        written = WriteTile(writer, *tileAt(coords[i]), verts);
+        const dtMeshTile* tile = tileAt(coords[i]);
+        const navigation::NavTileSurface* surface = surfaceAt(coords[i]);
+        written = (tile != nullptr ? WriteTile(writer, *tile, verts)
+                                   : navigation::WriteLevelDataTile(writer, coords[i], 0)) &&
+                  navigation::WriteLevelDataSurface(
+                      writer, surface != nullptr ? surface->packed.View() : Span<const uint8>());
     }
 
     if (!written || body_.Size() > NavMaxLevelDataBytes) {

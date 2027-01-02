@@ -43,6 +43,7 @@ struct NavCellWork;
 struct NavLedgerLevel;
 struct NavLevelLedger;
 struct NavLevelAgentPart;
+struct NavTileLayer;
 struct NavLinkTable;
 struct NavCustomLinkTable;
 struct NavDebugInformation;
@@ -57,7 +58,10 @@ struct NavDebugConfig;
 #if ROCKS_WITH_EDITOR_DATA
 struct NavEditorState;
 #endif
-enum class NavDirtyFrozen : uint8;
+enum class NavTileSource : uint8;
+struct NavTileLayers;
+struct NavDebugCollection;
+struct NavLayerTile;
 class NavCrowdManager;
 } // namespace navigation
 
@@ -385,27 +389,6 @@ public:
     bool IsDataReadyAround(const Vec3d& start, const Vec3d& end, double radius,
                            const NavAgentProperties& agent = {}) noexcept;
 
-    // 형상을 고정한 수다(DynamicModifiersOnly — 전체 빌드와 레벨 데이터 모드의 첫 다시 짓기, 5.5절
-    // NV5d).
-    uint64 GeometryFreezeCount() const noexcept {
-        return geometryFreezeCount_;
-    }
-
-    // 고정 형상에서 쓰는 삼각형 index 수다(버린 범위 제외 — 고정 형상이 없으면 0).
-    usize FrozenIndexCount() const noexcept;
-
-    // 고정 형상이 담은 삼각형 index 수다(버린 범위 포함 — 레벨 떼기 뒤 compaction 확인).
-    usize FrozenStoredIndexCount() const noexcept;
-
-    // 고정 형상에서 쓰는 heightfield 수다(버린 것 제외 — 11.2절).
-    usize FrozenHeightfieldCount() const noexcept;
-
-    // 고정 형상이 담은 heightfield 수다(버린 것 포함).
-    usize FrozenStoredHeightfieldCount() const noexcept;
-
-    // 고정 형상에서 쓰는 인스턴스 표면 수다(버린 것 제외 — 13.2절).
-    usize FrozenInstancedCount() const noexcept;
-
     // link 표의 투영한 off-mesh link 수다(6.3.2절 — 투영 대기는 세지 않는다).
     usize NavLinkCount() const noexcept;
 
@@ -588,6 +571,11 @@ private:
     // 데이터로 붙인 navmesh를 쓰는 World인지다. 켠 agent의 데이터를 가진 레벨이 있으면 참이다.
     // 이때는 형상으로 전체를 짓지 않는다(5.2절 ND20). except 레벨은 세지 않는다.
     bool UsesLevelData(ObjectHandle except = {}) const noexcept;
+
+    // 이 맵의 navmesh가 tile 표면을 만들고 저장하는지다(14.4절). strictlyStatic 맵은 아니다.
+    bool StoresSurfaces() const noexcept {
+        return projectStoresSurfaces_ && !mapSettings_.strictlyStatic;
+    }
     // 붙일 수 없는 레벨 데이터를 데이터 없음으로 바꾼다.
     void ForgetLevelData(ObjectHandle level) noexcept;
     // main보다 먼저 들어온 앞 맵의 주 데이터와 셀 데이터를 장부에서 데이터 없음으로 바꾼다.
@@ -659,6 +647,9 @@ private:
     // 옆에 짓는 agent의 navmesh를 지금 것과 맞바꾼다. 대기열과 작업의 코드가 그대로 옆의 것에
     // 짓는다. 다시 부르면 되돌린다.
     void SwapSideNavMeshes() noexcept;
+
+    // 표면을 저장하는 맵인데 표면 없이 지은 navmesh가 있는지다. 전체 짓기가 푼다(14.4절).
+    bool LacksSurfaces() const noexcept;
     // 편집이 바꾼 좌표와 다 지은 좌표를 적는다. NoteBuiltTiles는 옆의 navmesh면 참이다.
     void NoteEditedTile(usize agent, uint64 key) noexcept;
     bool NoteBuiltTiles(usize agent, Span<const NavTileData> tiles) noexcept;
@@ -774,6 +765,10 @@ private:
     // agent 몫 전체의 tile 수다).
     bool StackLevelTiles(ObjectHandle level, usize agent, Span<NavTileData> tiles, usize total,
                          navigation::NavLevelAgentPart& part) noexcept;
+    // tile을 navmesh에 붙이고, 보이던 항목(shown 번호, 없으면 layers의 크기)의 tile을 떼어 그
+    // 항목에 둔다. 실패하면 보이던 tile을 되돌린다. 오류: TakeTile과 CommitTiles의 것.
+    Result<void> ShowLevelTile(usize agent, Array<navigation::NavTileLayer>& layers, usize shown,
+                               NavTileData& tile) noexcept;
     // 스트리밍 셀의 데이터를 열어 agents 가운데 주 데이터와 맞는 몫의 붙이기를 줄에 넣는다(8.6.1절
     // — NavigationStreamedData.cpp). data는 장부가 쥔 byte다. 이미 줄에 있는 셀이면 그 일에 더한다.
     void AttachCell(ObjectHandle level, Span<const uint8> data, uint32 agents) noexcept;
@@ -857,22 +852,10 @@ private:
     // 상자의 합 — 안의 tile, 5.5절 NV5d). 셀이 아직 올라오지 않은 좌표와 내려가는 셀이 맨 위인
     // 좌표는 거짓이다 (8.6·8.6.1절). 데이터 모드가 아니면 참이다.
     bool TileLive(usize agent, NavTileCoord coord) const noexcept;
-    // coord 쌓기 맨 위가 level의 tile인지다.
+    // coord에 보이는 tile이 level의 데이터인지다. 저장할 때 비어 있던 좌표는 아니다.
     bool TileTopOwnedBy(usize agent, NavTileCoord coord, ObjectHandle level) const noexcept;
-    // 색인을 형상 없이 채운다(데이터 모드 시작·전체 다시 짓기 대체 — 5.5절 NV5d). 고정 색인이
-    // 꺼져 있으면 켜고 형상 미고정으로 둔다.
+    // 색인을 형상 없이 채운다(데이터 모드 시작·전체 다시 짓기 대체 — 5.5절 NV5d).
     Result<void> FillModifierIndex() noexcept;
-    // World 형상을 모아 고정한다(데이터 모드의 첫 다시 짓기 앞 — 짓지 않는다).
-    Result<void> FreezeWorldGeometry() noexcept;
-    // 요소 하나의 형상을 고정 형상 끝에 더하고 범위·고정 색인·레벨 소속을 둔다.
-    Result<void> FreezeElement(const PrimitiveComponent& primitive, ObjectHandle level) noexcept;
-    // level 소속 고정 요소를 뺀다(버린 index가 살아 있는 것보다 많으면 다시 채운다). 셀로 나눈
-    // 맵이면 뺀 상자를 쌓는다(8.7.2절 규칙 6).
-    void DropFrozenLevel(ObjectHandle level) noexcept;
-    // 고정 형상을 살아 있는 범위만으로 다시 채운다.
-    void CompactFrozenGeometry() noexcept;
-    // 버린 index가 살아 있는 것보다 많으면 다시 채운다.
-    void CompactFrozenGeometryIfWasteful() noexcept;
     // 컴포넌트 소유 Actor의 레벨이다(없으면 null).
     ObjectHandle LevelOfComponent(const Component& component) const noexcept;
     // 등록·값 바뀜·이동 통지가 어디서 왔는지다(편입 창 안이면 그 레벨 — 8.7.1절).
@@ -886,7 +869,7 @@ private:
     bool IsRetiredLevel(ObjectHandle level) const noexcept;
     // 아직 내려가지 않은 앞 맵의 레벨이다. 형상과 경계를 모을 때 뺀다. 없으면 null이다.
     const HashSet<ObjectHandle>* RetiredLevels() const noexcept;
-    // level이 저장한 navmesh에 들지 않은 셀인지다(고정 형상에서 뺀다 — 8.7.2절 규칙 6).
+    // level이 저장한 navmesh에 들지 않은 셀인지다(8.7.2절).
     bool LeavesGeometryOut(ObjectHandle level) const noexcept;
     // agent가 셀로 나눈 맵의 주 데이터를 가졌는지다(8.7절 규칙을 따른다).
     bool StreamsCells(usize agent) const noexcept;
@@ -904,24 +887,7 @@ private:
     static Result<void> AppendAreaTiles(const NavMesh& navMesh,
                                         const navigation::NavDirtyArea& area,
                                         Array<NavTileCoord>& coords) noexcept;
-    // 고정 형상이 더해지거나 빠진 상자를 dirty 영역으로 쌓는다(8.7.2절 규칙 6).
-    void PushFrozenDirty(const Box<double>& bounds, const navigation::NavNoticeOrigin& origin,
-                         navigation::NavDirtyFrozen frozen) noexcept;
-    // PushFrozenDirty를 요소가 닿는 상자마다 부른다.
-    void PushFrozenElement(const navigation::NavIndexedElement& element,
-                           const navigation::NavNoticeOrigin& origin,
-                           navigation::NavDirtyFrozen frozen) noexcept;
-    // 편입 통지의 형상을 고정할지다(고정 뒤 편입한 데이터 레벨과 저장 셀 — 5.5절 NV5d).
-    bool FreezesOnNotice(const navigation::NavNoticeOrigin& origin) const noexcept;
-    // 편입한 레벨의 형상을 고정하고 셀이면 영역을 쌓는다. 오류: FreezeElement의 오류.
-    Result<void> FreezeAdoptedElement(const PrimitiveComponent& primitive,
-                                      const navigation::NavNoticeOrigin& origin) noexcept;
-    // World 전체를 다시 고정하기를 기다리는 동안 온 형상의 영역을 쌓는다. 먼저 지은 이웃 셀의
-    // tile도 고정한 뒤 다시 짓는다. 셀이 아니면 아무것도 하지 않는다.
-    void PushAwaitingFreeze(const PrimitiveComponent& primitive,
-                            const navigation::NavNoticeOrigin& origin) noexcept;
-    void WarnNotFrozen(ObjectHandle handle, ErrorCode error) const noexcept;
-    // 고정한 뒤라 따라가지 않는 형상 바뀜을 처음 한 번 알린다.
+    // 저장한 표면에서 지어 따라가지 않는 형상 바뀜을 처음 한 번 알린다.
     void NoteIgnoredGeometry(const PrimitiveComponent& primitive,
                              const navigation::NavNoticeOrigin& origin) noexcept;
     // 저장한 navmesh에 들지 않은 레벨의 modifier·링크를 실행 중 바뀜으로 쌓는다(색인을 채운 뒤와
@@ -929,8 +895,10 @@ private:
     Result<void> PushUnstoredElements() noexcept;
     // 요소 상자를 dirty 영역으로 쌓는다(받는 종류만 — 경계 volume은 경계 비교, agent 높이 포함은
     // UseAgentHeight 표지).
+    // appeared는 색인에 없던 요소가 처음 들어왔는지다.
     void PushElementDirty(const navigation::NavIndexedElement& element, ObjectHandle handle,
-                          const navigation::NavNoticeOrigin& origin) noexcept;
+                          const navigation::NavNoticeOrigin& origin,
+                          bool appeared = false) noexcept;
     // Primitive 바뀜을 따라갈지다(게임 끝 중·Static·색인 채우기 전은 거짓 — Static은 처음 한 번
     // 알린다).
     bool FollowsElementChange(PrimitiveComponent& primitive, NavElementChange change) noexcept;
@@ -938,9 +906,9 @@ private:
     // 처리할 때 앞뒤 표면을 견준다.
     void QueueInstances(PrimitiveComponent& primitive, const navigation::NavNoticeOrigin& origin,
                         Span<const Transform> transforms) noexcept;
-    // 대기의 인스턴스 메시를 handle 순으로 다시 모아 색인과 고정 형상에 넣는다. frozenOnly면 고정할
-    // 것만 본다. 처리하지 못한 것이 남으면 거짓이다.
-    bool ProcessPendingInstances(bool frozenOnly) noexcept;
+    // 대기의 인스턴스 메시를 handle 순으로 다시 모아 색인에 넣는다. 처리하지 못한 것이 남으면
+    // 거짓이다.
+    bool ProcessPendingInstances() noexcept;
     // 인스턴스 메시 하나를 다시 모은다. 오류: 수집과 색인의 오류(부른 쪽이 대기에 남긴다).
     Result<void> UpdateInstances(PrimitiveComponent& primitive,
                                  const navigation::NavPendingInstances& item) noexcept;
@@ -974,6 +942,33 @@ private:
     // 다시 지은 tile을 commit한다. 데이터 모드에서 자리가 모자라면 키우고, 그래도 안 되면 Warning
     // 뒤 묶음을 버리고 성공이다(전체 다시 짓기를 부르지 않는다).
     Result<void> CommitRebuiltTiles(usize agent, Span<NavTileData> tiles) noexcept;
+    // tile을 형상이 아니라 저장한 표면에서 다시 짓는지다(활성 tile 모드가 아닌
+    // DynamicModifiersOnly — 14.5절).
+    bool BuildsFromSurfaces() const noexcept;
+    // coord를 무엇으로 다시 짓는지 정하고, 표면이면 위에서 아래 차례로 layers에 담는다. 오류:
+    // OutOfMemory.
+    Result<navigation::NavTileSource>
+    ListTileLayers(usize agent, NavTileCoord coord,
+                   navigation::NavTileLayers& layers) const noexcept;
+    // 쌓기가 떼어 둔 tile을 쓰는 결과면 그 tile을 꺼내 built에 넣는다. 이미 보이는 tile이라
+    // commit할 것이 없으면 거짓이다.
+    bool ResolveLayerTile(usize agent, NavTileCoord coord,
+                          navigation::NavLayerTile& built) noexcept;
+    // 다시 지은 tile을 commit하고 좌표 쌓기의 보이는 항목을 맞춘다. layers는 tile을 낸 항목 번호다.
+    // 오류: CommitRebuiltTiles와 TakeTile의 것.
+    Result<void> CommitLayerTiles(usize agent, Span<NavTileData> tiles,
+                                  Span<const usize> layers) noexcept;
+    // 손상된 표면을 그 항목에서 빼고 레벨마다 한 번 알린다. 뺄 것이 없으면 거짓이다.
+    bool DropCorruptSurface(usize agent, NavTileCoord coord, usize layer) noexcept;
+    // 표면 없는 데이터로 붙은 레벨을 한 번 알린다.
+    void WarnLacksSurfaces(navigation::NavAttachedLevel& record) noexcept;
+    // 다시 지을 때 쓰는 표면의 바닥을 collection의 둘레에서 더한다(디버그 표시 — 9.6절). 오류:
+    // OutOfMemory.
+    Result<void> AppendDebugSurfaces(usize agent,
+                                     navigation::NavDebugCollection& collection) const noexcept;
+    // 없던 형상이 들어온 활성 좌표를 형상부터 다시 짓게 한다(활성 tile 모드의
+    // DynamicModifiersOnly). 할당에 실패하면 거짓이다.
+    bool MarkEnteredGeometry(usize agent) noexcept;
     // 디버그 표시가 켜져 있으면 막 붙은 tile을 적는다(9.6절 ND79).
     void NoteRebuiltTiles(usize agent, Span<const NavTileData> tiles) noexcept;
     // 형상과 색인의 디버그 표시다(9.6절). 오류: 수집과 할당 실패.
@@ -1058,6 +1053,9 @@ private:
     // 프로젝트 설정의 갱신 방식이다(Editor World는 Dynamic). 맵이 Static으로 바꿀 수 있다.
     NavRuntimeGeneration projectGeneration_ = NavRuntimeGeneration::Static;
     bool allowClientSideNavigation_ = false;
+    // 프로젝트의 게임이 저장한 tile 표면에서 다시 짓는지다(DynamicModifiersOnly이고 활성 tile
+    // 모드가 아님 — 14.4절).
+    bool projectStoresSurfaces_ = false;
     // 마지막으로 적용한 맵 설정과 그때의 권한이다. mapSettingsKnown_이 거짓이면 다음에 다시 읽는다.
     WorldNavigationSettings mapSettings_;
     bool mapSettingsKnown_ = false;
@@ -1128,12 +1126,8 @@ private:
     // 편집 World만 갖는 상태다(15장 — Initialize가 만든다).
     UniquePtr<navigation::NavEditorState> editor_;
 #endif
-    // 형상을 고정한 수다(시험 — GeometryFreezeCount).
-    uint64 geometryFreezeCount_ = 0;
     // 데이터 모드 전체 다시 짓기 대체가 할당 실패로 되풀이 중이다(Warning은 처음 한 번).
     bool dataRequeueRetrying_ = false;
-    // 데이터 모드 형상 고정이 할당 실패로 되풀이 중이다(Warning은 처음 한 번).
-    bool freezeRetrying_ = false;
     // 형상 전체 빌드를 했다(5.2절 ND20 — 데이터 없는 레벨 Warning 판정).
     bool geometryBuilt_ = false;
     // 다음 Tick에 navigation을 시작한다(RestartNextTick).

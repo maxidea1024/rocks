@@ -56,8 +56,6 @@ constexpr double BridgeLinkZ = 10.0;
 constexpr int ReloadRounds = 3;
 // EastHole의 구멍이 다시 짓게 하는 tile 수다. 동쪽 이웃 열(X 988부터)도 구멍의 여유 폭에 닿는다.
 constexpr uint64 EastHoleTiles = 2;
-// 그중 서쪽 바닥이 닿는 tile 수다. 이웃 열에는 서쪽 바닥(SeamX까지)이 닿지 않는다.
-constexpr uint64 SeamTiles = 1;
 // WalkerRunnerLayer의 Runner만 짓는 설정과, 두 agent를 modifier만 따르게 하는 설정이다.
 constexpr const char* RunnerLayer = R"({
   "Navigation": { "supportedAgents": [ { "name": "Runner", "agent": { "radius": 60 } } ] }
@@ -352,8 +350,9 @@ TEST(NavStreamedModifiers_StoredCellsKeepTheirTiles) {
     }
 }
 
-// 규칙 6: 옆 셀의 바닥 없이 다시 지은 tile은 그 셀이 오르면 고쳐진다. 그 tile만 다시 짓는다.
-TEST(NavStreamedModifiers_NeighborFloorRepairsRebuiltTiles) {
+// 규칙 6: 표면에는 옆 셀의 바닥도 들어 있다. 옆 셀 없이 다시 지어도 온전하고, 오르내려도 다시 짓지
+// 않는다.
+TEST(NavStreamedModifiers_RebuiltTilesKeepNeighborFloor) {
     const SplitLevel split = WideFloor();
     REQUIRE(split.ready);
     StreamedWorld streamed(split, nullptr);
@@ -370,25 +369,24 @@ TEST(NavStreamedModifiers_NeighborFloorRepairsRebuiltTiles) {
     REQUIRE(streamed.Settle());
     CHECK(navigation.TileRebuildCount() == EastHoleTiles);
     CHECK(!HasFloorAt(navigation, EastHole));
-    CHECK(!HasFloorAt(navigation, SeamPoint));
+    CHECK(HasFloorAt(navigation, SeamPoint));
 
     const ObjectHandle west = LoadWestCell(fixture, split);
     REQUIRE(!west.IsNull());
     REQUIRE(streamed.Settle());
-    CHECK(navigation.TileRebuildCount() == EastHoleTiles + SeamTiles);
+    CHECK(navigation.TileRebuildCount() == EastHoleTiles);
     CHECK(HasFloorAt(navigation, SeamPoint));
     CHECK(!HasFloorAt(navigation, EastHole));
     CHECK(HasFloorAt(navigation, WestHole));
 
-    // 서쪽 셀이 내려가도 목록에 있는 tile은 그대로 둔다. 다시 지으면 바닥에 구멍이 난다.
     REQUIRE(streamed.Unload(west));
-    CHECK(navigation.TileRebuildCount() == EastHoleTiles + SeamTiles);
+    CHECK(navigation.TileRebuildCount() == EastHoleTiles);
     CHECK(HasFloorAt(navigation, SeamPoint));
     CHECK(navigation.BuildCount() == 0u);
 }
 
-// 규칙 6: 형상을 고정한 뒤 올라온 저장 셀은 자기 tile이 없어도 형상을 고정 형상에 더한다.
-TEST(NavStreamedModifiers_CellWithoutTilesAddsItsFloor) {
+// 규칙 6: 자기 tile이 없는 셀의 형상은 어느 tile에도 들어가지 않는다.
+TEST(NavStreamedModifiers_CellWithoutTilesChangesNothing) {
     const SplitLevel split = WideFloor();
     REQUIRE(split.ready);
     StreamedWorld streamed(split, nullptr);
@@ -399,15 +397,15 @@ TEST(NavStreamedModifiers_CellWithoutTilesAddsItsFloor) {
     REQUIRE(!LoadEastCell(fixture, split).IsNull());
     REQUIRE(!fixture.AddHole(EastHole).IsNull());
     REQUIRE(streamed.Settle());
-    REQUIRE(!HasFloorAt(navigation, SeamPoint));
+    const Array<uint8> before = TileBytes(navigation.AgentNavMesh(0));
 
     const ObjectHandle empty = fixture.AdoptCell({}, static_cast<int32>(split.cells.Size()));
     REQUIRE(!empty.IsNull());
-    REQUIRE(AddWestFloor(fixture, empty));
+    REQUIRE(AddWall(fixture, SeamPoint, empty));
     fixture.FinishAdoption(empty);
     REQUIRE(streamed.Settle());
-    CHECK(HasFloorAt(navigation, SeamPoint));
-    CHECK(!HasFloorAt(navigation, EastHole));
+    CHECK(navigation.TileRebuildCount() == EastHoleTiles);
+    CHECK(SameBytes(TileBytes(navigation.AgentNavMesh(0)), before));
 }
 
 // 규칙 1·4·5: 저장한 구멍을 끄기·옮기기·파괴한 뒤 그 tile이 든 셀만 내렸다 올려도 바뀐 결과가
@@ -575,7 +573,7 @@ TEST(NavStreamedModifiers_RuntimeLinkReachesLaterCells) {
     CHECK(Crosses(*fixture.world->GetNavigationSystem()));
 }
 
-// 규칙 7: job이 도는 동안 옆 셀이 올라오면, 앞 job이 끝난 뒤 그 바닥을 넣어 한 번 더 짓는다.
+// 규칙 7: job이 도는 동안 옆 셀이 올라와도 끝난 결과가 온전하다.
 TEST(NavStreamedModifiers_NeighborArrivesDuringJob) {
     const SplitLevel split = WideFloor();
     REQUIRE(split.ready);
@@ -677,7 +675,7 @@ TEST(NavStreamedModifiers_BuiltTilesLeaveWithTheirFloor) {
 }
 
 // 저장한 navmesh에 들지 않은 셀(층)의 구멍은 오르내릴 때마다 반영되고, 형상은 들어가지 않는다.
-// 형상을 고정하기 전에 올라와 있어도 같다(규칙 6 — Static의 결과와 같다).
+// 시작 전에 올라와 있어도 같다(규칙 6 — Static의 결과와 같다).
 TEST(NavStreamedModifiers_LayeredCellAppliesOnlyModifiers) {
     const SplitLevel split = WideFloor();
     REQUIRE(split.ready);

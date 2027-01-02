@@ -142,6 +142,35 @@ Result<void> LevelNavigationCook::WarnMissing(const LevelMapNavigation& map,
     return Result<void>::Success();
 }
 
+Result<void> LevelNavigationCook::WarnSurfaceless(const LevelMapNavigation& map) noexcept {
+    if (!map.enabled || map.strictlyStatic || bytes_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<String> surfaceless(*context_.allocator);
+    if (auto found = FindSurfacelessLevelAgents(bytes_.View(), map.agents.View(), surfaceless);
+        !found) {
+        // 열 수 없는 데이터는 Read가 알렸다.
+        return found.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(found.Error())
+                                                       : Result<void>::Success();
+    }
+
+    for (const String& agent : surfaceless) {
+        Log::Warning(level_navigation_cook::LogLevelNavigationCook,
+                     "Level {Level} navigation data (agent '{Agent}') has no tile surfaces; its "
+                     "navmesh does not follow obstacles and modifiers that change at runtime "
+                     "(rebuild and save the level's navigation data)",
+                     context_.entry->id.value, agent.View());
+        if (auto pushed = PushLevelCookWarning(context_, AssetDiagnosticCode::None, AssetId{},
+                                               ErrorCode::NotReady);
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 void LevelNavigationCook::WarnDropped(ErrorCode error) const noexcept {
     Log::Warning(level_navigation_cook::LogLevelNavigationCook,
                  "Level {Level} navigation data could not be cooked ({Error}); the level is cooked "

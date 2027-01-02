@@ -47,7 +47,7 @@ rasterize 차례는 삼각형 전부, heightfield(더한 차례), 채우는 것(
 
 **색인 상자.** 요소의 월드 상자와 component 공간 상자는 `localBounds`의 꼭짓점 8개로 구한다. 기울어진 지형에서는 모든 정점의 상자보다 클 수 있다.
 
-**고정 형상.** `DynamicModifiersOnly`가 고정한 형상(4.10절)은 요소마다 삼각형 범위와 heightfield 범위를 함께 가진다. 고정한 heightfield는 샘플을 공유하므로 사본이 없다. 버린 것을 거두는 판정은 삼각형 번호 수와 heightfield 수를 따로 센다. 어느 한쪽이 산 것보다 많으면 거둔다.
+**`DynamicModifiersOnly`.** heightfield도 저장한 표면에 이미 들어 있다(14장). 실행 중 높이를 고쳐도 tile은 바뀌지 않는다.
 
 ## 11.3 아래 채우기(NV11b)
 
@@ -89,7 +89,7 @@ area가 Default이고 바꾸기가 없는 volume도 막기는 낸다. UE는 이�
 
 | 단계 | 내용 | 상태 |
 | --- | --- | --- |
-| NV11a | `NavHeightfield`, 수집·분배·조각·색인 상자·고정 형상, `BuildNavigationGeometry`, 지형 공급 | 구현(미빌드) |
+| NV11a | `NavHeightfield`, 수집·분배·조각·색인 상자, `BuildNavigationGeometry`, 지형 공급 | 구현(미빌드) |
 | NV11b | 아래 채우기, `NavModifierVolume` 막기, 지형 `usedForNavigation`·`fillCollisionUnderTerrainForNavmesh` | 구현(미빌드) |
 
 NV11a 시험:
@@ -98,7 +98,7 @@ NV11a 시험:
 - tile 하나를 다시 지은 결과가 전체 빌드의 그 tile과 같다.
 - 조각이 tile 밖 칸을 만들지 않는다(만든 삼각형 수). 겹친 span의 area가 넣는 차례와 관계없이 높은 쪽의 것이다. 둘은 Recast를 직접 쓰므로 `NavTileRasterTests.cpp`에 따로 두고 Modular 실행기는 뺀다(7.7절과 같다).
 - 잘못된 입력(샘플 수, 배열 길이, 비유한 값)의 거부.
-- World: 구멍 있는 지형 위 경로, 높이를 고친 뒤 그 자리만 다시 짓기, `DynamicModifiersOnly`의 고정과 거두기. 쿠킹한 지형은 내는 샘플이 편집 지형의 것과 같음을 본다(navmesh 입력은 샘플과 transform뿐이다).
+- World: 구멍 있는 지형 위 경로, 높이를 고친 뒤 그 자리만 다시 짓기, `DynamicModifiersOnly`에서 고친 높이가 들어가지 않음. 쿠킹한 지형은 내는 샘플이 편집 지형의 것과 같음을 본다(navmesh 입력은 샘플과 transform뿐이다).
 
 NV11b 시험:
 

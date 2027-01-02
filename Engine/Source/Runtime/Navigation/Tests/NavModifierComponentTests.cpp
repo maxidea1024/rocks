@@ -1633,7 +1633,7 @@ TEST(NavModifierComponent_UnregisterDuringEndingPlay) {
 }
 
 // Navigation 2.7.1절(ND58): 주인 Primitive가 link여도(통지가 link 갈래로 나가도) 그 값 바뀜을
-// modifier가 따라 다시 모은다 — 주인 따라가기는 link·사라진 link·고정 형상 갈래 앞이다. 이동이 아닌
+// modifier가 따라 다시 모은다 — 주인 따라가기는 link·사라진 link 갈래 앞이다. 이동이 아닌
 // 값 바뀜(SetLink — DataChanged)이라 root 변환 구독은 끼지 않는다.
 TEST(NavModifierComponent_FollowsLinkOwnerDataChange) {
     ModifierScene scene;
