@@ -790,17 +790,6 @@ Result<void> NumericEntryBox::Arrange(const Geometry& geometry) noexcept {
     const Geometry& self = GetGeometry();
     const Vec2 size = geometry.size;
     float x = 0;
-    if (toggle_) {
-        const Vec2 desired = toggle_->GetDesiredSize();
-        auto placed = Place(*toggle_, self, x + togglePadding_.x, (size.y - desired.y) * 0.5f,
-                            desired.x, desired.y);
-        if (!placed) {
-            return placed;
-        }
-
-        x += desired.x + togglePadding_.x + togglePadding_.z;
-    }
-
     const bool inside = label_ && labelLocation_ == NumericLabelLocation::Inside;
     if (label_ && !inside) {
         // 바깥 레이블은 칸의 글자와 같은 높이가 되게 세로 가운데에 둔다.
@@ -814,6 +803,17 @@ Result<void> NumericEntryBox::Arrange(const Geometry& geometry) noexcept {
         }
 
         x += desired.x + labelPadding_.x + labelPadding_.z;
+    }
+
+    if (toggle_) {
+        const Vec2 desired = toggle_->GetDesiredSize();
+        auto placed = Place(*toggle_, self, x + togglePadding_.x, (size.y - desired.y) * 0.5f,
+                            desired.x, desired.y);
+        if (!placed) {
+            return placed;
+        }
+
+        x += desired.x + togglePadding_.x + togglePadding_.z;
     }
 
     const float fieldWidth = size.x - x;

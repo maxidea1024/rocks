@@ -1,4 +1,6 @@
 #pragma once
+#include <UiFramework/Scrolling/GrabScroll.h>
+#include <UiFramework/Scrolling/InertialScroll.h>
 #include <UiFramework/Scrolling/ScrollAlignment.h>
 #include <UiFramework/Scrolling/ScrollBarPlacement.h>
 #include <UiFramework/Scrolling/ScrollBarVisibility.h>
@@ -112,6 +114,13 @@ public:
     ListPlace GetPlace() const noexcept;
     void SetPlace(const ListPlace& place) noexcept;
     void SetPointerScrolling(bool enabled) noexcept;
+    // 오른쪽 단추로 내용을 잡아 끄는 스크롤이다(Docs/Design/UiToolkit 38.8절 — UE
+    // bEnableRightClickScrolling, 기본 켬). 넘칠 때만 끌린다. 끌기 시작하면 목록이 포인터를 잡으므로
+    // 바깥 패널은 오른쪽 놓음을 받지 않는다. 그래서 놓을 때 문맥 메뉴를 여는 패널은 따로 물을 것이
+    // 없다. SetPointerScrolling(false)면 이것도 꺼진다.
+    void SetRightDragScrolling(bool enabled) noexcept;
+    // 지금 오른쪽 단추로 끌고 있는지다(문턱을 넘은 뒤부터 놓을 때까지).
+    bool IsRightDragScrolling() const noexcept;
     void SetSelectOnNavigation(bool enabled) noexcept;
     // 여러 열(타일) 배치에서 줄 끝의 좌우 이동이 앞뒤 줄로 넘어가는지다(UE UTileView
     // bWrapHorizontalNavigation — 기본 거짓). 거짓이면 줄 끝의 좌우는 처리하지 않아 초점이 목록
@@ -278,6 +287,10 @@ public:
     bool SupportsKeyboardFocus() const noexcept override;
     // 행 바탕을 행보다 먼저 칠한다(Styled일 때).
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+    // 오른쪽으로 끄는 동안 잡은 손을 그린다.
+    Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
+    PointerReply OnPreviewPointerDown(const PointerEvent& event) noexcept override;
     void OnChildHoverChanged(Element& child) noexcept override;
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
@@ -369,6 +382,13 @@ private:
     // 올라온 왼쪽 누름이 놓인 행을 키보드 자리·누름 기록으로 두고 고른다(터치는 놓을 때). 행에
     // 놓였으면 참이다.
     bool PressRow(const PointerEvent& event) noexcept;
+    // 오른쪽 끌기 스크롤의 사건 처리다. 이 목록이 먹을 사건이 아니면 handled가 거짓이다.
+    PointerReply DragScroll(const PointerEvent& event) noexcept;
+    void ResetGrab() noexcept;
+    // 끄는 동안과 놓은 뒤 미끄러지는 동안 도는 프레임 타이머다.
+    void StartGlideTimer() noexcept;
+    void AdvanceGlide(double seconds) noexcept;
+    void StopGlide() noexcept;
     // 빈자리 왼쪽 누름이면 고른 것을 풀고 참이다(SetClearsSelectionOnEmptyPress).
     bool ClearSelectionFromEmptyPress(const PointerEvent& event) noexcept;
     Result<void> RequestIndex(uint32 index, Optional<uint32> focusUser,
@@ -545,6 +565,16 @@ private:
     // KeepRows가 보일 범위의 항목 키 → 번호를 담는다(칸은 다시 쓴다).
     HashMap<uint64, uint32> keepIndexOfKey_;
     bool pointerScrolling_ = true;
+    bool rightDragScrolling_ = true;
+    // 오른쪽 단추로 잡은 포인터다(grab_이 눌린 동안만 뜻이 있다).
+    bool grabbing_ = false;
+    uint32 grabUser_ = 0;
+    uint32 grabPointer_ = 0;
+    // 지난 프레임 뒤에 끌어 옮긴 거리다.
+    float dragMoved_ = 0;
+    GrabScroll grab_;
+    InertialScroll glide_;
+    SharedPtr<UiTimer> glideTimer_;
     bool selectOnNavigation_ = true;
     bool wrapHorizontalNavigation_ = false;
     bool selectOnSpace_ = false;

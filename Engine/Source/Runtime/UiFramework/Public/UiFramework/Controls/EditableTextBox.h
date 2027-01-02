@@ -83,6 +83,12 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     // 편집기가 덮지 않는 상자 칸(표지·막대 옆 여백)을 눌러도 편집기가 초점을 받는다(22.2절).
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
+    // Esc에 편집기가 할 일이 없으면 편집을 끝낸다: 편집기가 Cleared로 확정하고 이 상자가 초점을
+    // 쥔다(UE SEditableTextBox::OnKeyDown). 상자는 글자를 받지 않으므로 그다음 Esc는 창이나
+    // 대화 상자로 올라간다.
+    KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
+    // 편집을 끝내며 초점을 받는 동안에만 참이다 — 평소 초점은 FocusDelegate가 편집기로 넘긴다.
+    bool SupportsKeyboardFocus() const noexcept override;
     void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
     void ApplyStyles(const UiHostServices& host) noexcept override;
@@ -126,6 +132,7 @@ private:
     float leadingInset_ = 0;
     uint32 hoverCount_ = 0;
     bool multiline_;
+    bool endingEdit_ = false;
     // 초점 받음의 전체 선택이다(22장 — 한 줄 기본 켬).
     bool selectAllOnFocus_ = false;
     bool styleExplicit_ = false;

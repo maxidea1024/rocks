@@ -1,3 +1,4 @@
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Text/PlainLabel.h>
 
@@ -121,6 +122,27 @@ void EditableText::SetRevertText(StringView text) noexcept {
 
 void EditableText::MarkRevertText() noexcept {
     RememberFocusText();
+}
+
+bool EditableText::HandleEscape() noexcept {
+    if (anchor_ != caret_) {
+        MoveCaret(caret_, false);
+        return true;
+    }
+
+    return RevertToFocusText();
+}
+
+Result<void> EditableText::EndEditing(Element& next) noexcept {
+    Application* app = Application::Find(*this);
+    if (!app || !focused_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    endingEdit_ = true;
+    auto moved = app->SetFocus(focusUser_, next, FocusCause::Direct);
+    endingEdit_ = false;
+    return moved;
 }
 
 bool EditableText::RevertToFocusText() noexcept {

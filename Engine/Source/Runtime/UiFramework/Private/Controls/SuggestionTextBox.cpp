@@ -12,6 +12,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -21,6 +22,26 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogSuggestionTextBox{"UiFramework.SuggestionTextBox"};
+
+// label에서 typed와 같은 자리를 모두 강조한다(ASCII 대소문자 무시 — UE STextBlock HighlightText).
+Result<void> HighlightTyped(TextLabel& label, Allocator& allocator, StringView typed) noexcept {
+    const StringView text = label.GetText();
+    Array<TextByteRange> ranges(allocator);
+    for (usize at = 0; !typed.IsEmpty() && at < text.ByteCount();) {
+        const usize next = text.SliceBytes(at, text.ByteCount() - at).Find(typed);
+        if (next == StringView::NotFound) {
+            break;
+        }
+
+        const usize begin = at + next;
+        at = begin + typed.ByteCount();
+        if (auto added = ranges.TryPushBack({begin, at}); !added) {
+            return added;
+        }
+    }
+
+    return label.SetHighlightRanges(ranges.View(), ColorRef::FromTheme(ThemeSlot::Highlight));
+}
 
 } // namespace
 
@@ -37,7 +58,9 @@ Result<void> SuggestionTextBox::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize < 0) {
+    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize < 0 ||
+        !math::IsFinite(args.listHeight) || args.listHeight < 0 ||
+        !math::IsFinite(args.listMinWidth) || args.listMinWidth < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -64,6 +87,10 @@ Result<void> SuggestionTextBox::Initialize(Args&& args) noexcept {
 
     box_ = box.Value();
     anchor_ = anchor.Value();
+    listFont_ = args.listFont ? *args.listFont : FontStyle{.size = fontSize_};
+    listHeight_ = args.listHeight;
+    listMinWidth_ = args.listMinWidth;
+    toolTipFor_ = Move(args.toolTipFor);
     commitOnSelect_ = args.commitOnSuggestionSelected;
     revertOnEscape_ = args.revertTextOnEscape;
     onKeyPreview_ = Move(args.onKeyPreview);
@@ -289,10 +316,9 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
     }
 
     rows_.Clear();
-    const usize typed = original_.View().ByteCount();
     for (usize i = 0; i < suggestions_.Size(); ++i) {
         auto label =
-            MakePlainLabel(allocator_, shaper_, Text::FromValue(suggestions_[i].View()), fontSize_);
+            MakeStyledLabel(allocator_, shaper_, Text::FromValue(suggestions_[i].View()), listFont_);
         auto row = SharedPtr<Frame>::TryMake(allocator_, allocator_);
         auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
         if (!label || !row || !button) {
@@ -300,27 +326,9 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
                                                               : ErrorCode::OutOfMemory);
         }
 
-        // 입력과 같은 앞부분을 강조한다(UE HighlightText — 381행).
-        const StringView text = suggestions_[i].View();
-        if (typed > 0 && text.StartsWith(original_.View(), StringComparison::IgnoreAsciiCase)) {
-            const auto clusters = label.Value()->ShapedClusters();
-            Array<LabelDecoration> decorations(allocator_);
-            auto sized = decorations.TryResize(clusters.Size());
-            for (usize c = 0; sized && c < clusters.Size(); ++c) {
-                if (clusters[c].byteEnd <= typed) {
-                    decorations[c].highlight = ColorRef::FromTheme(ThemeSlot::Highlight);
-                }
-            }
-
-            if (sized) {
-                sized = label.Value()->SetDecorations(decorations.View());
-            }
-
-            if (!sized) {
-                Log::Warning(LogSuggestionTextBox,
-                             "The suggestion match could not be shown: {Error}",
-                             ErrorCodeName(sized.Error()));
-            }
+        if (auto marked = HighlightTyped(*label.Value(), allocator_, original_.View()); !marked) {
+            Log::Warning(LogSuggestionTextBox, "The suggestion match could not be shown: {Error}",
+                         ErrorCodeName(marked.Error()));
         }
 
         label.Value()->SetVisibility(Visibility::HitTestInvisible);
@@ -330,6 +338,11 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
                                                 .focusable = false});
         if (built) {
             built = row.Value()->Construct({.content = button.Value()});
+        }
+
+        if (built && toolTipFor_) {
+            built = SetTextToolTip(*row.Value(), allocator_, shaper_,
+                                   toolTipFor_.Execute(suggestions_[i].View()));
         }
 
         if (built) {
@@ -363,7 +376,12 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
     }
 
     auto built =
-        cap.Value()->SetSizeRange({}, {NumericLimits<float>::Max(), SuggestionListMaxHeight});
+        cap.Value()->SetSizeRange({listMinWidth_, 0}, {NumericLimits<float>::Max(),
+                                                      math::Max(listHeight_, SuggestionListMaxHeight)});
+    if (built && listHeight_ > 0) {
+        built = cap.Value()->SetHeightOverride(listHeight_);
+    }
+
     // 최대 높이를 넘는 목록은 스크롤한다(UE SListView).
     if (built) {
         built = scroll.Value()->Construct({.content = column.Value()});

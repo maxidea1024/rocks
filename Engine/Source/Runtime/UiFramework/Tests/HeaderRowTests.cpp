@@ -5,6 +5,10 @@
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -220,6 +224,148 @@ TEST(UiFramework_HeaderRowPaintsTheRestLikeAColumn) {
     };
     CHECK(countReaching(HeaderTestWidth) == 1);
     CHECK(countReaching(ColumnWidth) == 0);
+    app.SetRoot({});
+}
+
+// Shift를 누르고 누른 열은 보조 정렬로 더하고, 정렬하던 열은 제 차례를 지킨다. Shift 없이 누르면
+// 주 정렬이다.
+TEST(UiFramework_HeaderRowAddsASecondarySortWithShift) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Name", .label = Text::FromValue("Name")}));
+    REQUIRE(header.AddColumn({.id = "Type", .label = Text::FromValue("Type")}));
+    usize column = 99;
+    ColumnSortMode mode = ColumnSortMode::None;
+    ColumnSortPriority priority = ColumnSortPriority::Primary;
+    header.SetOnMultiSort(HeaderRow::MultiSortRequest::CreateLambda(
+        [&](usize at, ColumnSortMode next, ColumnSortPriority order) noexcept {
+            column = at;
+            mode = next;
+            priority = order;
+            (void)header.SetSortMode(at, next);
+            (void)header.SetSortPriority(at, order);
+        }));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 40}, {}), 1));
+    const auto click = [&](float x) noexcept {
+        return app.RoutePointer({.type = PointerEventType::Down, .position = {x, 10}}) &&
+               app.RoutePointer({.type = PointerEventType::Up, .position = {x, 10}});
+    };
+    REQUIRE(click(50));
+    CHECK(column == 0 && mode == ColumnSortMode::Ascending);
+    CHECK(priority == ColumnSortPriority::Primary);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(click(300));
+    CHECK(column == 1 && mode == ColumnSortMode::Ascending);
+    CHECK(priority == ColumnSortPriority::Secondary);
+    REQUIRE(click(300));
+    CHECK(mode == ColumnSortMode::Descending && priority == ColumnSortPriority::Secondary);
+    REQUIRE(click(50));
+    CHECK(column == 0 && mode == ColumnSortMode::Descending);
+    CHECK(priority == ColumnSortPriority::Primary);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    REQUIRE(click(300));
+    CHECK(column == 1 && priority == ColumnSortPriority::Primary);
+    CHECK(header.GetSortPriority(1) == ColumnSortPriority::Primary);
+    CHECK(header.SetSortPriority(2, ColumnSortPriority::Primary).Error() ==
+          ErrorCode::InvalidArgument);
+    app.SetRoot({});
+}
+
+// 툴팁을 정하지 않은 머리 칸은 열 이름을 툴팁으로 보인다.
+TEST(UiFramework_HeaderRowUsesTheColumnNameAsToolTip) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Name", .label = Text::FromValue("Name")}));
+    REQUIRE(header.AddColumn({.id = "Type",
+                              .label = Text::FromValue("Type"),
+                              .toolTip = Text::FromValue("The class of the asset")}));
+    Array<TextLabel*> labels(allocator);
+    REQUIRE(FindHeaderLabels(header, labels));
+    REQUIRE(labels.Size() == 2);
+    const auto toolTipOf = [&](TextLabel& label, String& out) noexcept {
+        for (const Element* at = &label; at != nullptr; at = at->Parent()) {
+            if (at->GetToolTipText(out) && !out.IsEmpty()) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    String shown(allocator);
+    REQUIRE(toolTipOf(*labels[0], shown));
+    CHECK(shown.View() == "Name");
+    shown.Clear();
+    REQUIRE(toolTipOf(*labels[1], shown));
+    CHECK(shown.View() == "The class of the asset");
+}
+
+// 일부 열만 보이면 전체 항목이 미정이고, 열 하나의 메뉴에도 같은 목록을 하위 메뉴로 붙인다.
+TEST(UiFramework_HeaderRowMarksPartlyShownColumnsAndExtendsColumnMenus) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && root);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Name", .label = Text::FromValue("Name")}));
+    REQUIRE(header.AddColumn({.id = "Type", .label = Text::FromValue("Type")}));
+    REQUIRE(root.Value()->TryAddChild(made.Value()));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 200}, {}), 1));
+    header.SetCanSelectColumns(true);
+    const auto firstRow = [&](MenuRow*& found) noexcept {
+        found = nullptr;
+        Element* const panel = header.ColumnMenu()->MenuContent();
+        for (usize at = 0; panel != nullptr && found == nullptr && at < panel->ChildCount(); ++at) {
+            found = ElementCast<MenuRow>(panel->ChildAt(at));
+        }
+
+        return found != nullptr;
+    };
+    MenuRow* all = nullptr;
+    REQUIRE(header.OpenColumnMenu({50, 5}));
+    REQUIRE(firstRow(all));
+    CHECK(all->IsChecked() && !all->IsUndetermined());
+    header.ColumnMenu()->Close();
+    REQUIRE(header.SetColumnVisible(1, false));
+    REQUIRE(header.OpenColumnMenu({50, 5}));
+    REQUIRE(firstRow(all));
+    CHECK(!all->IsChecked() && all->IsUndetermined() && all->LabelText() == "Select: All");
+    CHECK(all->GetAccessibleState().checked == AccessibleCheck::Mixed);
+    header.ColumnMenu()->Close();
+
+    auto context = MenuContext::ForElement(allocator, header, shaper.Value(), *header.ColumnMenu());
+    REQUIRE(context);
+    const auto rowCount = [&]() noexcept -> usize {
+        MenuBuilder menu(context.Value(), header.ColumnMenu());
+        menu.AddEntry(Text::FromValue("Own"), {});
+        header.AddSelectColumnsMenu(menu);
+        auto panel = menu.MakePanel();
+        usize rows = 0;
+        for (usize at = 0; panel && at < panel.Value()->ChildCount(); ++at) {
+            rows += ElementCast<MenuRow>(panel.Value()->ChildAt(at)) != nullptr ? 1 : 0;
+        }
+
+        return rows;
+    };
+    CHECK(rowCount() == 2);
+    header.SetCanSelectColumns(false);
+    CHECK(rowCount() == 1);
     app.SetRoot({});
 }
 

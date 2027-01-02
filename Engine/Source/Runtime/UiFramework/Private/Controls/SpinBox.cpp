@@ -1132,8 +1132,8 @@ bool SpinBox::IsHovered() const noexcept {
 
 input::MouseCursor SpinBox::QueryMouseCursor(Vec2) const noexcept {
     // 끌기를 끄면 기본, 평소 좌우 크기 조절이다(UE OnCursorQuery — 끄는 중에는 커서가 잠겨 숨는다).
-    return sliderEnabled_ && !editing_ ? input::MouseCursor::ResizeHorizontal
-                                       : input::MouseCursor::Arrow;
+    // 글자를 고치는 동안에도 둘레는 같다(글자 위는 편집기의 커서다).
+    return sliderEnabled_ ? input::MouseCursor::ResizeHorizontal : input::MouseCursor::Arrow;
 }
 
 Vec2 SpinBox::ComputeDesiredSize(float) const noexcept {

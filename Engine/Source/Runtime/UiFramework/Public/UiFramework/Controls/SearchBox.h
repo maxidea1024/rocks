@@ -5,6 +5,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Loc.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/ButtonStyle.h>
 #include <UiCore/Styles/SearchBoxStyle.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/SearchResultInfo.h>
@@ -12,6 +13,7 @@
 
 namespace rocks::ui {
 
+class ActivityIndicator;
 class Button;
 class EditableTextBox;
 class Image;
@@ -24,11 +26,18 @@ class UiTimer;
 // ("SearchBox.ResultTextPadding"·"SearchBox.ResultButtonPadding" — 42장)다.
 inline constexpr float SearchBoxIconSize = 14.0f;
 inline constexpr double SearchBoxChangeDelaySeconds = 0.25;
+// 글자 칸 오른쪽 끝의 빈칸이다 — 양 끝이 둥근 상자라 글자가 둥근 곳에 닿지 않게 한다(UE SSearchBox의
+// SSpacer 7).
+inline constexpr float SearchBoxTrailingSpace = 7.0f;
+// 찾는 중 표시의 반지름과 오른쪽 여백이다(UE SCircularThrobber Radius 9, Padding (0, 0, 2, 0)).
+inline constexpr float SearchBoxBusyRadius = 9.0f;
+inline constexpr float SearchBoxBusyTrailingSpace = 2.0f;
 inline constexpr TextLiteral SearchBoxDefaultHint = Loc("UiFramework.SearchBox.Hint", "Search");
 
 // 모든 패널의 검색 칸이다(Docs/Design/UiToolkit 26.6절 — UE SSearchBox). 한 줄 편집 상자 왼쪽에
 // 돋보기(글자가 비었을 때)와 지우기 X 버튼(글자가 있을 때 — 누르면 비우고 바뀜·확정을 알린다)을
-// 둔다(X는 비우고 바뀜만 바로 알린 뒤 초점을 상자로 — 확정은 아니다, UE OnClearSearch). 초점이
+// 둔다(X는 비우고 바뀜만 바로 알린 뒤 초점을 상자로 — UE OnClearSearch). X는 초점을 받으므로
+// 누르면 상자가 초점을 잃어 그때까지 친 글자가 먼저 확정된다(UE IsFocusable(true)). 초점이
 // 있는 동안 글자 바뀜 알림을 0.25초 늦추고(UE DelayChangeNotificationsWhileTyping),
 // 확정이 오면 대기 중인 바뀜을 먼저 알린다. 초점 받을 때 전체 선택, Esc는 되돌림이다. 검색 결과
 // 정보가 있으면 "n / m"과 이전·다음 화살표를 보인다(UE SearchResultData — 콜백 인자는 다음이면 참).
@@ -85,6 +94,14 @@ public:
     void Clear(uint32 user) noexcept;
     // Initialize로 받은 알림을 모두 끊는다. 알림을 받는 쪽이 이 칸보다 먼저 사라질 때 부른다.
     void ResetCallbacks() noexcept;
+    // 오래 걸리는 검색이 도는 동안 켠다 — 맨 왼쪽에 도는 점을 보인다(UE SSearchBox IsSearching).
+    // 기본은 끔이다. Initialize 전이면 하는 일이 없다.
+    //
+    // 사용 예:
+    //   search->SetSearching(true);    // 검색 작업을 시작할 때
+    //   search->SetSearching(false);   // 결과가 모두 왔을 때
+    void SetSearching(bool searching) noexcept;
+    bool IsSearching() const noexcept;
     // 검색 결과 정보다(없으면 "n / m"·화살표를 숨긴다).
     void SetSearchResult(Optional<SearchResultInfo> result) noexcept;
     // 시험: 대기 중인 늦춘 알림이 있는지, X 버튼, 결과 이동 버튼(다음이면 참).
@@ -108,7 +125,11 @@ private:
     void HandleCommitted(StringView text, TextCommitReason reason) noexcept;
     void FlushPending() noexcept;
     void RefreshIcons() noexcept;
-    Result<SharedPtr<Button>> MakeIconButton(VectorImageKey icon) noexcept;
+    Result<SharedPtr<Button>> MakeIconButton(VectorImageKey icon, const ButtonStyle& style,
+                                             bool focusable) noexcept;
+    Result<void> MakeBusyIndicator() noexcept;
+    // 찾는 중 표시가 차지하는 폭이다(숨었으면 0).
+    float BusyWidth() const noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -124,6 +145,7 @@ private:
     float resultButtonPadding_ = DefaultMetricValue(SearchBoxResultButtonPaddingMetric);
     SharedPtr<EditableTextBox> box_;
     SharedPtr<Image> glass_;
+    SharedPtr<ActivityIndicator> busy_;
     SharedPtr<Button> clear_;
     SharedPtr<TextLabel> resultLabel_;
     SharedPtr<Button> previous_;

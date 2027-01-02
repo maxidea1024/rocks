@@ -847,7 +847,7 @@ void EditableText::HandleFocusLost(uint32 user) noexcept {
     }
 
     EndComposition();
-    Commit(TextCommitReason::FocusLost);
+    Commit(endingEdit_ ? TextCommitReason::Cleared : TextCommitReason::FocusLost);
 }
 
 void EditableText::MoveCaret(usize pos, bool extend) noexcept {
@@ -1461,7 +1461,7 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
         Replace(begin, begin == end ? (command ? WordStop(true) : Adjacent(true)) : end, {});
         break;
     case Key::Escape:
-        return KeyReply::FromHandled(RevertToFocusText());
+        return KeyReply::FromHandled(HandleEscape());
     case Key::Enter:
     case Key::NumpadEnter:
         if (multiline_) {

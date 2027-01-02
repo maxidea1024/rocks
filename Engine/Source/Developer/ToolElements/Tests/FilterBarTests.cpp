@@ -13,6 +13,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Menus/MenuHeading.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Menus/MenuRow.h>
@@ -440,6 +441,50 @@ TEST(ToolElements_FilterBarFollowsTheHostLanguage) {
     REQUIRE(empty);
     const FilterBarItem unnamed[] = {{Text::FromValue(""), FilterTestTypeCategory}};
     CHECK(empty.Value()->Construct({.filters = unnamed}).Error() == ErrorCode::InvalidArgument);
+}
+
+// 추가 단추를 줄 밖에 놓은 막대: 칩이 없으면 높이가 0이고, 단추는 다른 부모에서 메뉴를 열며, 막대가
+// 먼저 사라지면 눌러도 열지 않는다.
+TEST(ToolElements_FilterBarDetachesItsAddButton) {
+    FilterBarBench bench;
+    auto shaper =
+        SharedPtr<test::ToolElementsTestShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<FilterBar>::TryMake(bench.allocator, bench.allocator, shaper.Value());
+    auto root = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+    auto column = SharedPtr<VerticalStack>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(made && root && column);
+    CHECK(!made.Value()->DetachedAddButton());
+    const FilterBarItem items[] = {{FilterTestMesh, FilterTestTypeCategory}};
+    REQUIRE(made.Value()->Construct({.filters = items, .detachAddButton = true}));
+    bench.root = root.Value();
+    bench.bar = Move(made.Value());
+    const SharedPtr<MenuAnchor> add = bench.bar->DetachedAddButton();
+    REQUIRE(add && add.Get() == bench.bar->AddButton());
+    REQUIRE(column.Value()->TryAddSlot(add, {}));
+    REQUIRE(column.Value()->TryAddSlot(bench.bar, {}));
+    REQUIRE(bench.root->TryAddChild(column.Value()));
+    bench.app.SetRoot(bench.root);
+    REQUIRE(bench.Frame());
+    CHECK(bench.bar->GetDesiredSize().y == 0);
+
+    REQUIRE(bench.Click(*add) && add->IsOpen());
+    REQUIRE(bench.Frame());
+    MenuRow* const mesh = FilterBarBench::FindRow(*add, "Mesh");
+    REQUIRE(mesh != nullptr);
+    REQUIRE(bench.Click(*mesh));
+    REQUIRE(bench.Frame());
+    CHECK(bench.bar->IsAdded(0) && bench.bar->IsEnabled(0));
+    CHECK(bench.bar->GetDesiredSize().y > 0);
+    bench.bar->RemoveAll();
+    REQUIRE(bench.Frame());
+    CHECK(bench.bar->GetDesiredSize().y == 0);
+
+    add->Close();
+    REQUIRE(column.Value()->RemoveChild(*bench.bar));
+    bench.bar.Reset();
+    REQUIRE(bench.Frame());
+    CHECK(add->Open().Error() == ErrorCode::NotReady);
 }
 
 // 범주 묶기(Docs/Design/Localization 9.2c절 LZ2c3c1): 빈 범주 두 형태(빈 Text·FromValue(""))는 제목

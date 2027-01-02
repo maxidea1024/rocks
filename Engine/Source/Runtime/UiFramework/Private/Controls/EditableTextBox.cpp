@@ -664,6 +664,27 @@ SharedPtr<Element> EditableTextBox::FocusDelegate() const noexcept {
     return editor_;
 }
 
+KeyReply EditableTextBox::OnKeyEvent(const KeyEvent& key) noexcept {
+    if (key.input.type == input::InputEventType::KeyDown &&
+        key.input.key == input::Key::Escape && editor_ && editor_->IsFocused()) {
+        endingEdit_ = true;
+        auto ended = editor_->EndEditing(*this);
+        endingEdit_ = false;
+        if (ended) {
+            return KeyReply::Handled();
+        }
+
+        Log::Warning(LogEditableTextBox, "Escape could not end the text edit: {Error}",
+                     ErrorCodeName(ended.Error()));
+    }
+
+    return Element::OnKeyEvent(key);
+}
+
+bool EditableTextBox::SupportsKeyboardFocus() const noexcept {
+    return endingEdit_;
+}
+
 PointerReply EditableTextBox::OnPointerEvent(const PointerEvent& event) noexcept {
     // 편집기가 덮지 않는 칸(표지·막대 오른쪽 여백 띠, 그 열의 위·아래 여백)을 누른 것이다 —
     // 편집기에 초점을 준다(UE 상자는 받은 초점을 안쪽으로 넘긴다 — 22.2절).

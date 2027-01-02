@@ -1,5 +1,6 @@
 #pragma once
 
+#include <UiCore/ColorRef.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
@@ -22,6 +23,9 @@ public:
     Result<void> SetPeriod(float seconds) noexcept;
     Result<void> SetPieceCount(uint32 count) noexcept;
     void SetAnimating(bool animate) noexcept;
+    // 조각 색에 곱하는 색이다(UE SThrobber·SCircularThrobber ColorAndOpacity). 기본은 흰색이고
+    // Foreground면 담은 요소의 전경색을 따른다. 유효하지 않으면 InvalidArgument다.
+    Result<void> SetColor(ColorRef color) noexcept;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
@@ -38,6 +42,7 @@ private:
         piece.imageSize = {8, 8};
         return piece;
     }();
+    ColorRef color_{};
     float radius_ = 16;
     float period_;
     bool horizontal_ = true;

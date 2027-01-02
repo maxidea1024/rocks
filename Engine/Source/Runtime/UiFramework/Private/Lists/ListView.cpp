@@ -46,7 +46,7 @@ ListView::ListView(Allocator& allocator, TableRowSource& source) noexcept
     : Element(allocator), source_(source), allocator_(allocator), items_(allocator),
       rows_(allocator), spare_(allocator), spareRecords_(allocator), measured_(allocator),
       heightTree_(allocator), countTree_(allocator), keptIndices_(allocator),
-      keepIndexOfKey_(allocator), selected_(allocator), presses_(allocator) {
+      keepIndexOfKey_(allocator), glide_(allocator), selected_(allocator), presses_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -136,6 +136,7 @@ void ListView::InvalidateRowHeights() noexcept {
 }
 
 Result<void> ListView::SetScrollOffset(double offset) noexcept {
+    StopGlide();
     auto moved = MoveScrollOffset(offset);
     if (moved && offset == 0) {
         // 맨 위로 가라는 뜻이다. 위의 행이 추정보다 높아도 첫 행에 닿는다.
@@ -636,6 +637,7 @@ Result<void> ListView::RequestIndex(uint32 index, Optional<uint32> focusUser,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    StopGlide();
     const uint64 key = ItemAt(index).key;
     requestedIndex_ = index;
     requestedKey_ = key;
@@ -660,6 +662,7 @@ Result<void> ListView::RequestIndex(uint32 index, Optional<uint32> focusUser,
 
 Result<void> ListView::ScrollToEnd() noexcept {
     if (followsEnd_) {
+        StopGlide();
         CancelScrollIntoView();
         following_ = true;
         holdsPlace_ = false;
@@ -2151,6 +2154,13 @@ void ListView::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 po
         panning_ = false;
     }
 
+    if (grabbing_ && source == PointerSource::Mouse && user == grabUser_ &&
+        pointer == grabPointer_) {
+        ResetGrab();
+        StopGlide();
+        InvalidatePaint();
+    }
+
     // 놓지 못한 누름은 버린다(미룬 선택·클릭 알림이 다음 누름에 섞이지 않게 — ST8a5c 리뷰 권장 1).
     if (dragPress_ && dragPress_->user == user && dragPress_->pointer == pointer) {
         dragPress_.Reset();
@@ -2277,6 +2287,10 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
         return {.handled = true};
     }
 
+    if (const PointerReply dragged = DragScroll(event); dragged.handled) {
+        return dragged;
+    }
+
     // 행 누름은 행 안 요소(펼침 화살표·보이기 눈 같은 단추·편집기)가 처리하지 않고 올라온 것만
     // 받는다 — 단추 누름은 선택을 바꾸지 않는다(UE STableRow::OnMouseButtonDown이 올라오는 단계에서
     // 고르는 것과 같다, Docs/Design/UiToolkit 26.10절).
@@ -2326,6 +2340,7 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
         return {};
     }
 
+    StopGlide();
     (void)MoveScrollOffset(next);
     return {.handled = true};
 }

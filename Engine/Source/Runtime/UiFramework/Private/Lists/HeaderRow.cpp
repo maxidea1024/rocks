@@ -6,6 +6,7 @@
 #include <UiCore/UiHostServices.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -28,6 +29,11 @@ constexpr TextLiteral SelectAllColumnsLabel =
 constexpr TextLiteral SelectNoColumnsLabel =
     Loc("UiFramework.HeaderRow.SelectNoColumns", "Select: None",
         {.note = "Column menu entry that hides every hideable column of a table."});
+constexpr TextLiteral SelectColumnsLabel =
+    Loc("UiFramework.HeaderRow.SelectColumns", "Select Columns",
+        {.note = "Submenu of a column header menu. It lists the columns to show or hide."});
+constexpr TextLiteral SelectColumnsToolTip =
+    Loc("UiFramework.HeaderRow.SelectColumnsToolTip", "Show/hide columns");
 constexpr LogCategory LogHeaderRow{"UiFramework.HeaderRow"};
 
 bool IsValidHeaderLength(float value) noexcept {
@@ -116,9 +122,9 @@ Result<usize> HeaderRow::AddColumn(const HeaderColumnArgs& args) noexcept {
             return Result<usize>::Failure(made.Error());
         }
 
-        // 열이 좁으면 "…"로 줄인다. 열 툴팁이 있으면 글자 툴팁이 그것을 가리지 않게 한다.
+        // 열이 좁으면 "…"로 줄인다. 머리 칸에 늘 툴팁이 있으므로 글자 툴팁은 끈다.
         auto shortened = EnableEllipsis(*made.Value(), allocator_, shaper_, fontSize_);
-        if (shortened && !args.toolTip.IsEmpty()) {
+        if (shortened) {
             shortened = made.Value()->SetFullTextToolTip(false);
         }
 
@@ -140,10 +146,13 @@ Result<usize> HeaderRow::AddColumn(const HeaderColumnArgs& args) noexcept {
     head.SetSortable(args.sortable);
     head.SetSortMode(args.sortMode);
     head.SetOnClicked(
-        Delegate<void()>::CreateLambda([this, index]() noexcept { RequestSort(index); }));
-    // 머리 툴팁은 열 때 그 창의 언어로 묶는다(접근성 설명도 같은 문구 — SetTextToolTip).
-    if (!args.toolTip.IsEmpty()) {
-        ready = SetTextToolTip(head, allocator_, shaper_, args.toolTip);
+        Delegate<void()>::CreateLambda([this, index]() noexcept { HandleClicked(index); }));
+    // 머리 툴팁은 열 때 그 창의 언어로 묶는다(접근성 설명도 같은 문구 — SetTextToolTip). 정하지
+    // 않았으면 열 이름이다. 머리에 글자 대신 요소를 둔 열은 그 요소가 제 툴팁을 가진다(UE
+    // SHeaderRow.cpp 249–253행).
+    const Text& toolTip = args.toolTip.IsEmpty() && !args.content ? args.label : args.toolTip;
+    if (!toolTip.IsEmpty()) {
+        ready = SetTextToolTip(head, allocator_, shaper_, toolTip);
         if (!ready) {
             return Result<usize>::Failure(ready.Error());
         }
@@ -220,6 +229,20 @@ ColumnSortMode HeaderRow::GetSortMode(usize column) const noexcept {
     return column < columns_.Size() ? columns_[column].sortMode : ColumnSortMode::None;
 }
 
+Result<void> HeaderRow::SetSortPriority(usize column, ColumnSortPriority priority) noexcept {
+    if (column >= columns_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    columns_[column].sortPriority = priority;
+    columns_[column].cell->SetSortPriority(priority);
+    return Result<void>::Success();
+}
+
+ColumnSortPriority HeaderRow::GetSortPriority(usize column) const noexcept {
+    return column < columns_.Size() ? columns_[column].sortPriority : ColumnSortPriority::Primary;
+}
+
 Result<void> HeaderRow::SetColumnVisible(usize column, bool visible) noexcept {
     if (column >= columns_.Size() || (!visible && !columns_[column].hideable)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -275,6 +298,10 @@ void HeaderRow::SetOnSort(SortRequest&& callback) noexcept {
     sort_ = Move(callback);
 }
 
+void HeaderRow::SetOnMultiSort(MultiSortRequest&& callback) noexcept {
+    multiSort_ = Move(callback);
+}
+
 void HeaderRow::SetOnGetColumnContentWidth(ColumnContentWidthQuery&& query) noexcept {
     contentWidth_ = Move(query);
 }
@@ -299,8 +326,21 @@ void HeaderRow::SetOnColumnsChanged(Delegate<void()>&& callback) noexcept {
     columnsChanged_ = Move(callback);
 }
 
-void HeaderRow::RequestSort(usize column) noexcept {
-    if (column >= columns_.Size() || !columns_[column].sortable || !sort_.IsBound()) {
+void HeaderRow::HandleClicked(usize column) noexcept {
+    // 누르면 툴팁을 거둔다(UE ApplySortMode).
+    bool isShiftDown = false;
+    if (Application* app = Application::Find(*this)) {
+        const uint32 user = columns_[column].cell->ActivatingUser();
+        isShiftDown = app->IsShiftDown(user);
+        app->CloseToolTip(user);
+    }
+
+    RequestSort(column, isShiftDown);
+}
+
+void HeaderRow::RequestSort(usize column, bool secondary) noexcept {
+    if (column >= columns_.Size() || !columns_[column].sortable ||
+        (!sort_.IsBound() && !multiSort_.IsBound())) {
         return;
     }
 
@@ -308,8 +348,20 @@ void HeaderRow::RequestSort(usize column) noexcept {
     const ColumnSortMode current = columns_[column].sortMode;
     const ColumnSortMode next = current == ColumnSortMode::Ascending ? ColumnSortMode::Descending
                                                                      : ColumnSortMode::Ascending;
+    // Shift 없이 누르면 주 정렬이다. Shift면 정렬하지 않던 열은 보조로 더하고, 정렬하던 열은 제
+    // 차례를 지킨다.
+    ColumnSortPriority priority = ColumnSortPriority::Primary;
+    if (secondary) {
+        priority = current == ColumnSortMode::None ? ColumnSortPriority::Secondary
+                                                   : columns_[column].sortPriority;
+    }
+
     columns_[column].cell->MarkSortedByUser();
-    sort_.Execute(column, next);
+    if (multiSort_.IsBound()) {
+        multiSort_.Execute(column, next, priority);
+    } else {
+        sort_.Execute(column, next);
+    }
 }
 
 void HeaderRow::HandleResized(usize column, float value) noexcept {
@@ -474,12 +526,25 @@ PointerReply HeaderRow::OnPointerEvent(const PointerEvent& event) noexcept {
 
 bool HeaderRow::AreAllColumnsVisible() const noexcept {
     for (const Column& column : columns_) {
-        if (!column.visible) {
+        if (column.hideable && !column.visible) {
             return false;
         }
     }
 
     return true;
+}
+
+bool HeaderRow::AreSomeColumnsVisible() const noexcept {
+    bool isAnyVisible = false;
+    bool isAnyHidden = false;
+    for (const Column& column : columns_) {
+        if (column.hideable) {
+            isAnyVisible |= column.visible;
+            isAnyHidden |= !column.visible;
+        }
+    }
+
+    return isAnyVisible && isAnyHidden;
 }
 
 bool HeaderRow::HasHideableColumn() const noexcept {
@@ -510,9 +575,34 @@ Result<SharedPtr<Element>> HeaderRow::MakeColumnMenu() noexcept {
         return Result<SharedPtr<Element>>::Failure(context.Error());
     }
 
-    // 항목은 UE OnGenerateSelectColumnsSubMenu(1181–1209행)와 같다: 모두 켜기·끄기 토글, 그 뒤
-    // 열마다 보이기 체크(숨길 수 없는 열은 쓸 수 없음).
     MenuBuilder menu(context.Value(), columnMenu_.Get());
+    FillSelectColumnsMenu(menu);
+    auto panel = menu.MakePanel();
+    if (!panel) {
+        return Result<SharedPtr<Element>>::Failure(panel.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(panel.Value());
+}
+
+void HeaderRow::AddSelectColumnsMenu(MenuBuilder& menu) noexcept {
+    if (!canSelectColumns_) {
+        return;
+    }
+
+    menu.AddSeparator();
+    menu.AddSubMenu(SelectColumnsLabel,
+                    MenuFill::CreateLambda(
+                        [this](MenuBuilder& sub) noexcept {
+                            FillSelectColumnsMenu(sub);
+                            return Result<void>::Success();
+                        }),
+                    {.toolTip = SelectColumnsToolTip});
+}
+
+void HeaderRow::FillSelectColumnsMenu(MenuBuilder& menu) noexcept {
+    // 항목은 UE OnGenerateSelectColumnsSubMenu(1181–1209행)와 같다: 모두 켜기·끄기 토글(일부만
+    // 보이면 미정), 그 뒤 열마다 보이기 체크(숨길 수 없는 열은 쓸 수 없음).
     menu.AddEntry(
         AreAllColumnsVisible() ? Text(SelectNoColumnsLabel) : Text(SelectAllColumnsLabel),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ToggleAllColumns(); }),
@@ -520,6 +610,8 @@ Result<SharedPtr<Element>> HeaderRow::MakeColumnMenu() noexcept {
              Delegate<bool()>::CreateLambda([this]() noexcept { return HasHideableColumn(); }),
          .isChecked =
              Delegate<bool()>::CreateLambda([this]() noexcept { return AreAllColumnsVisible(); }),
+         .isUndetermined =
+             Delegate<bool()>::CreateLambda([this]() noexcept { return AreSomeColumnsVisible(); }),
          .check = MenuCheckKind::Check});
     for (usize i = 0; i < columns_.Size(); ++i) {
         const Column& column = columns_[i];
@@ -539,13 +631,6 @@ Result<SharedPtr<Element>> HeaderRow::MakeColumnMenu() noexcept {
                            [this, i]() noexcept { return IsColumnVisible(i); }),
                        .check = MenuCheckKind::Check});
     }
-
-    auto panel = menu.MakePanel();
-    if (!panel) {
-        return Result<SharedPtr<Element>>::Failure(panel.Error());
-    }
-
-    return Result<SharedPtr<Element>>::Success(panel.Value());
 }
 
 } // namespace rocks::ui

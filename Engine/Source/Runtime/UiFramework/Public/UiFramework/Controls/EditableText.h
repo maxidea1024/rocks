@@ -86,6 +86,11 @@ public:
     // 지금 글자를 Escape가 복원할 내용으로 바꾼다. 초점이 있는 동안 SetText로 새 값을 보인 뒤
     // 부른다. 부르지 않으면 Escape가 옛 값으로 되돌린다. 초점이 없으면 하는 일이 없다.
     void MarkRevertText() noexcept;
+    // 편집을 그만두고 초점을 next로 옮긴다. 지금 글자를 FocusLost가 아니라 Cleared로 알리므로 받는
+    // 쪽은 값을 적용하지 않는다(UE EFocusCause::Cleared → ETextCommit::OnCleared). 초점이 없거나
+    // 트리에 붙지 않았으면 NotReady, next가 초점을 받지 못하면 Application::SetFocus의 오류이고
+    // 초점은 그대로다.
+    Result<void> EndEditing(Element& next) noexcept;
     // Escape가 복원할 내용을 text로 정한다. 확정을 받지 않고 친 글을 남길 때 확정 콜백 안에서
     // 부른다. Enter는 콜백을 부르기 전에 친 글을 복원할 내용으로 바꾸므로, 부르지 않으면 Escape가
     // 받지 않은 글에 머문다. 화면의 글자는 그대로다. 초점이 없거나 비밀번호면 하는 일이 없다.
@@ -292,6 +297,9 @@ private:
     void RequestCaretInView() noexcept;
     // 스크롤을 [0, 내용 - 보이는 크기]로 자른다.
     void ClampScroll() noexcept;
+    // Esc다: 고른 글자가 있으면 선택만 풀고, 없으면 초점을 받은 때의 글자로 되돌린다. 할 일이
+    // 없으면 거짓이다(UE FSlateEditableTextLayout::HandleEscape).
+    bool HandleEscape() noexcept;
     // 초점 잃음 처리다(문맥 메뉴가 열린 동안은 미룬다 — 22.7a절).
     void HandleFocusLost(uint32 user) noexcept;
     // 편집 명령이다(키와 문맥 메뉴가 함께 쓴다 — 사용자 편집이라 통지·이력이 있다).
@@ -328,6 +336,8 @@ private:
     EditableTextStyle style_ = DefaultEditableTextStyle();
     bool styleExplicit_ = false;
     bool canRevert_ = false;
+    // 다음 초점 잃음이 Esc로 그만둔 것인지다(EndEditing).
+    bool endingEdit_ = false;
     bool keepPointerSelection_ = false;
     usize pointerAnchor_ = 0;
     Platform platform_;

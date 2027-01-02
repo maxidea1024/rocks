@@ -37,6 +37,8 @@ public:
         SharedPtr<TextLabel> description{};
         MenuCheckKind check = MenuCheckKind::None;
         Delegate<bool()> isChecked{};
+        // 일부만 켜졌는지다(MenuAction::isUndetermined).
+        Delegate<bool()> isUndetermined{};
         Delegate<bool()> canExecute{};
         Delegate<void()> execute{};
         // 있으면 하위 메뉴 항목이다(그 메뉴를 만드는 factory).
@@ -62,6 +64,8 @@ public:
 
     bool HasSubMenu() const noexcept;
     bool IsChecked() const noexcept;
+    // 일부만 켜진 체크 항목인지다(켜졌으면 거짓).
+    bool IsUndetermined() const noexcept;
     MenuCheckKind CheckKind() const noexcept;
     StringView LabelText() const noexcept;
     // 아이콘 위 겹침 그림과 그 색이다(Args::overlayIcon — 없으면 빈 키).
@@ -124,6 +128,7 @@ private:
     MenuCheckKind check_ = MenuCheckKind::None;
     Vec2 checkColumn_{};
     Delegate<bool()> isChecked_;
+    Delegate<bool()> isUndetermined_;
     bool keepsMenuOpen_ = false;
     bool isDimmed_ = false;
     Delegate<void()> execute_;

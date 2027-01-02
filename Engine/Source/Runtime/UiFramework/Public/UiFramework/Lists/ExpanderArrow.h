@@ -41,6 +41,7 @@ public:
     void SetBaseIndentLevel(uint32 level) noexcept;
     void SetDrawWires(bool enabled) noexcept;
     bool DrawsWires() const noexcept;
+    bool IsArrowHovered() const noexcept;
     // 화살표 왼쪽 x(로컬 — 들여쓰기)다.
     float ArrowOffset() const noexcept;
 
@@ -48,7 +49,6 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
 
 protected:
@@ -56,13 +56,17 @@ protected:
 
 private:
     Result<void> PaintWires(PaintList& list, int32 layer) const noexcept;
+    // 창 좌표 position이 화살표 칸 안인지다(들여쓰기 자리와 자식 없는 항목은 거짓).
+    bool IsOverArrow(Vec2 position) const noexcept;
+    void SetArrowHovered(bool hovered) noexcept;
 
     TableItem item_{};
     float indent_ = DefaultMetricValue(ExpanderArrowIndentMetric);
     bool indentExplicit_ = false;
     uint32 baseLevel_ = 0;
     bool wires_ = false;
-    bool hovered_ = false;
+    // 포인터가 화살표 칸 위인지다(들여쓰기 자리에서는 밝아지지 않는다 — UE 화살표 단추의 hover).
+    bool arrowHovered_ = false;
     // 화살표에서 시작한 누름이다 — 그 올림도 처리한다(UE 버튼이 누름·올림을 함께 먹는다).
     bool pressed_ = false;
 };

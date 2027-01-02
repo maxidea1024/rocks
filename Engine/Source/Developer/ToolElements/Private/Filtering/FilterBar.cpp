@@ -86,6 +86,13 @@ FilterBar::FilterBar(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcep
       chipPadding_(DefaultMetricValue(FilterBarChipPaddingMetric)) {
 }
 
+FilterBar::~FilterBar() noexcept {
+    // 단추는 다른 부모가 쥐고 더 오래 살 수 있다. 메뉴 함수가 이 막대를 가리키므로 끊는다.
+    if (isAddButtonDetached_ && addButton_) {
+        addButton_->DisconnectMenu();
+    }
+}
+
 Result<void> FilterBar::Construct(Args&& args) noexcept {
     if (row_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
@@ -129,6 +136,7 @@ Result<void> FilterBar::Construct(Args&& args) noexcept {
 
     row_ = row.Value();
     addButton_ = add.Value();
+    isAddButtonDetached_ = args.detachAddButton;
     chipMenu_ = menu.Value();
     // 추가 단추는 깔때기 아이콘 콤보다(UE MakeAddFilterButton — SimpleComboButtonWithIcon·툴팁).
     auto built = add.Value()->Initialize(
@@ -153,7 +161,7 @@ Result<void> FilterBar::Construct(Args&& args) noexcept {
         built = row_->SetPreferredExtent(FilterBarFirstMeasureExtent);
     }
 
-    if (built) {
+    if (built && !isAddButtonDetached_) {
         built = row_->TryAddChild(addButton_);
     }
 
@@ -485,6 +493,10 @@ bool FilterBar::IsAdded(usize index) const noexcept {
 
 bool FilterBar::IsEnabled(usize index) const noexcept {
     return index < entries_.Size() && entries_[index].chip && entries_[index].enabled;
+}
+
+SharedPtr<MenuAnchor> FilterBar::DetachedAddButton() const noexcept {
+    return isAddButtonDetached_ ? addButton_ : SharedPtr<MenuAnchor>();
 }
 
 MenuAnchor* FilterBar::AddButton() const noexcept {

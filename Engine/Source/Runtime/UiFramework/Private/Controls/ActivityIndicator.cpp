@@ -124,6 +124,19 @@ Result<void> ActivityIndicator::TryAddChild(const SharedPtr<Element>&) noexcept 
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+Result<void> ActivityIndicator::SetColor(ColorRef color) noexcept {
+    if (!color.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!(color_ == color)) {
+        color_ = color;
+        InvalidatePaint();
+    }
+
+    return Result<void>::Success();
+}
+
 Vec2 ActivityIndicator::ComputeDesiredSize(float) const noexcept {
     return circular_ ? Vec2{2 * radius_, 2 * radius_}
                      : Vec2{brush_.imageSize.x * count_, brush_.imageSize.y};
@@ -137,6 +150,7 @@ Result<void> ActivityIndicator::OnPaint(PaintList& list, int32 layer) const noex
 
     const double elapsed = Elapsed(animating_ ? list.GetFrameTime().current : origin_);
     const Vec2 desired = brush_.imageSize;
+    const LinearColor color = color_.Resolve(list.Theme(), list.ColorContext());
     for (uint32 i = 0; i < count_; ++i) {
         float scaleX = 1, scaleY = 1, alpha = 1;
         Vec2 center{};
@@ -165,7 +179,7 @@ Result<void> ActivityIndicator::OnPaint(PaintList& list, int32 layer) const noex
                                           center.x - desired.x * scaleX * 0.5f,
                                           center.y - desired.y * scaleY * 0.5f};
         auto result = list.TryAddBrush(area.MakeChild(desired, transform, {}, {}), brush_,
-                                       {1, 1, 1, alpha}, layer);
+                                       {color.r, color.g, color.b, color.a * alpha}, layer);
         if (!result) {
             return result;
         }

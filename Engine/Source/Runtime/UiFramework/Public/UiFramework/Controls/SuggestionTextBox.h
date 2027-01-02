@@ -2,8 +2,11 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -21,7 +24,7 @@ inline constexpr float SuggestionListMaxHeight = 250;
 
 // 제안 상자다(Docs/Design/UiToolkit 31.7절 — UE SSuggestionTextBox 199–419행): 편집 상자 + 아래
 // 제안 팝업(초점은 상자에 남는다). 글자가 바뀌면 onShowingSuggestions로 목록을 채우고(비면 닫는다 —
-// 빈 글자는 콜백 없이 닫는다), 입력과 같은 앞부분을 강조한다. 팝업이 열려 있으면 ↑·↓가 고름을
+// 빈 글자는 콜백 없이 닫는다), 입력과 같은 자리를 모두 강조한다. 팝업이 열려 있으면 ↑·↓가 고름을
 // 옮기며 상자 글자를 그 제안으로 바꾸고 끝 다음은 원문을 되살린다(Rocks 개선 — UE는 목록 고름만
 // 지운다). Tab은 고른 제안으로 확정하고 없으면 첫 제안을 고르기만 한다. Enter는
 // commitOnSuggestionSelected이고 고른 제안이 있으면 그것으로, 아니면 지금 글자로 확정한다. Escape는
@@ -39,6 +42,7 @@ public:
     using SuggestionFactory = Delegate<void(StringView, Array<String>&)>;
     using HistoryFactory = Delegate<void(Array<String>&)>;
     using CommitHandler = Delegate<void(StringView, TextCommitReason)>;
+    using SuggestionToolTip = Delegate<Text(StringView)>;
     struct Args {
         StringView text{};
         // 0이면 NormalFontSize다.
@@ -51,6 +55,15 @@ public:
         bool revertTextOnEscape = false;
         // 제안 팝업 자리다(UE SuggestionListPlacement — 창 아래쪽 입력 줄은 Above).
         MenuPlacement listPlacement = MenuPlacement::Below;
+        // 제안 행의 글꼴이다. 비우면 fontSize의 기본 글꼴이다(콘솔은 Mono 9).
+        Optional<FontStyle> listFont{};
+        // 0보다 크면 목록 높이가 제안 수와 상관없이 이 값이다 — 치는 동안 목록이 커졌다 작아졌다
+        // 하지 않는다(콘솔은 250). 0이면 내용 높이를 따르고 SuggestionListMaxHeight를 넘지 않는다.
+        float listHeight = 0;
+        // 목록의 최소 폭이다(콘솔은 300).
+        float listMinWidth = 0;
+        // 제안 하나의 설명이다. 행 툴팁으로 보인다. 빈 Text를 돌려주면 그 행에는 툴팁이 없다.
+        SuggestionToolTip toolTipFor{};
         // 이 상자의 키 처리보다 먼저 키 사건(누름·뗌·글자)을 본다. 참이면 그 사건을 삼킨다(UE
         // SConsoleInputBox OnKeyCharHandler — 콘솔 키 `~`가 글자로 들어가지 않게 한다). 조합 중의
         // 키는 IME 몫이라 보이지 않는다.
@@ -66,7 +79,8 @@ public:
                       Platform platform) noexcept;
     ~SuggestionTextBox() noexcept override;
 
-    // 한 번만 부른다(AlreadyExists). 실패는 EditableTextBox 초기화와 같다.
+    // 한 번만 부른다(AlreadyExists). 실패는 EditableTextBox 초기화와 같다. 목록 크기가 음수거나
+    // 유한하지 않으면 InvalidArgument다.
     Result<void> Initialize(Args&& args) noexcept;
     // 프로그램 변경이다(알리지 않고 팝업을 닫는다).
     Result<void> SetText(StringView text) noexcept;
@@ -109,10 +123,14 @@ private:
     String original_;
     int32 selected_ = -1;
     float fontSize_ = 0;
+    FontStyle listFont_{};
+    float listHeight_ = 0;
+    float listMinWidth_ = 0;
     bool commitOnSelect_ = false;
     bool revertOnEscape_ = false;
     bool ignoreChanges_ = false;
     Delegate<bool(const KeyEvent&)> onKeyPreview_;
+    SuggestionToolTip toolTipFor_;
     SuggestionFactory onShowingSuggestions_;
     HistoryFactory onShowingHistory_;
     Delegate<void(StringView)> onTextChanged_;

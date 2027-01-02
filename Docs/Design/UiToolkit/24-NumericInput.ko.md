@@ -61,7 +61,7 @@
   - 끌기 중 Esc는 끌기 전 값으로 되돌리고 capture·커서 잠금을 푼다(UE `OnKeyDown` Escape — `Application::ReleasePointerCaptures`). 포인터 취소와 capture 잃음(창 초점 잃음)도 같은 되돌림으로 committed(Spin)·`OnEndSliderMovement` 짝을 맞춘다(UE는 capture 잃음 때 알리지 않는다 — 끌기 시작만 받은 구독자가 끝을 받게 한 Rocks 보강).
   - 끄는 중 바깥에서 같은 값을 다시 주면(`SetValue` — 바인딩 되돌림) 누적값을 지우지 않는다(UE `CachedExternalValue` 비교).
   - 실효 범위(비운 값 끝은 형식 범위, 비운 슬라이더 끝은 값 범위)가 뒤집히는 설정(값 범위·슬라이더 범위·형식)은 `InvalidArgument`다(자르기 최소 > 최대 방지).
-  - 커서 모양: 끌기 꺼짐 기본, 끄는 중 없음, 평소 좌우 크기 조절(UE `OnCursorQuery`).
+  - 커서 모양: 끌기 꺼짐 기본, 끄는 중 없음, 평소 좌우 크기 조절(UE `OnCursorQuery`). 글자를 고치는 동안에도 글자 둘레는 좌우 크기 조절이다.
   - 펜·터치는 같은 끌기다(커서 잠금 없이 위치 차이 — Rocks 보강, UE는 마우스만 이동량을 쓴다).
 - **키**(UE `OnKeyDown`): 위·오른쪽 = +Delta(없으면 기본 단계 × 배수), 아래·왼쪽 = −, 확정(`ArrowKey` — 슬라이더 범위로 자르고 Delta에 맞춤) 뒤 표시 모드. 글자 모드에서는 위·아래를 키 미리보기(`OnPreviewKeyChord`)로 편집기보다 먼저 받는다(Rocks 한 줄 편집기는 위·아래를 navigation 응답으로 바꿔 라우팅을 멈춘다 — UE는 처리되지 않은 키가 `SSpinBox`로 올라온다. 좌우는 caret 이동이라 편집기에 둔다). 글자 모드였으면 편집기가 쥔 초점을 스핀 상자로 되돌리고(다시 글자 모드로 들어가지 않는다), 그 뒤 편집기가 늦게 내는 확정은 버린다(반올림된 표시 글자를 다시 확정하지 않는다). Enter는 글자 모드. 초점이 Navigation·직접 지정으로 오면 글자 모드(UE `OnFocusReceived`).
 - **휠**(UE `OnMouseWheel`): 켜져 있고 끄는 중이 아니며 글자 모드 초점일 때만. 단계는 `WheelStep` 또는 기본 단계(실수이고 범위 ≤ 10이면 0.1) × 배수.
@@ -73,7 +73,7 @@
 
 ### 24.6 숫자 입력 칸(`NumericEntryBox` — UE `SNumericEntryBox`)
 
-- **구조**(UE `Construct` 255–440행): Element 파생, 자식은 [토글 체크 상자] [바깥 레이블] [칸]이고 칸은 스핀 상자(`AllowSpin`)와 편집 텍스트 상자(늘 만든다)가 겹치며, 안쪽 레이블이 그 위에 놓인다. `Initialize(글자 크기, allowSpin)`로 만든다(`AllowSpin` 기본 끔 — UE).
+- **구조**(UE `Construct` 255–440행): Element 파생, 자식은 [바깥 레이블] [토글 체크 상자] [칸] 차례이고 칸은 스핀 상자(`AllowSpin`)와 편집 텍스트 상자(늘 만든다)가 겹치며, 안쪽 레이블이 그 위에 놓인다. `Initialize(글자 크기, allowSpin)`로 만든다(`AllowSpin` 기본 끔 — UE).
 - **값**은 Optional이다. 있고 스핀이면 스핀이 보이고 상자는 접힌다. 없거나 스핀이 아니면 상자가 보인다. 미정이면 상자 글자는 미정 문자열(기본 "---", UE `DefaultUndeterminedString`)이다(UE `Tick`·`OnGetValueForTextBox`). 상자가 초점을 가진 동안에는 글자를 바꾸지 않는다(치는 중).
 - **상자 경로**(UE `OnTextChanged`·`OnTextCommitted`·`SendChangesFromText`): 글자가 바뀌면 읽히는 값으로 `OnValueChanged`, 확정이면 `OnValueCommitted`(Enter·FocusLost). 미정이고 `OnUndeterminedValueCommitted`가 있으면 그것을 부른다(글자 그대로). 그 delegate는 처리했는지를 돌려주고, 거짓이면 읽어 값으로 확정한다(Widget 층은 구독이 없을 때 거짓 — 24.8절). 치는 동안은 따로인 `OnUndeterminedValueChanged`(글자 그대로, 처리했는지를 돌려줌)로 판단한다 — 묶이지 않았거나 거짓이면 미정이어도 `OnValueChanged`를 낸다(UE `OnTextChanged`는 확정용이 아니라 변경용 delegate로 판단한다). 읽기는 24.4절 `ParseNumberWithUnit`이고 값 범위로 자른다. 상자는 "NormalEditableTextBox" 스타일 편집 텍스트 상자다(UE는 `SEditableText` + 상자 스타일 `SBorder` — Rocks `EditableTextBox`가 같다).
 - **확정 때 비운 값.** 스핀 칸은 확정을 알린 뒤 바뀐 값을 한 번 더 알린다(UE `CommitValue`와 같은 순서). 확정을 받은 쪽이 `SetValue({})`로 값을 비웠으면 뒤의 알림이 그 값을 되살리지 않는다. UE는 값을 묻는 속성이라 이 상태가 없다.

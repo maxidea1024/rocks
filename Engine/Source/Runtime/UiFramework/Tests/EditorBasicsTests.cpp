@@ -689,6 +689,15 @@ TEST(UiFramework_ExpanderArrowTogglesTree) {
     CHECK(nested->ArrowOffset() == ExpanderDefaultIndent);
     CHECK(nested->ComputeDesiredSize(1).x == ExpanderDefaultIndent + ExpanderArrowSize);
     const Vec2 at = ArrowPoint(*nested);
+    // 들여쓰기 자리에서는 밝아지지 않고 화살표 칸 위에서만 밝아진다.
+    const Vec2 indent = nested->GetGeometry().render.Apply(
+        {nested->ArrowOffset() * 0.5f, nested->GetGeometry().size.y * 0.5f});
+    REQUIRE(bench.Pointer(PointerEventType::Move, indent));
+    CHECK(!nested->IsArrowHovered());
+    REQUIRE(bench.Pointer(PointerEventType::Move, at));
+    CHECK(nested->IsArrowHovered());
+    REQUIRE(bench.Pointer(PointerEventType::Move, indent));
+    CHECK(!nested->IsArrowHovered());
     REQUIRE(bench.Pointer(PointerEventType::Down, at));
     REQUIRE(bench.Pointer(PointerEventType::Up, at));
     CHECK(!tree.Value()->IsExpanded(12) && tree.Value()->IsExpanded(1));
@@ -1386,6 +1395,67 @@ TEST(UiFramework_SuggestionTextBoxKeyboard) {
     // Enter는 지금 글자로 한 번 확정하고 닫는다.
     REQUIRE(PressKey(bench, input::Key::Enter));
     CHECK(commits == 2 && committed.View() == "last" && !box.Value()->IsShowingSuggestions());
+}
+
+// 콘솔 꼴 목록: 높이와 최소 폭이 정한 값이고, 친 글자와 같은 자리를 모두 강조하며, 행마다 설명이
+// 툴팁으로 달린다.
+TEST(UiFramework_SuggestionTextBoxShowsAConsoleStyleList) {
+    constexpr float ListHeight = 40;
+    constexpr float ListWidth = 70;
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto box = SharedPtr<SuggestionTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                     Platform{});
+    REQUIRE(bench.shaper && box);
+    CHECK(box.Value()->Initialize({.listHeight = -1}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(box.Value()->Initialize(
+        {.fontSize = TestFontSize,
+         .listFont = FontStyle{.typeface = Typeface::Mono, .size = TestFontSize},
+         .listHeight = ListHeight,
+         .listMinWidth = ListWidth,
+         .toolTipFor = SuggestionTextBox::SuggestionToolTip::CreateLambda(
+             [](StringView name) noexcept {
+                 return name == "banana" ? Text::FromValue("A yellow fruit") : Text();
+             }),
+         .onShowingSuggestions = SuggestionTextBox::SuggestionFactory::CreateLambda(
+             [&bench](StringView, Array<String>& out) noexcept {
+                 const StringView words[] = {"banana", "apple"};
+                 for (StringView word : words) {
+                     String copy(bench.allocator);
+                     if (copy.TryAssign(word)) {
+                         (void)out.TryPushBack(Move(copy));
+                     }
+                 }
+             })}));
+    REQUIRE(bench.Make(box.Value()));
+    REQUIRE(bench.app.SetFocus(0, *box.Value()->Box()));
+    REQUIRE(TypeText(bench, "A"));
+    REQUIRE(bench.Frame() && box.Value()->SuggestionRow(0) != nullptr);
+    Element* const row = box.Value()->SuggestionRow(0);
+    const SizeBox* list = nullptr;
+    for (const Element* at = row; at != nullptr && list == nullptr; at = at->Parent()) {
+        list = ElementCast<SizeBox>(at);
+    }
+
+    REQUIRE(list != nullptr);
+    CHECK(list->GetDesiredSize().y == ListHeight && list->GetDesiredSize().x >= ListWidth);
+    String tip(bench.allocator);
+    REQUIRE(row->GetToolTipText(tip));
+    CHECK(tip.View() == "A yellow fruit" && row->HasToolTip());
+    CHECK(!box.Value()->SuggestionRow(1)->HasToolTip());
+
+    const TextLabel* label = nullptr;
+    for (const Element* at = row; at != nullptr && label == nullptr;) {
+        at = at->ChildCount() > 0 ? at->ChildAt(0) : nullptr;
+        label = ElementCast<TextLabel>(at);
+    }
+
+    REQUIRE(label != nullptr);
+    const Span<const LabelDecoration> marks = label->Decorations();
+    REQUIRE(marks.Size() == 6);
+    for (usize at = 0; at < marks.Size(); ++at) {
+        CHECK(marks[at].highlight.HasValue() == (at % 2 == 1));
+    }
 }
 
 namespace {

@@ -128,7 +128,9 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     // 돋보기·X는 상자 왼쪽 끝 + 4이고, 글자는 아이콘 뒤에 상자 글자 여백만큼 떨어진다(26.6절 —
     // UE SSearchBox, 글자 시작 4 + 14 + 8).
     const float boxLeft = search.GetGeometry().render.Apply({}).x;
-    CHECK(clear.render.Apply({}).x - boxLeft == DefaultSearchBoxStyle().imagePadding.x);
+    // 지우기 단추는 그 여백까지 덮는다(UE ContentPadding(ImagePadding)).
+    CHECK(clear.render.Apply({}).x == boxLeft);
+    CHECK(clear.size.x == DefaultSearchBoxStyle().imagePadding.x + SearchBoxIconSize);
     CHECK(search.Box()->GetStyle().padding.x == DefaultSearchBoxStyle().imagePadding.x +
                                                     SearchBoxIconSize +
                                                     DefaultSearchBoxStyle().textBox.padding.x);
@@ -136,7 +138,8 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     const Vec2 at = clear.render.Apply(clear.size * 0.5f);
     (void)app.RoutePointer({.type = PointerEventType::Down, .position = at});
     (void)app.RoutePointer({.type = PointerEventType::Up, .position = at});
-    CHECK(changes == 3 && lastChange.View().IsEmpty() && commits == 1);
+    // 단추가 초점을 받아 상자가 먼저 확정한다(UE IsFocusable(true)).
+    CHECK(changes == 3 && lastChange.View().IsEmpty() && commits == 2);
     CHECK(search.GetText().IsEmpty());
     CHECK(app.GetFocus(0).Get() == &search.Box()->Editor());
     // 앱이 글을 넣으면 늦춘 알림은 버린다(지운 글이 뒤늦게 되살아나지 않는다).
@@ -164,10 +167,22 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     CHECK(nextX - previousX == DefaultSearchBoxStyle().imagePadding.x +
                                    2 * SearchResultButtonPadding + SearchBoxIconSize);
     CHECK(clearX - nextX ==
-          SearchBoxIconSize + SearchResultButtonPadding + DefaultSearchBoxStyle().imagePadding.x);
+          SearchBoxIconSize + SearchResultButtonPadding);
     CHECK(search.Box()->GetStyle().padding.x ==
-          clearX - boxLeft + SearchBoxIconSize + DefaultSearchBoxStyle().textBox.padding.x);
-    CHECK(search.Box()->GetStyle().padding.z == DefaultSearchBoxStyle().textBox.padding.z);
+          clearX - boxLeft + DefaultSearchBoxStyle().imagePadding.x + SearchBoxIconSize +
+              DefaultSearchBoxStyle().textBox.padding.x);
+    CHECK(search.Box()->GetStyle().padding.z ==
+          DefaultSearchBoxStyle().textBox.padding.z + SearchBoxTrailingSpace);
+    // 찾는 중 표시는 맨 앞에 서고 나머지를 그 폭만큼 민다. 끄면 제자리다.
+    const float textStart = search.Box()->GetStyle().padding.x;
+    search.SetSearching(true);
+    frame(0);
+    CHECK(search.IsSearching());
+    CHECK(search.Box()->GetStyle().padding.x ==
+          textStart + 2 * SearchBoxBusyRadius + SearchBoxBusyTrailingSpace);
+    search.SetSearching(false);
+    frame(0);
+    CHECK(!search.IsSearching() && search.Box()->GetStyle().padding.x == textStart);
     const Geometry& next = search.ResultButton(true)->GetGeometry();
     const Vec2 nextAt = next.render.Apply(next.size * 0.5f);
     (void)app.RoutePointer({.type = PointerEventType::Down, .position = nextAt});

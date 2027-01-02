@@ -45,11 +45,16 @@ public:
         Span<const FilterBarItem> filters{};
         // 0이면 NormalFontSize다.
         float fontSize = 0;
+        // 참이면 추가 단추를 칩 줄에 넣지 않는다. 호출자가 DetachedAddButton을 다른 자리(보통 검색
+        // 상자 왼쪽)에 놓는다. 칩이 하나도 없으면 막대의 높이는 0이다.
+        bool detachAddButton = false;
         // 칩 집합·켬이 바뀐 직후 동기로 부른다. 콜백 안에서 막대를 바꿔도 된다(다시 알린다).
         Delegate<void()> onChanged{};
     };
 
     FilterBar(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
+    // 줄 밖에 놓인 추가 단추의 메뉴를 닫고 막대와 끊는다.
+    ~FilterBar() noexcept override;
 
     // 단추·메뉴 자리를 만든다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 음수·비유한이면
     // InvalidArgument, shaper가 없으면 NotReady다.
@@ -72,6 +77,16 @@ public:
     bool HasAnyFilters() const noexcept;
     bool IsAdded(usize index) const noexcept;
     bool IsEnabled(usize index) const noexcept;
+    // detachAddButton으로 만든 막대의 추가 단추다(UE MakeAddFilterButton). 줄에 넣은 막대와
+    // Construct 전에는 null이다. 막대가 먼저 사라지면 단추는 눌러도 메뉴를 열지 않는다.
+    //
+    // 사용 예(검색 줄 맨 앞에 단추, 그 아래 줄에 칩):
+    //   (void)bar->Construct({.filters = items, .detachAddButton = true});
+    //   (void)searchRow->TryAddSlot(bar->DetachedAddButton(), {});
+    //   (void)searchRow->TryAddSlot(searchBox, {.before = 2});
+    //   (void)column->TryAddSlot(searchRow, {});
+    //   (void)column->TryAddSlot(bar, {});
+    SharedPtr<MenuAnchor> DetachedAddButton() const noexcept;
     // 시험·자동화: 추가 단추, 칩(없으면 nullptr), 칩 문맥 메뉴 자리.
     MenuAnchor* AddButton() const noexcept;
     Button* Chip(usize index) const noexcept;
@@ -118,6 +133,7 @@ private:
     Delegate<void()> changed_;
     SharedPtr<WrapStack> row_;
     SharedPtr<MenuAnchor> addButton_;
+    bool isAddButtonDetached_ = false;
     SharedPtr<MenuAnchor> chipMenu_;
     // 문맥 메뉴가 가리키는 칩 번호다.
     usize menuChip_ = 0;

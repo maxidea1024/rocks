@@ -37,6 +37,7 @@ void ExpanderArrow::Bind(const TableItem& item) noexcept {
     // 다른 항목에 다시 묶이면 앞 누름은 잊는다.
     if (item.key != item_.key) {
         pressed_ = false;
+        arrowHovered_ = false;
     }
 
     item_ = item;
@@ -161,7 +162,7 @@ Result<void> ExpanderArrow::OnPaint(PaintList& list, int32 layer) const noexcept
     // TreeArrow 그림(Foreground·올림 ForegroundHover)에 SubduedForeground를 곱한다(UE 52행).
     const ThemeColors& theme = list.Theme();
     const LinearColor base =
-        theme.Get(hovered_ ? ThemeSlot::ForegroundHover : ThemeSlot::Foreground);
+        theme.Get(arrowHovered_ ? ThemeSlot::ForegroundHover : ThemeSlot::Foreground);
     const LinearColor subdued =
         ColorRef(ColorSource::SubduedForeground).Resolve(theme, list.ColorContext());
     Brush arrow = SolidBrush();
@@ -174,27 +175,41 @@ Result<void> ExpanderArrow::OnPaint(PaintList& list, int32 layer) const noexcept
                             arrow, base * subdued, layer);
 }
 
+bool ExpanderArrow::IsOverArrow(Vec2 position) const noexcept {
+    AffineTransform2D inverse;
+    if (!item_.hasChildren || !GetGeometry().render.TryInverse(inverse)) {
+        return false;
+    }
+
+    const float x = inverse.Apply(position).x - ArrowOffset();
+    return x >= 0 && x < ExpanderArrowSize;
+}
+
+void ExpanderArrow::SetArrowHovered(bool hovered) noexcept {
+    if (arrowHovered_ != hovered) {
+        arrowHovered_ = hovered;
+        InvalidatePaint();
+    }
+}
+
+bool ExpanderArrow::IsArrowHovered() const noexcept {
+    return arrowHovered_;
+}
+
 PointerReply ExpanderArrow::OnPointerEvent(const PointerEvent& event) noexcept {
+    if (event.type == PointerEventType::Move) {
+        SetArrowHovered(IsOverArrow(event.position));
+    }
+
     if (event.type == PointerEventType::Up && pressed_ &&
         event.button == input::MouseButton::Left) {
         pressed_ = false;
         return {.handled = true};
     }
 
-    if (event.type != PointerEventType::Down || event.button != input::MouseButton::Left ||
-        !item_.hasChildren) {
-        return Element::OnPointerEvent(event);
-    }
-
     // 화살표 칸 안의 누름만이다(들여쓰기 자리는 행 누름으로 넘긴다).
-    AffineTransform2D inverse;
-    if (!GetGeometry().render.TryInverse(inverse)) {
-        return Element::OnPointerEvent(event);
-    }
-
-    const Vec2 local = inverse.Apply(event.position);
-    const float left = ArrowOffset();
-    if (local.x < left || local.x >= left + ExpanderArrowSize) {
+    if (event.type != PointerEventType::Down || event.button != input::MouseButton::Left ||
+        !IsOverArrow(event.position)) {
         return Element::OnPointerEvent(event);
     }
 
@@ -227,16 +242,9 @@ void ExpanderArrow::OnPointerCaptureLost(PointerSource source, uint32 user,
     pressed_ = false;
 }
 
-void ExpanderArrow::OnMouseEnter(uint32 user) noexcept {
-    Element::OnMouseEnter(user);
-    hovered_ = true;
-    InvalidatePaint();
-}
-
 void ExpanderArrow::OnMouseLeave(uint32 user) noexcept {
     Element::OnMouseLeave(user);
-    hovered_ = false;
-    InvalidatePaint();
+    SetArrowHovered(false);
 }
 
 } // namespace rocks::ui

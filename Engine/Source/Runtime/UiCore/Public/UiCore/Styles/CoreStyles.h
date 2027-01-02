@@ -213,6 +213,9 @@ ROCKS_UICORE_API const HeaderRowStyle& DefaultHeaderRowStyle() noexcept;
 // 열 경계 판정 두께다(경계 1보다 넓게 — 끌기 쉬움, UE 분할 막대 기본 판정 5).
 inline constexpr float HeaderColumnHitSize = 5.0f;
 inline constexpr float HeaderColumnBoundarySize = 1.0f;
+// 머리 칸 글자의 좌우 여백이다 — 경계를 끄는 띠가 글자를 덮지 않게 띠 폭에서 정한다(UE
+// SHeaderRow::RegenerateWidgets의 (SplitterHandleDetectionSize + 2) / 2).
+inline constexpr float HeaderCellPadding = (HeaderColumnHitSize + 2.0f) * 0.5f;
 // 패널 사이 분할 막대다(UE "SplitterPanel" — 보통 Panel·올림 (96, 96, 96)).
 inline constexpr uint8 SplitterPanelHighlightByte = 96;
 ROCKS_UICORE_API const SplitterStyle& DefaultSplitterPanelStyle() noexcept;

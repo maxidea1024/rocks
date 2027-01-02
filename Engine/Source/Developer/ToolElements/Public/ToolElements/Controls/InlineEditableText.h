@@ -120,6 +120,7 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
 private:
+    KeyReply CancelByEscape() noexcept;
     bool IsSelectedNow() const noexcept;
     bool HasFocus(uint32 user) const noexcept;
     bool IsTextAllowed(StringView text, Text& error) const noexcept;

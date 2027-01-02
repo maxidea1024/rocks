@@ -286,7 +286,8 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(core.Find<CheckBoxStyle>("Checkbox")->background.cornerRadii == Radii(3.5f));
     CHECK(core.Find<CheckBoxStyle>("Checkbox")->padding == Vec4(3, 0, 0, 0));
     CHECK(core.Find<CheckBoxStyle>("TransparentCheckBox")->padding == Vec4(3, 0, 0, 0));
-    CHECK(core.Find<HeaderRowStyle>("TableView.Header")->contentPadding == 5.0f);
+    // 머리 칸 여백은 테마 간격이 아니라 경계 띠 폭에서 나온다.
+    CHECK(core.Find<HeaderRowStyle>("TableView.Header")->contentPadding == HeaderCellPadding);
     CHECK(core.Find<HeaderRowStyle>("TableView.Header")->sortIconGap == 5.0f);
     CHECK(core.Find<CheckBoxStyle>("ToggleButtonCheckbox")->padding == Vec4(20, 3, 20, 3));
     CHECK(core.Find<CheckBoxStyle>("RadioButton")->padding == Radii(5));

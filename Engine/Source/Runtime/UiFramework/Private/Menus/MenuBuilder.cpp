@@ -112,6 +112,7 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
                                          .description = Move(description),
                                          .check = action.check,
                                          .isChecked = Move(action.isChecked),
+                                         .isUndetermined = Move(action.isUndetermined),
                                          .canExecute = Move(action.canExecute),
                                          .execute = Move(action.execute),
                                          .subMenu = Move(subMenu),

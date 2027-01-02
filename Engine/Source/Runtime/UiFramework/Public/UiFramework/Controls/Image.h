@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/SharedPtr.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/Element.h>
 #include <UiCore/UiAssetKey.h>
 #include <UiFramework/Assets/UiAssetResolver.h>
@@ -21,6 +22,17 @@ public:
     Result<void> SetBrush(const Brush& brush) noexcept;
     const Brush& GetBrush() const noexcept {
         return brush_;
+    }
+
+    // brush 색에 곱하는 색이다(UE SImage ColorAndOpacity). 기본은 흰색이라 brush 색 그대로다.
+    // Foreground를 주면 담은 요소의 전경색을 따른다 — 단추 안 아이콘이 올림·눌림에 밝아지게 할 때
+    // 쓴다. 유효하지 않은 색이면 InvalidArgument이고 앞 색이 남는다.
+    //
+    // 사용 예(단추 아이콘):
+    //   (void)image->SetColor(ColorRef{ColorSource::Foreground});
+    Result<void> SetColor(ColorRef color) noexcept;
+    ColorRef GetColor() const noexcept {
+        return color_;
     }
 
     // 동적 머티리얼을 넣는다(41.12절 7항): brush의 material을 그 id로 바꾸고 소유를 함께 쥔다.
@@ -109,6 +121,7 @@ private:
     bool ResolveBrush(Brush& out) const noexcept;
 
     Brush brush_;
+    ColorRef color_{};
     UiAssetKey assetKey_;
     // 그리는 에셋 lease다(키를 바꾼 동안에는 앞 키).
     UiAssetLease shownLease_;

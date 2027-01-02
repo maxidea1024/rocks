@@ -15,6 +15,7 @@
 
 - **`EditableText`**: 글자 편집만 맡는다. 글자·선택·caret·IME 조합·이력·힌트·클립보드·비밀번호·읽기 전용. 바탕이 없다. 생성자에서 `boxed`를 뺀다(하위호환 없이 바꾼다).
   - `Escape`가 되돌릴 글(`SetRevertTextOnEscape`)은 초점을 받을 때의 글이고, `Enter`로 확정하면 그 글로 바뀐다. 확정 콜백보다 먼저 바뀌므로, 확정을 받지 않고 친 글을 남기는 쪽은 콜백 안에서 `SetRevertText`로 되돌릴 글을 정한다. 글이 밖에서 바뀌었을 때도 쓴다.
+  - `Escape`는 한 번에 하나만 한다(2027-01-03, UE `SEditableTextBox::OnKeyDown`): 고른 글자가 있으면 선택을 풀고, 아니면 되돌릴 글로 돌리고, 둘 다 없으면 상자가 초점을 편집기에서 거둬 `Cleared`로 확정한다. 그다음 `Escape`는 부모(대화 상자, 패널)로 간다. `Cleared`는 편집을 끝냈다는 알림이므로 값을 적용하는 쪽은 `Enter`와 `FocusLost`만 받는다. 이름 편집(`InlineEditableText`)은 `Escape` 한 번에 취소한다.
   - 한 줄 편집기는 받은 높이가 글줄보다 크면 글, 힌트, caret, 선택을 함께 세로 가운데에 놓는다(UE는 `SEditableTextBox`가 안쪽 상자를 세로 가운데에 놓는다, SEditableTextBox.cpp 57–59행). 높이가 모자라면 위에서 시작한다. 여러 줄은 늘 위에서 시작한다.
 - **`EditableTextBox`**(새 Element, UiFramework `Controls/EditableTextBox`): `EditableText` 하나를 담는 상자다.
   - 상태(보통·hover·초점·읽기 전용)마다 바탕 brush·전경색을 고르고 여백을 둔다(`EditableTextBoxStyle`).

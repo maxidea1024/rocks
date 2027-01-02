@@ -98,6 +98,13 @@ void HeaderColumnCell::SetSortMode(ColumnSortMode mode) noexcept {
     }
 }
 
+void HeaderColumnCell::SetSortPriority(ColumnSortPriority priority) noexcept {
+    if (sortPriority_ != priority) {
+        sortPriority_ = priority;
+        RefreshSortIcon();
+    }
+}
+
 void HeaderColumnCell::RefreshSortIcon() noexcept {
     if (!sortIcon_) {
         return;
@@ -110,10 +117,14 @@ void HeaderColumnCell::RefreshSortIcon() noexcept {
 
     Brush brush;
     brush.mode = BrushMode::Image;
-    brush.vectorImage = sortMode_ == ColumnSortMode::Ascending ? headerStyle_.sortAscending
-                                                               : headerStyle_.sortDescending;
+    const bool ascending = sortMode_ == ColumnSortMode::Ascending;
+    brush.vectorImage =
+        sortPriority_ == ColumnSortPriority::Secondary
+            ? (ascending ? headerStyle_.secondaryAscending : headerStyle_.secondaryDescending)
+            : (ascending ? headerStyle_.sortAscending : headerStyle_.sortDescending);
     brush.imageSize = {headerStyle_.sortIconSize, headerStyle_.sortIconSize};
     (void)sortIcon_->SetBrush(brush);
+    (void)sortIcon_->SetColor(ColorRef{ColorSource::Foreground});
     sortIcon_->SetVisibility(Visibility::HitTestInvisible);
 }
 

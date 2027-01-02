@@ -25,6 +25,9 @@ struct MenuAction {
     Delegate<void()> execute{};
     Delegate<bool()> canExecute{};
     Delegate<bool()> isChecked{};
+    // 여럿 가운데 일부만 켜졌는지다(UE ECheckBoxState::Undetermined). 참이면 Check 항목이 체크 대신
+    // 미정 표시(가로줄)를 그린다. 비우면 미정이 없다. isChecked가 참인 동안에는 묻지 않는다.
+    Delegate<bool()> isUndetermined{};
     MenuCheckKind check = MenuCheckKind::None;
     VectorImageKey icon{};
     Text toolTip{};

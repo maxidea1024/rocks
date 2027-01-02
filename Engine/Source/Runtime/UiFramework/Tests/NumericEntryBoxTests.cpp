@@ -341,6 +341,18 @@ TEST(UiFramework_NumericEntryBoxPlacesLabelsAndTogglesTheField) {
     CHECK(!toggled && !bench.entry->Spin()->IsEnabled() && !bench.entry->TextBox()->IsEnabled());
     REQUIRE(bench.entry->SetToggle(false, true));
     CHECK(!bench.entry->Toggle() && bench.entry->Spin()->IsEnabled());
+    // 바깥 레이블이 있으면 레이블, 토글, 칸 차례다.
+    auto outside = NumericEntryBox::MakeLabel(allocator, bench.shaper, Text::FromValue("X"),
+                                              EntryFontSize, ColorRef::FromTheme(ThemeSlot::White),
+                                              ColorRef::FromTheme(ThemeSlot::Primary));
+    REQUIRE(outside && bench.entry->SetLabel(outside.Value(), NumericLabelLocation::Outside));
+    REQUIRE(bench.entry->SetToggle(true, true));
+    REQUIRE(bench.Layout());
+    const auto leftOf = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({}).x;
+    };
+    CHECK(leftOf(*outside.Value()) < leftOf(*bench.entry->Toggle()));
+    CHECK(leftOf(*bench.entry->Toggle()) < leftOf(*bench.entry->Spin()));
     bench.app.Shutdown();
 }
 

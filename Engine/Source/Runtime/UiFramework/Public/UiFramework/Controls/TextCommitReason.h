@@ -6,7 +6,7 @@ namespace rocks::ui {
 
 // 편집 글자를 확정한 까닭이다(UE ETextCommit::OnEnter·OnUserMovedFocus·OnCleared —
 // Docs/Design/UiToolkit 21.2절). Cleared는 Esc 취소다(제자리 편집이 원래 글자로 알린다 — 26.8절,
-// 편집기 자체는 보내지 않는다).
+// 글자 상자는 Esc로 편집을 끝낼 때 지금 글자로 알린다). 값을 적용하지 않는 것이 관례다.
 enum class TextCommitReason : uint8 {
     Enter,
     FocusLost,

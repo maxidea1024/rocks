@@ -86,8 +86,17 @@ Result<void> InlineEditableText::Initialize(Args&& args) noexcept {
     label_->SetVisibility(Visibility::HitTestInvisible);
     box_->SetVisibility(Visibility::Collapsed);
     EditableText& editor = box_->Editor();
-    // Esc는 이 요소가 받아 취소한다(되돌림을 끄면 편집기가 처리하지 않고 올려 보낸다).
     editor.SetRevertTextOnEscape(false);
+    // 편집기가 선택을 풀거나 상자가 초점을 거두기 전에 받는다 — 이름은 Esc 한 번에 취소된다.
+    editor.SetOnKeyPreview(
+        Delegate<KeyReply(const KeyEvent&)>::CreateLambda([this](const KeyEvent& key) noexcept {
+            if (!editing_ || key.input.type != input::InputEventType::KeyDown ||
+                key.input.key != input::Key::Escape) {
+                return KeyReply::Unhandled();
+            }
+
+            return CancelByEscape();
+        }));
     editor.SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
         [this](StringView text) noexcept { Revalidate(text); }));
     editor.SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>::CreateLambda(
@@ -449,13 +458,17 @@ bool InlineEditableText::SupportsKeyboardFocus() const noexcept {
     return initialized_ && !isSelected_.IsBound();
 }
 
+KeyReply InlineEditableText::CancelByEscape() noexcept {
+    // 원래 글자로 되돌리고 알린다(UE OnCleared).
+    CancelEditMode();
+    committed_.ExecuteIfBound(text_.View(), TextCommitReason::Cleared);
+    return KeyReply::Handled();
+}
+
 KeyReply InlineEditableText::OnKeyEvent(const KeyEvent& key) noexcept {
     if (key.input.type == input::InputEventType::KeyDown) {
         if (editing_ && key.input.key == input::Key::Escape) {
-            // 원래 글자로 되돌리고 알린다(UE OnCleared — 편집기는 되돌림을 꺼 두어 올려 보낸다).
-            CancelEditMode();
-            committed_.ExecuteIfBound(text_.View(), TextCommitReason::Cleared);
-            return KeyReply::Handled();
+            return CancelByEscape();
         }
 
         if (!editing_ && key.input.key == input::Key::F2) {

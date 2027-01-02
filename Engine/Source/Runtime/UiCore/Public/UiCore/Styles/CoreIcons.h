@@ -28,6 +28,11 @@ inline constexpr VectorImageKey CursorGrab = VectorImageKey::FromPath("CoreWidge
 inline constexpr VectorImageKey SortUp = VectorImageKey::FromPath("CoreWidgets/TableView/SortUp");
 inline constexpr VectorImageKey SortDown =
     VectorImageKey::FromPath("CoreWidgets/TableView/SortDown");
+// 보조 정렬 열의 겹 화살표다(UE "sort-up-arrows"·"sort-down-arrows").
+inline constexpr VectorImageKey SortUpTwice =
+    VectorImageKey::FromPath("CoreWidgets/TableView/SortUpTwice");
+inline constexpr VectorImageKey SortDownTwice =
+    VectorImageKey::FromPath("CoreWidgets/TableView/SortDownTwice");
 inline constexpr VectorImageKey CaretRight = VectorImageKey::FromPath("Common/CaretRight");
 inline constexpr VectorImageKey CaretDown = VectorImageKey::FromPath("Common/CaretDown");
 inline constexpr VectorImageKey ChevronRight = VectorImageKey::FromPath("Common/ChevronRight");

@@ -277,6 +277,19 @@ bool Image::ResolveBrush(Brush& out) const noexcept {
     return false;
 }
 
+Result<void> Image::SetColor(ColorRef color) noexcept {
+    if (!color.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!(color_ == color)) {
+        color_ = color;
+        InvalidatePaint();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Image::TryAddChild(const SharedPtr<Element>&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
@@ -310,7 +323,8 @@ Result<void> Image::OnPaint(PaintList& list, int32 layer) const noexcept {
         resolved.material = NoUiMaterial;
     }
 
-    return list.TryAddBrush(GetGeometry(), resolved, LinearColor(1, 1, 1, 1), layer);
+    return list.TryAddBrush(GetGeometry(), resolved,
+                            color_.Resolve(list.Theme(), list.ColorContext()), layer);
 }
 
 AccessibleRole Image::GetAccessibleRole() const noexcept {

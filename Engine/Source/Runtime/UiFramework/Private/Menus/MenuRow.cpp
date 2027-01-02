@@ -66,6 +66,7 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
     check_ = args.check;
     checkColumn_ = CheckSize();
     isChecked_ = Move(args.isChecked);
+    isUndetermined_ = Move(args.isUndetermined);
     execute_ = Move(args.execute);
     keepsMenuOpen_ = args.keepsMenuOpen;
     isDimmed_ = args.isDimmed;
@@ -130,6 +131,10 @@ bool MenuRow::HasSubMenu() const noexcept {
 
 bool MenuRow::IsChecked() const noexcept {
     return isChecked_.IsBound() && isChecked_.Execute();
+}
+
+bool MenuRow::IsUndetermined() const noexcept {
+    return !IsChecked() && isUndetermined_.IsBound() && isUndetermined_.Execute();
 }
 
 MenuCheckKind MenuRow::CheckKind() const noexcept {
@@ -423,7 +428,8 @@ Result<void> MenuRow::PaintCheck(PaintList& list, float middle, int32 layer) con
     auto painted =
         list.TryAddBrush(box(style.checkBoxSize),
                          style.checkBox.Resolve(list.Theme(), list.ColorContext()), white, layer);
-    if (!painted || !IsChecked()) {
+    const bool undetermined = IsUndetermined();
+    if (!painted || (!undetermined && !IsChecked())) {
         return painted;
     }
 
@@ -432,7 +438,8 @@ Result<void> MenuRow::PaintCheck(PaintList& list, float middle, int32 layer) con
     return list.TryAddBrush(
         geometry.MakeChild(markSize, {1, 0, 0, 1, left + inset, middle - style.checkSize * 0.5f},
                            {}, {}),
-        Brush::Vector(style.checkBoxIcon, markSize), white, layer);
+        Brush::Vector(undetermined ? icons::Indeterminate : style.checkBoxIcon, markSize), white,
+        layer);
 }
 
 void MenuRow::OnMouseEnter(uint32 user) noexcept {
@@ -585,7 +592,9 @@ AccessibleRole MenuRow::GetAccessibleRole() const noexcept {
 AccessibleState MenuRow::GetAccessibleState() const noexcept {
     AccessibleState state = MenuAnchor::GetAccessibleState();
     if (check_ != MenuCheckKind::None) {
-        state.checked = IsChecked() ? AccessibleCheck::Checked : AccessibleCheck::Unchecked;
+        state.checked = IsChecked()        ? AccessibleCheck::Checked
+                        : IsUndetermined() ? AccessibleCheck::Mixed
+                                           : AccessibleCheck::Unchecked;
     }
 
     return state;

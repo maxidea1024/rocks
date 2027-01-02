@@ -4,6 +4,7 @@
 #include <UiCore/Styles/HeaderRowStyle.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
+#include <UiFramework/Lists/ColumnSortPriority.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
@@ -28,6 +29,8 @@ public:
     Result<void> Initialize(const SharedPtr<Element>& content, StackAlignment align) noexcept;
     void ApplyHeaderStyle(const HeaderRowStyle& style) noexcept;
     void SetSortMode(ColumnSortMode mode) noexcept;
+    // 보조 정렬이면 화살표를 겹으로 그린다.
+    void SetSortPriority(ColumnSortPriority priority) noexcept;
     // 머리를 눌러 정렬할 수 있는 열인지다(기본 참 — 아니면 올려도 바탕이 그대로다).
     void SetSortable(bool sortable) noexcept;
     // 사용자가 이 머리를 눌러 정렬했다. 그전에는 정렬 화살표를 보이지 않는다(UE
@@ -58,6 +61,7 @@ private:
     StackAlignment align_ = StackAlignment::Start;
     HeaderRowStyle headerStyle_;
     ColumnSortMode sortMode_ = ColumnSortMode::None;
+    ColumnSortPriority sortPriority_ = ColumnSortPriority::Primary;
     bool sortable_ = true;
     bool sortedByUser_ = false;
     Optional<float> width_{};

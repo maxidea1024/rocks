@@ -5,11 +5,13 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/ActivityIndicator.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/Image.h>
 #include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -19,6 +21,7 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogSearchBox{"UiFramework.SearchBox"};
+constexpr TextLiteral SearchBoxBusyToolTip = Loc("UiFramework.SearchBox.Searching", "Searching...");
 // 왼쪽 칸 여백이다: 결과 글자 여백(UE 왼쪽 정렬 SearchResultPadding (5, 0, 2, 0) — SSearchBox.cpp
 // 62행), 위·아래 단추 내용 좌우 여백(UE ContentPadding (5, 0) — 85·109행), 단추 칸·아이콘 칸 둘레
 // 여백(UE ImagePadding (4, 0, 0, 0) — 80·103·138행). 앞 둘은 테마 키, 뒤는 SearchBoxStyle 칸이다
@@ -29,7 +32,7 @@ struct SearchLeftPadding {
     float resultButton = 0.0f;
 };
 
-// 상자 왼쪽 칸 배치다(UE "SearchBox" — 결과 글자 → 위 → 아래 → 돋보기·X → 글자 칸, 26.6절). x는
+// 상자 왼쪽 칸 배치다(UE "SearchBox" — 찾는 중 표시 → 결과 글자 → 위 → 아래 → 돋보기·X → 글자 칸, 26.6절). x는
 // 상자 왼쪽 끝 기준이고, textStart는 글자 칸 앞까지의 폭이다(상자 글자 여백은 그 뒤에 더한다).
 struct SearchLeftCells {
     float resultLabel = 0.0f;
@@ -39,10 +42,10 @@ struct SearchLeftCells {
     float textStart = 0.0f;
 };
 
-SearchLeftCells ComputeSearchLeftCells(bool hasResult, float resultLabelWidth,
+SearchLeftCells ComputeSearchLeftCells(float busyWidth, bool hasResult, float resultLabelWidth,
                                        const SearchLeftPadding& padding) noexcept {
     SearchLeftCells cells;
-    float x = 0.0f;
+    float x = busyWidth;
     if (hasResult) {
         const float buttonCell = padding.resultButton * 2 + SearchBoxIconSize;
         cells.resultLabel = x + padding.resultText.x;
@@ -66,6 +69,17 @@ Brush SearchIconBrush(VectorImageKey icon) noexcept {
     return brush;
 }
 
+// 지우기 단추 모양이다(UE "ThinHoverOnlyButton" — 단순 버튼에서 올림·눌림 바탕과 여백을 뺀 것,
+// StarshipCoreStyle.cpp 1540–1553행). 색만 바뀐다.
+ButtonStyle ClearButtonStyle() noexcept {
+    ButtonStyle style = SimpleButtonStyle();
+    style.hovered = {};
+    style.pressed = {};
+    style.normalPadding = {};
+    style.pressedPadding = {};
+    return style;
+}
+
 } // namespace
 
 SearchBox::SearchBox(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept
@@ -75,7 +89,8 @@ SearchBox::SearchBox(Allocator& allocator, SharedPtr<TextShaper> shaper, Platfor
 
 SearchBox::~SearchBox() noexcept = default;
 
-Result<SharedPtr<Button>> SearchBox::MakeIconButton(VectorImageKey icon) noexcept {
+Result<SharedPtr<Button>> SearchBox::MakeIconButton(VectorImageKey icon, const ButtonStyle& style,
+ bool focusable) noexcept {
     auto image = SharedPtr<Image>::TryMake(allocator_, allocator_);
     auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
     if (!image || !button) {
@@ -84,12 +99,15 @@ Result<SharedPtr<Button>> SearchBox::MakeIconButton(VectorImageKey icon) noexcep
 
     auto ready = image.Value()->SetBrush(SearchIconBrush(icon));
     if (ready) {
-        // 바탕 없는 아이콘 버튼이다(UE 지우기 버튼 — 상자 안에 놓인다).
+        ready = image.Value()->SetColor(ColorRef{ColorSource::Foreground});
+    }
+
+    if (ready) {
         ready = button.Value()->Construct({.content = image.Value(),
-                                           .style = ButtonStyle{},
+                                           .style = style,
                                            .horizontalAlignment = StackAlignment::Center,
                                            .verticalAlignment = StackAlignment::Center,
-                                           .focusable = false});
+                                           .focusable = focusable});
     }
 
     if (ready) {
@@ -143,6 +161,10 @@ Result<void> SearchBox::Initialize(Args&& args) noexcept {
     }
 
     if (ready) {
+        ready = glass.Value()->SetColor(ColorRef{ColorSource::Foreground});
+    }
+
+    if (ready) {
         ready = TryAddChild(glass.Value());
     }
 
@@ -159,10 +181,17 @@ Result<void> SearchBox::Initialize(Args&& args) noexcept {
     resultLabel_ = result.Value();
     glass_->SetVisibility(Visibility::HitTestInvisible);
     resultLabel_->SetVisibility(Visibility::Collapsed);
-    auto clear = MakeIconButton(icons::CloseSmall);
-    auto previous = clear ? MakeIconButton(icons::ChevronUp)
+    resultLabel_->SetColor(ColorRef{ColorSource::SubduedForeground});
+    if (auto busy = MakeBusyIndicator(); !busy) {
+        return busy;
+    }
+
+    // 지우기 단추는 초점을 받는다 — 누르면 상자의 글자가 먼저 확정되고, 비운 뒤 초점을 돌려준다(UE
+    // SSearchBox). 결과 이동 단추는 바탕이 없고 초점을 받지 않는다(UE "NoBorder").
+    auto clear = MakeIconButton(icons::CloseSmall, ClearButtonStyle(), true);
+    auto previous = clear ? MakeIconButton(icons::ChevronUp, ButtonStyle{}, false)
                           : Result<SharedPtr<Button>>::Failure(clear.Error());
-    auto next = previous ? MakeIconButton(icons::ChevronDown)
+    auto next = previous ? MakeIconButton(icons::ChevronDown, ButtonStyle{}, false)
                          : Result<SharedPtr<Button>>::Failure(previous.Error());
     if (!next) {
         return Result<void>::Failure(next.Error());
@@ -192,6 +221,52 @@ Result<void> SearchBox::Initialize(Args&& args) noexcept {
     RefreshBoxStyle();
     RefreshIcons();
     return Result<void>::Success();
+}
+
+Result<void> SearchBox::MakeBusyIndicator() noexcept {
+    auto busy = SharedPtr<ActivityIndicator>::TryMake(allocator_, allocator_, true);
+    if (!busy) {
+        return Result<void>::Failure(busy.Error());
+    }
+
+    auto ready = busy.Value()->SetRadius(SearchBoxBusyRadius);
+    if (ready) {
+        ready = busy.Value()->SetColor(ColorRef{ColorSource::Foreground});
+    }
+
+    if (ready) {
+        ready = SetTextToolTip(*busy.Value(), allocator_, shaper_, SearchBoxBusyToolTip);
+    }
+
+    if (ready) {
+        ready = TryAddChild(busy.Value());
+    }
+
+    if (ready) {
+        busy_ = Move(busy.Value());
+        busy_->SetAnimating(false);
+        busy_->SetVisibility(Visibility::Collapsed);
+    }
+
+    return ready;
+}
+
+void SearchBox::SetSearching(bool searching) noexcept {
+    if (!busy_ || searching == IsSearching()) {
+        return;
+    }
+
+    busy_->SetVisibility(searching ? Visibility::Visible : Visibility::Collapsed);
+    busy_->SetAnimating(searching);
+    RefreshBoxStyle();
+}
+
+bool SearchBox::IsSearching() const noexcept {
+    return busy_ && busy_->GetVisibility() == Visibility::Visible;
+}
+
+float SearchBox::BusyWidth() const noexcept {
+    return IsSearching() ? 2 * SearchBoxBusyRadius + SearchBoxBusyTrailingSpace : 0.0f;
 }
 
 SharedPtr<Element> SearchBox::FocusDelegate() const noexcept {
@@ -415,12 +490,20 @@ Result<void> SearchBox::ApplyBoxStyle() noexcept {
     // 칸이 결과 칸 밑으로 들어갔다).
     const bool hasResult = result_ && resultLabel_;
     const SearchLeftCells cells = ComputeSearchLeftCells(
-        hasResult, hasResult ? resultLabel_->ComputeDesiredSize(1.0f).x : 0.0f,
+        BusyWidth(), hasResult, hasResult ? resultLabel_->ComputeDesiredSize(1.0f).x : 0.0f,
         {style_.imagePadding, resultTextPadding_, resultButtonPadding_});
     EditableTextBoxStyle style = style_.textBox;
     style.padding.x += cells.textStart;
+    style.padding.z += SearchBoxTrailingSpace;
 
     InvalidateLayout();
+    // 지우기 단추는 아이콘 칸 여백까지 누를 수 있다(UE ContentPadding(ImagePadding)).
+    if (clear_) {
+        if (auto padded = clear_->SetContentPadding(style_.imagePadding); !padded) {
+            return padded;
+        }
+    }
+
     return box_->SetStyle(style);
 }
 
@@ -446,7 +529,7 @@ Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
     const bool hasResult = result_ && resultLabel_;
     const Vec2 label = hasResult ? resultLabel_->GetDesiredSize() : Vec2{};
     const SearchLeftCells cells = ComputeSearchLeftCells(
-        hasResult, label.x, {style_.imagePadding, resultTextPadding_, resultButtonPadding_});
+        BusyWidth(), hasResult, label.x, {style_.imagePadding, resultTextPadding_, resultButtonPadding_});
     const Vec2 icon{SearchBoxIconSize, SearchBoxIconSize};
     const float top = (geometry.size.y - SearchBoxIconSize) * 0.5f;
     const Vec2 left{cells.icon, top};
@@ -455,7 +538,14 @@ Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
     }
 
     if (arranged) {
-        arranged = place(*clear_, left, icon);
+        const Vec4& padding = style_.imagePadding;
+        arranged = place(*clear_, {left.x - padding.x, left.y - padding.y},
+                         {icon.x + padding.x + padding.z, icon.y + padding.y + padding.w});
+    }
+
+    if (arranged) {
+        constexpr float BusySize = 2 * SearchBoxBusyRadius;
+        arranged = place(*busy_, {0.0f, (geometry.size.y - BusySize) * 0.5f}, {BusySize, BusySize});
     }
 
     // 결과 표시는 왼쪽 앞: "n / m" + 위 + 아래 화살표(UE 왼쪽 정렬).

@@ -50,6 +50,13 @@
 - 모양(UE "TableView.Header" 2284–2293행): 바탕 Recessed, 열 Header·올림 Dropdown, 정렬 화살표 12 px(sort-up/down-arrow SVG — 자체 아이콘 `CoreWidgets/TableView/SortUp`·`SortDown`), 경계 두께 1(Recessed), 아래 구분선 2(Recessed), 글자 전경색. 열이 머리 글자보다 좁으면 글자를 "…"로 줄이고 정렬 화살표는 그대로 보인다(개정 2026-12-24 — UE 기본 `Clip`은 글자 중간에서 자른다). 줄인 글자의 전체 글 툴팁은 열 툴팁이 없을 때만 띄운다. 시험 `UiFramework_HeaderRowShortensALabelWiderThanItsColumn`.
 - 열 오른쪽 클릭 메뉴(열 숨기기·보이기 — UE `bCanSelectGeneratedColumn`)는 행 정렬 메뉴와 함께 둔다: 숨길 수 있는 열 목록(체크)만.
 - 열 메뉴 단추(MeshEditor 17.9절 MX9e3 — UE `FColumn::OnGetMenuContent`, `EHeaderComboVisibility::OnHover`): `SetColumnMenu(column, makeMenu)`를 부른 열은 머리 칸 오른쪽 끝에 세로 점 셋(`Common/EllipsisVerticalNarrow`, 폭 14) 단추를 둔다. 머리 칸에 마우스가 있거나 메뉴가 열려 있을 때만 보인다. 누르면 메뉴를 연다. 머리 글자나 요소는 남은 폭을 채운다. 오른쪽 버튼의 열 숨기기 메뉴는 그대로다. 빈 함수를 주면 단추를 없앤다.
+- 머리 칸 보강(2027-01-03, UE `SHeaderRow.cpp` 대조):
+  - 글자의 좌우 여백은 3.5다. 경계를 끄는 띠 폭에서 나온다(UE `(SplitterHandleDetectionSize + 2) / 2`, 상수 `HeaderCellPadding`).
+  - 툴팁을 정하지 않은 열은 열 이름을 툴팁으로 보인다(머리에 요소를 직접 넣은 열은 제외).
+  - 정렬 화살표는 머리 글자와 같은 전경색이다.
+  - 여러 열 정렬: `SetOnMultiSort`를 묶으면 Shift+누름이 보조 정렬을 요청한다. 이미 정렬한 열은 Shift+누름에서 제 차례를 지키고, Shift 없이 누르면 주 정렬이 된다. 보조 정렬 열의 화살표는 겹이다(`SetSortPriority`, 아이콘 `SortUpTwice`·`SortDownTwice`). 앞 정렬을 지우는 것은 앱 몫이다.
+  - 열 선택 메뉴의 전체 항목은 숨길 수 있는 열 가운데 일부만 보이면 미정 표시다(`MenuAction::isUndetermined`).
+  - `AddSelectColumnsMenu(menu)`는 열 하나의 메뉴에 "Select Columns" 하위 메뉴를 붙인다.
 - 시험: 너비 규칙 배치·끌기(Fill)·고정 열 고정·정렬 순환과 콜백·숨김·열 배치 값·화살표 그리기.
 - 막대 칸(LS1 — 38장): `HeaderRow::SetScrollBarReserve(width)`만큼 오른쪽을 비운다(바탕·구분선은 전체 폭 — UE `SetAssociatedVerticalScrollBar`). 보통 `ListView::SetHeaderRow`가 목록 막대 Reserve 칸을 배치 때 맞춘다. 바뀌면 다시 배치하고 열 바뀜 콜백을 부른다.
 - 사용자 브랜치 보강(2026-12-03): `HeaderRow::Initialize(fontSize, resizeMode)` — 독립 모드면 수동 열의 오른쪽 끝을 끌어 그 열만 바꾼다(26.4절). 구분선 두 번 누르기 자동 맞춤 `SetOnGetColumnContentWidth`(열 데이터의 최대 폭 질의 — 헤더 글자 폭과 큰 쪽, 질의 실패는 Warning 후 지금 폭 유지; UE `SHeaderRow::OnGetMaxRowSizeForColumn`). 펼침 화살표 연결선(`ExpanderArrow`)은 깊이 0 행에 선을 그리지 않는다 — UE `SExpanderArrow::OnPaint`(89–120행)는 level 0부터 그리지만 그 막대는 x = −3(행 밖)이라 보이지 않는다. Rocks는 보이지 않는 막대를 그리지 않는다(같은 화면, 그리기 명령만 줄임).
@@ -61,6 +68,7 @@
 - 모양(UE "SearchBox" 1391행): 상자 바탕 Input, 외곽선 보통 Secondary·올림 Hover·초점 Primary, 읽기 전용 Header·InputOutline.
 - 모양은 `SearchBox::SetStyle(SearchBoxStyle)`로 바꾼다. 상자의 바탕, 외곽선, 글 여백과 아이콘의 여백을 정한다. 알약 모양의 찾기 칸처럼 창마다 다른 모양에 쓴다.
 - 검색 결과 이동(위·아래 화살표·"n / m")은 결과 정보가 주어질 때만 보인다 — 이 단계에 둔다(UE `SearchResultData`, Output Log·디테일 검색이 쓴다).
+- 찾는 중 표시(2027-01-03, UE `SSearchBox` `IsSearching`): `SetSearching(true)`면 맨 앞에 도는 표시가 보인다(툴팁 "Searching..."). 지우기 단추는 초점을 받는다. 그래서 누르면 대기 중인 글자가 FocusLost로 먼저 확정되고, 그다음 비운 것을 알린다.
 - 시험: 돋보기·X 전환, X가 비우고 바뀜만 알림·초점 상자, 늦춘 알림(시계 0.24 → 없음, 0.25 → 한 번), 확정이 대기 알림을 먼저, 결과 이동 표시·콜백.
 
 ### 26.7 경로 표시(`Breadcrumb` — UE `SBreadcrumbTrail`, UW4w6)
