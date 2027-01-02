@@ -7,7 +7,8 @@ namespace rocks::test {
 
 // CRT stream lock 재진입 검사용 호스트 경계다. 엔진의 일반 로그/Thread API가 아니다.
 // lock과 unlock은 같은 테스트 스레드에서 호출한다.
-// 쓰기 전용 binary 보고서 파일을 연다. 실패는 nullptr이며 caller가 fclose한다.
+// 쓰기 전용 binary 보고서 파일을 연다. 쓰는 동안 다른 프로세스가 읽을 수 있다. 실패는 nullptr이며
+// caller가 fclose한다.
 FILE* OpenReportFile(const char* path) noexcept;
 
 // 의도적으로 실패하는 자식 probe가 실패 직전에 부른다. 실패·assert·abort가 사람 입력을 기다리는

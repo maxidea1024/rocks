@@ -89,10 +89,10 @@ jobs:
       - name: Download the pinned WARP (Windows)
         if: matrix.leg == 'windows' && (matrix.suite == 'main' || matrix.suite == 'modular')
         run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Direct3DWarp
-      # Shader tools: Rocks Strata compiles its shaders when it starts. On Windows the compile worker opens all four together, also when the only
+      # Shader tools: Rocks Strata compiles its shaders when it starts, and the commandlet tests cook the engine shader libraries. On Windows the compile worker opens all four together, also when the only
       # format is D3D12.
       - name: Download the shader tools (Windows)
-        if: matrix.suite == 'editor'
+        if: matrix.suite == 'editor' || matrix.suite == 'modular'
         run: |
           foreach ($library in 'DirectXShaderCompiler', 'SpirvCross', 'SpirvTools', 'D3DCompiler') {
             dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
@@ -220,6 +220,7 @@ jobs:
         with:
           name: foundation-${{ matrix.leg }}-${{ matrix.suite }}
           path: |
+            out/**/tests/batches/*.tests
             out/**/foundation-report.json
             out/**/build-evidence.json
             out/**/*report.json
