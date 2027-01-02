@@ -9451,6 +9451,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // PS 강제 run(44.5g절 VC8a)은 CVar render.volumetric_cloud.disable_compute를 켠다.
     desc.volumetricCloud.disableCompute = mode == VolumetricCloudSceneMode::CloudPixelShader ||
                                           mode == VolumetricCloudSceneMode::CloudOrthoPixelShader;
+    desc.volumetricCloud.nearSampleSpacing = VolumetricCloudSceneNearSampleSpacing(mode);
     // 반투명 위 구름 soft run(44.5f절 VC6h2)은 CVar
     // render.volumetric_cloud.soft_blending_distance_on_translucent를 1e5 km로 둔다.
     if (mode == VolumetricCloudSceneMode::CloudOnTranslucentSoft) {

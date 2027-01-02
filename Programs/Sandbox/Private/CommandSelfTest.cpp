@@ -1256,6 +1256,65 @@ void RunCopies(Bench& bench) noexcept {
     }
 }
 
+// 한 버퍼를 작은 view로 지운 뒤, 같은 자리에서 시작하는 더 큰 view로 같은 값을 지운다. 그래프 풀의
+// 버퍼를 크기가 다른 자원이 이어 쓸 때의 순서다. NVIDIA의 D3D11 드라이버는 둘째 지우기를 이미 지운
+// 것으로 보고 건너뛴다(Docs/Guides/Troubleshooting 7.113). WARP는 건너뛰지 않는다.
+void RunNestedClears(Bench& bench) noexcept {
+    constexpr uint32 Words = 1728;
+    constexpr uint32 BufferWords = 16384;
+    Device& device = bench.device;
+    SystemAllocator allocator;
+    const BufferViewKind kinds[] = {BufferViewKind::Raw, BufferViewKind::Typed};
+    for (const BufferViewKind kind : kinds) {
+        const bool isRaw = kind == BufferViewKind::Raw;
+        const BufferUsage writable = BufferUsage::ShaderRead | BufferUsage::ShaderWrite;
+        const PixelFormat format = isRaw ? PixelFormat::Unknown : PixelFormat::R32Uint;
+        auto buffer = bench.Buffer(BufferWords * sizeof(uint32),
+                                   isRaw ? writable | BufferUsage::Raw : writable, 0, 0x11);
+        if (!buffer) {
+            Check(false, "a buffer for the nested clears");
+            continue;
+        }
+
+        auto small = bench.View(buffer.Value(), kind, ViewAccess::ReadWrite, format, 1);
+        auto large = bench.View(buffer.Value(), kind, ViewAccess::ReadWrite, format, Words);
+        auto pass = small && large ? device.BeginPass(PassDesc{})
+                                   : Result<CommandContext*>::Failure(ErrorCode::InvalidArgument);
+        const bool recorded =
+            pass && pass.Value()->ClearWritableBufferView(large.Value(), 0x01010101u).IsOk() &&
+            pass.Value()->ClearWritableBufferView(small.Value(), 0).IsOk() &&
+            pass.Value()->ClearWritableBufferView(large.Value(), 0).IsOk();
+        Check(pass && device.EndFrame() && recorded, "the nested clears submit");
+        Array<uint8> bytes(allocator);
+        uint32 left = 0;
+        uint32 outside = 0;
+        const bool read = bytes.TryResize(BufferWords * sizeof(uint32)).IsOk() &&
+                          device.ReadBuffer(buffer.Value(), 0, bytes.View()).IsOk();
+        for (usize index = 0; read && index < bytes.Size(); ++index) {
+            const bool inside = index < Words * sizeof(uint32);
+            left += inside && bytes[index] != 0 ? 1u : 0u;
+            outside += !inside && bytes[index] != 0x11 ? 1u : 0u;
+        }
+
+        if (left != 0 || outside != 0) {
+            printf("    %s view: %u bytes keep the old value, %u bytes outside the view changed\n",
+                   isRaw ? "raw" : "typed", left, outside);
+        }
+
+        Check(read && left == 0 && outside == 0,
+              "a clear through a larger view after a smaller one fills the whole larger view");
+        if (small) {
+            device.Retire(small.Value());
+        }
+
+        if (large) {
+            device.Retire(large.Value());
+        }
+
+        device.Retire(buffer.Value());
+    }
+}
+
 // 그리기별 상수(RenderBase 결정 R7, SX2): 크기 규칙·셰이더 대조는 생성 때, 크기 불일치는
 // SetDrawConstants에서 거부한다. 값은 기록마다 0으로 시작하고 SetPipeline으로 바뀌지 않으며, 크기가
 // 다른 파이프라인은 같은 값의 앞부분을 읽는다.
@@ -1508,6 +1567,7 @@ uint32 RunCommandChecks(const char* name, Device& device, Allocator& allocator) 
     RunDepthStencil(bench);
     RunTopologyAndViewport(bench);
     RunCopies(bench);
+    RunNestedClears(bench);
     RunDrawConstants(bench);
     RunRejections(bench);
     device.Retire(bench.target);

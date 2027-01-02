@@ -509,6 +509,17 @@ rocks::render::VolumetricCloudLayerReferenceResult
 VolumetricCloudSceneOrthoReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& originCm,
                                    const rocks::Vec3d& direction, double jitter,
                                    double orthoFarPlaneCm) noexcept;
+// 위 참조에서 층 경계에 걸린 표본을 가르려고 jitter를 옮기는 폭이다(가까운 칸을 나눠 읽는 수를
+// 곱한다). 인자는 VolumetricCloudSceneOrthoReference와 같다.
+double VolumetricCloudSceneOrthoEdgeJitter(VolumetricCloudSceneMode mode,
+                                           const rocks::Vec3d& originCm,
+                                           const rocks::Vec3d& direction, double jitter,
+                                           double orthoFarPlaneCm) noexcept;
+// run이 가까운 구름의 매질을 읽는 간격(m — VolumetricCloudSettings::nearSampleSpacing)이다.
+// 시간 재구성 run은 0(표본마다 한 자리)이다. 여러 자리에서 읽으면 상수 매질의 추적 값이 프레임마다
+// 거의 같아 이웃 폭 밖의 history가 없고, 자르기를 확인할 텍셀이 남지 않는다. 안개를 나중에 입히는
+// run들은 시간 run과 byte까지 견주므로 함께 0이다. 그 밖의 run은 기본값이다.
+float VolumetricCloudSceneNearSampleSpacing(VolumetricCloudSceneMode mode) noexcept;
 
 // run readback이다(마지막 프레임): 장면 색(RGBA16Float), 추적 결과 둘(RGBA16Float·RG16Float — 구름
 // run만), 재구성 결과 둘(시간 run만 — 1/2 크기)과 그 프레임 번호, 첫 렌더러 프레임 번호, view다.

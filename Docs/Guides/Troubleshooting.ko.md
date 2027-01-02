@@ -1584,6 +1584,26 @@
 - **원인:** 경로 추적은 튕길 때마다 머티리얼 묶음 수만큼 dispatch를 한다. 그 table들이 기록 하나의 shader-visible descriptor ring(131,072칸)을 다 썼고, 장치는 그 뒤의 그리기와 dispatch를 경고 한 번만 남기고 버렸다.
 - **고침:** ring이 모자라면 새 descriptor heap으로 갈아탄다(`D3D12Device::SwitchOnlineHeap`, RenderBase 9.11절). 얼마나 썼는지는 장치를 닫을 때의 로그 `D3D12 used up to N shader-visible descriptors in one recording`에 있다.
 
+### 7.112 가상 그림자 자기 시험이 그림은 맞는데 실패한다
+
+- **증상:** `--renderer-self-test`의 가상 그림자나 Polyte 검사에서 깊이, 그린 수, 래스터 방식이 기대와 다르다. 장면을 그린 시험은 통과한다.
+- **원인과 고침:** 시험이 엔진의 규칙을 따르지 않은 것이 다섯이었다. 새 시험을 쓸 때도 본다.
+  1. 점·스포트 광원의 맵이 든 깊이는 면의 축으로 잰 거리다. 광원에서 잰 거리와 바로 견주지 않는다.
+  2. 이번에 요청하지 않아 `Valid`가 꺼진 페이지에는 지난 그림이 남아 있다. 아무도 읽지 않으므로 견주지 않는다.
+  3. 여러 번 바뀐 광원의 맵에는 정적 층이 없다.
+  4. 막는 물체의 HZB는 Polyte만 채운다. 보통 메시만 그리는 시험은 직접 채운다.
+  5. page가 올라오는 동안, WPO처럼 제자리에서 변하는 물체는 성기게 그려도 페이지에 적지 않는다.
+- **알려진 실패:** "the clusters take the rasters that the settings choose" 다섯 줄은 엔진의 결함이다. 작은 cluster도 모두 하드웨어로 간다. 그림은 맞다. 고침은 커밋 9dd913dcc9이고 다음 렌더 묶음에서 들어간다([12.5절](../Design/VirtualShadows/12-SoftwareRaster.ko.md)).
+- **찾는 법:** `--self-test-scenes=VIRTUALSHADOW,POLYTE`로 이 검사만 돌린다. 장면만 고르면 이 검사는 돌지 않는다.
+
+### 7.113 D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다
+
+- **증상:** D3D11의 NVIDIA GPU에서만 compute의 결과가 틀린다. D3D12, Vulkan, WARP에서는 맞다. 처음 본 곳은 지형 전역 거리장의 시험이다. 필요 없는 page가 잡히고, 그 수가 몇 번을 돌려도 같았다.
+- **원인:** 드라이버의 결함이다. 한 버퍼를 작은 UAV로 지운 뒤, 같은 자리에서 시작하는 더 큰 UAV로 같은 값을 지우면 둘째 `ClearUnorderedAccessViewUint`가 사라진다. 사이에 셰이더의 쓰기나 다른 값의 지우기가 있으면 사라지지 않는다. `Flush`는 소용이 없다. 렌더 그래프의 풀이 크기가 다른 버퍼를 한 장치 버퍼에 이어 쓰면서 이 순서가 생겼다.
+- **고침:** `D3D11Device::ClearWritableBufferView`가 지우기 앞에 그 view의 `DiscardView`를 부른다. 어차피 모두 덮어쓰는 범위이고, view 밖의 값은 남는다.
+- **확인:** RTX 3070 Ti, 드라이버 32.0.15.6094(2027-01-02)에서 즉시와 지연 context, raw와 R32Uint view가 모두 같았다. 시험은 Sandbox `--self-test --self-test-device=d3d11`의 "a clear through a larger view after a smaller one fills the whole larger view"다. WARP에서는 결함이 없어 하드웨어에서 돌려야 잡힌다.
+- **찾는 법:** 버퍼를 이어 쓰지 않게 했을 때만 맞으면 지우기를 의심한다. 그 지우기를 `UpdateSubresource`로 바꿔 맞아지면 이 결함이다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.

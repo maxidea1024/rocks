@@ -189,3 +189,4 @@
 - 개정 132(2027-01-02): 4.4절 GX8. 0을 올리지 않고 버퍼를 만드는 `Device::CreateZeroedBuffer`와, 업로드 기록에 쌓는 버퍼 복사 `Device::UploadBufferFromBuffer`를 더한다. 그래프 풀의 버퍼(8절 RG2)와 GPU Scene 버퍼(Renderer 55.4절)가 쓴다.
 - 개정 133(2027-01-02): 8절 RG2. 풀의 축출을 UE처럼 텍스처(합이 400 MiB를 넘을 때, 3프레임)와 버퍼(30프레임, 예산 없음)로 나누고, pass가 선언한 자원을 목록을 훑지 않고 찾는다. 4.4절 GX8. D3D12는 다 읽은 readback 버퍼를 다시 쓴다.
 - 개정 134(2027-01-02): 9.11절. D3D12 기록이 descriptor ring을 다 쓰면 뒤의 그리기를 버리는 대신 새 shader-visible heap으로 갈아탄다(UE RollOver). 경로 추적이 메시를 모두 잃던 원인이다.
+- 개정 135(2027-01-02): 4.4절 GX4. D3D11은 버퍼를 지우기 전에 그 view에 `DiscardView`를 부른다. 드라이버가 넓은 지우기를 건너뛰는 결함 때문이다(Troubleshooting 7.113).
