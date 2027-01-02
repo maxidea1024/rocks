@@ -337,6 +337,49 @@ TEST(RenderGraph_NeverParallelPassRecordsDirectly) {
     REQUIRE(scheduler.Shutdown());
 }
 
+// pass 안에서 그리기 일부를 따로 재는 장부는 graphics 기록에 바로 쓰는 pass에만 준다. 명령을 모아
+// 두는 병렬 기록과 계측이 없는 그래프에서는 null이다.
+TEST(RenderGraph_PassContextGivesTheTraceOnlyToDirectRecording) {
+    GraphBench bench;
+    GpuTrace trace(bench.allocator);
+    WorkerScheduler scheduler(bench.allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = Workers;
+    REQUIRE(scheduler.Start(config));
+    for (uint32 traced = 0; traced < 2; ++traced) {
+        RenderGraphDesc desc = bench.Next(GraphMode::Deferred, traced != 0 ? &trace : nullptr);
+        desc.scheduler = &scheduler;
+        desc.scratch = &bench.allocator;
+        RenderGraph graph(desc);
+        // 시작 값은 null도 trace도 아니어야 pass가 실제로 적었는지 안다.
+        GpuTrace untouched(bench.allocator);
+        GpuTrace* given[3] = {&untouched, &untouched, &untouched};
+        for (uint32 index = 0; index < 3; ++index) {
+            auto target = graph.CreateTexture(TargetDesc(), "Target");
+            REQUIRE(target);
+            GraphPassAccesses accesses(graph);
+            accesses.RenderTarget(target.Value());
+            const GraphPassFlags flags =
+                index == 1 ? GraphPassFlags::HasSideEffects | GraphPassFlags::NeverParallel
+                           : GraphPassFlags::HasSideEffects;
+            GpuTrace** const out = &given[index];
+            REQUIRE(graph.AddPass(RasterName, GraphPassKind::Raster, flags, accesses,
+                                  [out](GraphPassContext& pass) noexcept {
+                                      *out = pass.Trace();
+                                      pass.Commands().Draw(3);
+                                  }));
+        }
+
+        REQUIRE(graph.Execute());
+        CHECK(graph.Stats().parallelPasses == 2);
+        CHECK(given[0] == nullptr);
+        CHECK(given[1] == (traced != 0 ? &trace : nullptr));
+        CHECK(given[2] == nullptr);
+    }
+
+    REQUIRE(scheduler.Shutdown());
+}
+
 // scheduler가 없거나 parallelRecording이 꺼져 있으면 직렬이다.
 TEST(RenderGraph_ParallelRecordingNeedsASchedulerAndTheSwitch) {
     GraphBench bench;

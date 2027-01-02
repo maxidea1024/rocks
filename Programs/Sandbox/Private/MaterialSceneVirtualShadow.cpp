@@ -650,6 +650,10 @@ render::ViewDesc MakeVirtualShadowSceneView(VirtualShadowScenePart part, uint32 
         view.cameraLocation = Vec3d(0.0, left * CloudCaptureStepKm, 0.0) * CmPerKm;
         pitch = 90.0;
         break;
+    case VirtualShadowScenePart::Objects:
+        // Polyte 구의 WPO는 시간에 비례한다. 꺼지지 않으면 1 m 넘게 어긋난다.
+        view.time = 5.0f;
+        break;
     default:
         break;
     }

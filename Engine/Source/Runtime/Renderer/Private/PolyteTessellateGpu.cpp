@@ -35,31 +35,12 @@ TraceScopeName ClustersPassName("Renderer.PolyteTessellateClusters");
 TraceScopeName ArgumentsPassName("Renderer.PolyteTessellateArgs");
 TraceScopeName TrianglesPassName("Renderer.PolyteTessellateTriangles");
 TraceScopeName SplitPassName("Renderer.PolyteTessellateSplit");
+TraceScopeName RefitRowsPassName("Renderer.PolyteTessellateRefitRows");
 TraceScopeName RowsPassName("Renderer.PolyteTessellateRows");
 TraceScopeName ListPassName("Renderer.PolyteTessellateList");
 
 // 0으로 나누지 않게 하는 두 픽셀 한계의 아래 한계다.
 constexpr float SmallestDicedPixels = 0.01f;
-
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = PolyteSceneName;
-    names.bufferViews[1] = PolyteSkinName;
-    names.bufferViews[2] = PolyteViewsName;
-    names.bufferViews[3] = PolytePagesName;
-    names.bufferViews[4] = PolyteSectionsName;
-    names.bufferViews[5] = PolyteStateReadName;
-    names.bufferViews[6] = PolyteVisibleReadName;
-    names.bufferViews[7] = PolyteBinRemapName;
-    names.bufferViews[8] = PolyteDisplacementName;
-    names.bufferViews[9] = PolyteInstanceCustomDataName;
-    names.bufferViews[10] = PolyteAttachmentsName;
-    names.writableBuffers[0] = PolyteTessellationName;
-    names.writableBuffers[1] = PolyteArgumentsName;
-    names.writableBuffers[2] = PolyteBinArgumentsName;
-    names.writableBuffers[3] = PolyteStateName;
-    return names;
-}
 
 // 메인 view의 셰이더도 이름을 묶으므로 빈 표를 준다.
 Result<GraphBufferView> RemapOf(RenderGraph& graph,
@@ -181,13 +162,13 @@ Result<void> PolyteTessellateGpu::Open(ShaderSet& shaders) noexcept {
                                 {&PolyteTessellateArgsComputeType, &opened.arguments},
                                 {&PolyteTessellateTrianglesComputeType, &opened.triangles},
                                 {&PolyteTessellateSplitComputeType, &opened.split},
+                                {&PolyteTessellateRefitRowsComputeType, &opened.refitRows},
                                 {&PolyteTessellateRowsComputeType, &opened.rows},
                                 {&PolyteTessellateListComputeType, &opened.list}};
     for (const Request& request : requests) {
         auto pass =
             post_pass::OpenPass(*allocator_, shaders, *request.type, 0,
-                                shader::ShaderParameterLayoutOf<PolyteTessellateParameters>(),
-                                polyte_tessellate::BindingNames());
+                                shader::ShaderParameterLayoutOf<PolyteTessellateParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }
@@ -341,9 +322,8 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
             constants.polyteTessellationLimits = shader::ShaderUint4{
                 places.patchCapacity, places.microCapacity, kind, lastSplit ? 1u : 0u};
             status = engine_compute::AddDispatch(graph, frame.cache, frame.shaders, pass.entry,
-                                                 *pass.map, polyte_tessellate::BindingNames(),
-                                                 parameters, constants, GraphTextureView{}, groups,
-                                                 name, indirect);
+                                                 *pass.map, parameters, constants, groups, name,
+                                                 indirect);
         }
     };
     // 앞 pass가 센 수로 다음 간접 dispatch의 인자를 적고 그 pass를 넣는다.
@@ -359,13 +339,20 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
         engine_compute::IndirectGroups{clusters.rasterArguments,
                                        layout::PolyteRasterAddedDispatchOffset},
         0u, false);
-    addCounted(shaders_.triangles, polyte_tessellate::TrianglesPassName,
-               layout::PolyteTessellationArgsTriangles, false);
-    for (uint32 split = 0; split < layout::PolytePatchSplits; ++split) {
-        addCounted(shaders_.split, polyte_tessellate::SplitPassName,
-                   layout::PolyteTessellationArgsSplit, split + 1 == layout::PolytePatchSplits);
-    }
+    const auto addDicing = [&](uint32 trianglesKind) noexcept {
+        addCounted(shaders_.triangles, polyte_tessellate::TrianglesPassName, trianglesKind, false);
+        for (uint32 split = 0; split < layout::PolytePatchSplits; ++split) {
+            addCounted(shaders_.split, polyte_tessellate::SplitPassName,
+                       layout::PolyteTessellationArgsSplit, split + 1 == layout::PolytePatchSplits);
+        }
+    };
 
+    addDicing(layout::PolyteTessellationArgsTriangles);
+    // 카운터는 몇 프레임 늦게 오므로 처음 넘친 프레임은 CPU의 배율이 따라가지 못한다. 그 프레임은
+    // GPU가 더 성기게 다시 나눈다. 넘치지 않았으면 빈 dispatch다.
+    addCounted(shaders_.refitRows, polyte_tessellate::RefitRowsPassName,
+               layout::PolyteTessellationArgsRefit, false);
+    addDicing(layout::PolyteTessellationArgsRefitTriangles);
     add(shaders_.rows, drawn, WrapGroupCount(GroupsFor(rows, layout::PolyteTessellationGroupSize)),
         polyte_tessellate::RowsPassName, engine_compute::IndirectGroups{}, 0u, false);
     addCounted(shaders_.list, polyte_tessellate::ListPassName, layout::PolyteTessellationArgsList,

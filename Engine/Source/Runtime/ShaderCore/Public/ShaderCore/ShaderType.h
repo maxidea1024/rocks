@@ -71,13 +71,16 @@ enum ShaderTypeFlagBits : uint32 {
     ShaderTypeDomainSpecific = 1u << 3,
     // 개발 전용이지만 PS 진단 버퍼(ROCKS_DEBUG_BUFFER)를 쓰지 않는다. 그 기능이 없는 형식에서도
     // 컴파일한다(16.1절 SSD34 — 편집 보기 모드 pass).
-    ShaderTypeWithoutDebugBuffer = 1u << 4
+    ShaderTypeWithoutDebugBuffer = 1u << 4,
+    // 파이프라인을 미리 만들지 않고 처음 쓸 때 만든다(Docs/Design/PipelinePrewarm 5b.2절). 시험이나
+    // 시각화에서만 쓰는 compute 타입에 적는다. 쿠킹과 컴파일은 달라지지 않는다.
+    ShaderTypeCreatedOnUse = 1u << 5
 };
 
 // 모든 표지 비트다.
 inline constexpr uint32 AllShaderTypeFlags = ShaderTypeMaterialShader | ShaderTypeVertexInputAxis |
                                              ShaderTypeDevelopmentOnly | ShaderTypeDomainSpecific |
-                                             ShaderTypeWithoutDebugBuffer;
+                                             ShaderTypeWithoutDebugBuffer | ShaderTypeCreatedOnUse;
 
 // HLSL 2021 선택이다(결정 2 — 형식 기본값을 셰이더 타입이 바꿀 수 있다).
 enum class ShaderHlsl2021 : uint8 {
@@ -170,6 +173,15 @@ struct ShaderTypeDesc {
     // 라이브러리 항목의 레이아웃 서명이다.
     Span<const ShaderParameterLayout> parameterLayouts;
 };
+
+// desc에 ShaderTypeCreatedOnUse를 더한 것이다. 시험이나 시각화에서만 쓰는 compute 타입을 감싼다.
+//
+// 사용 예:
+//   constexpr ShaderTypeDesc VisualizeDesc = CreatedOnUse(MakeCompute(...));
+constexpr ShaderTypeDesc CreatedOnUse(ShaderTypeDesc desc) noexcept {
+    desc.flags |= ShaderTypeCreatedOnUse;
+    return desc;
+}
 
 // 정점 입력 타입의 거르기 함수다(SSD5 (4) — 정점 입력 축 타입에만 부른다, 순수 함수).
 using ShaderVertexInputShouldCompileFunction = bool (*)(const ShaderTypeDesc& type,

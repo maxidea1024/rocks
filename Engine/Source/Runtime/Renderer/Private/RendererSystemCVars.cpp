@@ -227,7 +227,9 @@ constinit CVar<int32> PolyteMaxMaterialClustersVar =
 constinit CVar<int32> PolyteTessellationVar =
     cvar::Var("render.polyte.tessellation", 1)
         .Help("Divide the triangles of Polyte materials that use Displacement and move them. When "
-              "it is off, these materials are drawn without displacement (UE "
+              "it is off, these materials are drawn without displacement, and those that only "
+              "displace use the ordinary raster, which does not count against "
+              "render.polyte.max_patches (UE "
               "r.Nanite.Tessellation).")
         .Range(0, 1);
 
@@ -240,15 +242,16 @@ constinit CVar<float> PolyteDicingRateVar =
 
 constinit CVar<int32> PolyteMaxPatchesVar =
     cvar::Var("render.polyte.max_patches", static_cast<int32>(PolyteSettings{}.maxPatches))
-        .Help("Most patches that Polyte displacement can hold in one pass. The list starts small "
-              "and grows up to this size (UE r.Nanite.MaxVisiblePatches).")
+        .Help("Most patches that Polyte displacement can hold in one pass. The list always has "
+              "this size; surfaces that need more are split coarser (UE "
+              "r.Nanite.MaxVisiblePatches).")
         .Range(1024, 1 << 25);
 
 constinit CVar<int32> PolyteMaxMicroTrianglesVar =
     cvar::Var("render.polyte.max_micro_triangles",
               static_cast<int32>(PolyteSettings{}.maxMicroTriangles))
-        .Help("Most triangles that Polyte displacement can make in one pass. The list starts small "
-              "and grows up to this size.")
+        .Help("Most triangles that Polyte displacement can make in one pass. The list always has "
+              "this size; surfaces that need more are split coarser.")
         .Range(1024, 1 << 28);
 
 constinit CVar<int32> PipelineHitchThresholdVar =
@@ -279,6 +282,11 @@ constinit CVar<bool> PipelinePrewarmRetryFailedVar =
     cvar::Var("render.pipeline_prewarm.retry_failed", PipelinePrewarmSettings{}.retryFailed)
         .Help("Forget the pipelines that could not be created once, so that they are tried "
               "again. Turn it off and on again to repeat.");
+
+constinit CVar<bool> PipelinePrewarmEngineComputeVar =
+    cvar::Var("render.pipeline_prewarm.engine_compute", PipelinePrewarmSettings{}.engineCompute)
+        .Help("Create the compute pipelines of the engine and its plugins on worker threads when "
+              "their shaders are opened.");
 
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
@@ -850,9 +858,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar,
         cvars::PipelineHitchThresholdVar, cvars::PipelineReportVar, cvars::PipelinePrewarmVar,
         cvars::PipelinePrewarmThreadsVar, cvars::PipelinePrewarmRetryFailedVar,
-        cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
-        cvars::VolumeLightmapSampleRadiusVar, cvars::VolumeLightmapSampleMinScreenVar,
-        cvars::LightmapDensityIdealVar, cvars::LightmapDensityMaxVar);
+        cvars::PipelinePrewarmEngineComputeVar, cvars::TransientAliasingVar,
+        cvars::VolumeLightmapMaxUploadVar, cvars::VolumeLightmapSampleRadiusVar,
+        cvars::VolumeLightmapSampleMinScreenVar, cvars::LightmapDensityIdealVar,
+        cvars::LightmapDensityMaxVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -946,6 +955,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.pipelinePrewarm.enabled = cvars::PipelinePrewarmVar.Get();
     settings.pipelinePrewarm.threads = static_cast<uint32>(cvars::PipelinePrewarmThreadsVar.Get());
     settings.pipelinePrewarm.retryFailed = cvars::PipelinePrewarmRetryFailedVar.Get();
+    settings.pipelinePrewarm.engineCompute = cvars::PipelinePrewarmEngineComputeVar.Get();
     settings.lightmapDensity.ideal = cvars::LightmapDensityIdealVar.Get();
     settings.lightmapDensity.max = cvars::LightmapDensityMaxVar.Get();
     settings.volumeLightmapMaxUploadKib =

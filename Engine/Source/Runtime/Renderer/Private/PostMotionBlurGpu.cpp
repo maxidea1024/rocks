@@ -35,32 +35,6 @@ TraceScopeName MotionBlurTileGatherPassName("Renderer.MotionBlurTileGather");
 TraceScopeName MotionBlurTileScatterPassName("Renderer.MotionBlurTileScatter");
 TraceScopeName MotionBlurFilterPassName("Renderer.MotionBlurFilter");
 
-graphics::PipelineBindingNames FlattenBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "motionBlurFlatTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames TileReduceBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "motionBlurReduceTarget0";
-    names.writableTextures[1] = "motionBlurReduceTarget1";
-    return names;
-}
-
-graphics::PipelineBindingNames TileGatherBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "motionBlurGatherTarget0";
-    names.writableTextures[1] = "motionBlurGatherTarget1";
-    return names;
-}
-
-graphics::PipelineBindingNames MotionFilterBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "motionBlurFilterTarget";
-    return names;
-}
-
 bool HasSecondRange(const MotionBlurPlan& plan) noexcept {
     return plan.directions > 1;
 }
@@ -130,9 +104,8 @@ Result<MotionBlurTiles> AddTileGatherPass(RenderGraph& graph, PipelineCache& cac
     const PostShaderPass& pass =
         opened.tileGather[MotionBlurDirectionsPermutation(plan.directions)];
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, pass.entry, *pass.map, TileGatherBindingNames(), parameters,
-            &constants, GroupsOf(plan.tileCount), MotionBlurTileGatherPassName,
-            "motion blur tile gather");
+            graph, cache, shaders, pass.entry, *pass.map, parameters, &constants,
+            GroupsOf(plan.tileCount), MotionBlurTileGatherPassName, "motion blur tile gather");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -313,9 +286,9 @@ Result<GraphTexture> AddFilterPass(RenderGraph& graph, PipelineCache& cache, Sha
     constants.filterOptions = {plan.colorTileToVelocityTile, inputs.propagateAlpha ? 1.0f : 0.0f,
                                0.0f, 0.0f};
     const PostShaderPass& pass = opened.filter[MotionBlurDirectionsPermutation(plan.directions)];
-    if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, pass.entry, *pass.map, MotionFilterBindingNames(), parameters,
-            &constants, GroupsOf(plan.colorSize), MotionBlurFilterPassName, "motion blur filter");
+    if (auto added = AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map,
+                                              parameters, &constants, GroupsOf(plan.colorSize),
+                                              MotionBlurFilterPassName, "motion blur filter");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -329,8 +302,7 @@ Result<void> OpenMotionBlur(Allocator& allocator, ShaderSet& shaders,
                             MotionBlurShaders& out) noexcept {
     MotionBlurShaders opened;
     auto flatten = OpenPass(allocator, shaders, MotionBlurFlattenComputeType, 0,
-                            shader::ShaderParameterLayoutOf<MotionBlurFlattenParameters>(),
-                            FlattenBindingNames());
+                            shader::ShaderParameterLayoutOf<MotionBlurFlattenParameters>());
     if (!flatten) {
         return Result<void>::Failure(flatten.Error());
     }
@@ -338,14 +310,14 @@ Result<void> OpenMotionBlur(Allocator& allocator, ShaderSet& shaders,
     opened.flatten = Move(flatten.Value());
     if (auto reduce = OpenPasses(allocator, shaders, MotionBlurTileReduceComputeType,
                                  shader::ShaderParameterLayoutOf<MotionBlurTileReduceParameters>(),
-                                 TileReduceBindingNames(), opened.tileReduce);
+                                 opened.tileReduce);
         !reduce) {
         return reduce;
     }
 
     if (auto gather = OpenPasses(allocator, shaders, MotionBlurTileGatherComputeType,
                                  shader::ShaderParameterLayoutOf<MotionBlurTileGatherParameters>(),
-                                 TileGatherBindingNames(), opened.tileGather);
+                                 opened.tileGather);
         !gather) {
         return gather;
     }
@@ -367,7 +339,7 @@ Result<void> OpenMotionBlur(Allocator& allocator, ShaderSet& shaders,
     opened.tileScatter = Move(scatter.Value());
     if (auto filter = OpenPasses(allocator, shaders, MotionBlurFilterComputeType,
                                  shader::ShaderParameterLayoutOf<MotionBlurFilterParameters>(),
-                                 MotionFilterBindingNames(), opened.filter);
+                                 opened.filter);
         !filter) {
         return filter;
     }
@@ -423,8 +395,8 @@ Result<GraphTexture> AddMotionBlurFlattenPass(RenderGraph& graph, PipelineCache&
                                 distorted ? inputs.lensDistortionLutSize.y : 0};
     constants.flattenClipToPrevClip = ToShaderMatrix(inputs.clipToPrevClip);
     if (auto added = AddComputeParametersPass(graph, cache, shaders, opened.flatten.entry,
-                                              *opened.flatten.map, FlattenBindingNames(),
-                                              parameters, &constants, GroupsOf(plan.velocitySize),
+                                              *opened.flatten.map, parameters, &constants,
+                                              GroupsOf(plan.velocitySize),
                                               MotionBlurFlattenPassName, "motion blur flatten");
         !added) {
         return ResultType::Failure(added.Error());
@@ -458,9 +430,8 @@ Result<MotionBlurTiles> AddMotionBlurTileReducePass(RenderGraph& graph, Pipeline
     const PostShaderPass& pass =
         opened.tileReduce[MotionBlurDirectionsPermutation(plan.directions)];
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, pass.entry, *pass.map, TileReduceBindingNames(), parameters,
-            &constants, GroupsOf(plan.tileCount), MotionBlurTileReducePassName,
-            "motion blur tile reduce");
+            graph, cache, shaders, pass.entry, *pass.map, parameters, &constants,
+            GroupsOf(plan.tileCount), MotionBlurTileReducePassName, "motion blur tile reduce");
         !added) {
         return ResultType::Failure(added.Error());
     }

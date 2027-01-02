@@ -47,34 +47,6 @@ constexpr uint64 PolyteItemBytes = uint64{layout::PolyteItemWords} * sizeof(uint
 static_assert(sizeof(PolyteCullCandidate) == layout::PolyteCandidateWords * sizeof(uint32));
 static_assert(sizeof(PolyteMapCandidate) == layout::PolyteMapCandidateWords * sizeof(uint32));
 
-graphics::PipelineBindingNames PolyteCullNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = PolyteSceneName;
-    names.bufferViews[1] = PolyteCandidatesName;
-    names.bufferViews[2] = PolyteViewsName;
-    names.bufferViews[3] = PolytePagesName;
-    names.bufferViews[4] = PolyteHierarchyName;
-    names.bufferViews[5] = PolyteMeshesName;
-    names.bufferViews[6] = PolyteLeavesName;
-    names.bufferViews[7] = PolyteInstanceGroupsName;
-    names.bufferViews[8] = PolyteInstanceCustomDataName;
-    names.bufferViews[9] = PolyteSkinName;
-    names.bufferViews[10] = PolyteAttachmentsName;
-    names.bufferViews[11] = VirtualShadowMapsName;
-    names.bufferViews[12] = VirtualShadowFlagsName;
-    names.bufferViews[13] = VirtualShadowTableName;
-    names.writableBuffers[0] = PolyteStateName;
-    names.writableBuffers[1] = PolyteNodesName;
-    names.writableBuffers[2] = PolyteClustersName;
-    names.writableBuffers[3] = PolyteVisibleName;
-    names.writableBuffers[4] = PolytePostInstancesName;
-    names.writableBuffers[5] = PolyteArgumentsName;
-    names.writableBuffers[8] = VirtualShadowRecordsName;
-    names.writableTextures[6] = PolyteCounterTargetName;
-    names.writableTextures[7] = PolytePageRequestsName;
-    return names;
-}
-
 // 가림을 보지 않는 단계에서 셰이더의 HZB 자리만 채우는 1×1 텍스처다.
 Result<GraphTextureView> MakePolyteNoHzb(RenderGraph& graph) noexcept {
     using Out = Result<GraphTextureView>;
@@ -110,9 +82,9 @@ public:
             return;
         }
 
-        status_ = engine_compute::AddDispatch(
-            frame_.graph, frame_.cache, frame_.shaders, pass.entry, *pass.map, PolyteCullNames(),
-            parameters_, constants_, GraphTextureView{}, groups, name, indirect);
+        status_ =
+            engine_compute::AddDispatch(frame_.graph, frame_.cache, frame_.shaders, pass.entry,
+                                        *pass.map, parameters_, constants_, groups, name, indirect);
     }
 
     // 인자를 만들고 그 수만큼 부른다. first는 노드의 첫 구간인가다.
@@ -206,8 +178,7 @@ Result<void> PolyteCullGpu::Open(ShaderSet& shaders) noexcept {
                                 {&PolyteCullCountersComputeType, &opened.counters}};
     for (const Request& request : requests) {
         auto pass = post_pass::OpenPass(*allocator_, shaders, *request.type, 0,
-                                        shader::ShaderParameterLayoutOf<PolyteCullParameters>(),
-                                        PolyteCullNames());
+                                        shader::ShaderParameterLayoutOf<PolyteCullParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }
@@ -232,8 +203,7 @@ Result<void> PolyteCullGpu::OpenViewShaders(ShaderSet& shaders, uint32 permutati
                                 {&PolyteClusterCullComputeType, &opened.clusters}};
     for (const Request& request : requests) {
         auto pass = post_pass::OpenPass(*allocator_, shaders, *request.type, permutation,
-                                        shader::ShaderParameterLayoutOf<PolyteCullParameters>(),
-                                        PolyteCullNames());
+                                        shader::ShaderParameterLayoutOf<PolyteCullParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }
@@ -415,6 +385,18 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
         lists_.skin = empty.Value();
     }
 
+    lists_.sections = inputs.sections;
+    lists_.findsFlat = !lists_.sections.IsNull();
+    if (!lists_.findsFlat) {
+        const uint32 noSection = 0;
+        auto empty = UploadUintBuffer(graph, Span<const uint32>(&noSection, 1), "PolyteNoSections");
+        if (!empty) {
+            return Result<void>::Failure(empty.Error());
+        }
+
+        lists_.sections = empty.Value();
+    }
+
     lists_.scene = inputs.scene;
     lists_.instanceGroups = inputs.instanceGroups;
     lists_.instanceCustomData = inputs.instanceCustomData;
@@ -462,6 +444,7 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     parameters->polyteHierarchy.view = lists_.meshes->hierarchy;
     parameters->polyteMeshes.view = lists_.meshes->meshes;
     parameters->polyteLeaves.view = lists_.meshes->leaves;
+    parameters->polyteSections.view = lists_.sections;
     parameters->polyteInstanceGroups.view = lists_.instanceGroups;
     parameters->polyteInstanceCustomData.view = lists_.instanceCustomData;
     parameters->polyteHzb.view = hzb;
@@ -488,8 +471,9 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     constants.polyteCapacity =
         shader::ShaderUint4{lists_.capacity.nodes, lists_.capacity.clusters,
                             lists_.capacity.visible, lists_.meshes->requests.count};
-    constants.polyteShadowPool = shader::ShaderUint4{lists_.shadowRowPages, lists_.meshes->revision,
-                                                     lists_.postCapacity, 0u};
+    constants.polyteShadowPool =
+        shader::ShaderUint4{lists_.shadowRowPages, lists_.meshes->revision, lists_.postCapacity,
+                            lists_.findsFlat ? 1u : 0u};
     PolyteCullRecorder recorder(frame, parameters, constants);
     if (phase == layout::PolyteCullPost) {
         recorder.DispatchCounted(shaders_.arguments, layout::PolyteArgsPostInstances, true,
@@ -581,6 +565,8 @@ void PolyteCullGpu::RestartDicing() noexcept {
 }
 
 void PolyteCullGpu::Collect(graphics::Device& device, const PolyteSettings& settings) noexcept {
+    // 아직 센 프레임이 없어도 설정의 상한을 따른다.
+    capacity_ = GrowPolyteCullCapacity(capacity_, PolyteCullCounters{}, settings).capacity;
     while (ring_.pending > 0) {
         uint8 bytes[PolyteCullCountersBytes] = {};
         const graphics::ReadbackHandle handle = ring_.Oldest();
@@ -620,6 +606,19 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSetti
                      counters.materialClusters);
     }
 
+    const bool grows =
+        grown.capacity.nodes > capacity_.nodes || grown.capacity.clusters > capacity_.clusters ||
+        grown.capacity.visible > capacity_.visible || grown.capacity.material > capacity_.material;
+    if (grows && !growthReported_) {
+        growthReported_ = true;
+        Log::Info(LogRenderer,
+                  "Polyte culling lists were too small for a few frames, so some surfaces were not "
+                  "drawn; they now hold {Nodes} nodes, {Clusters} candidate clusters, {Visible} "
+                  "visible clusters and {Material} material clusters",
+                  grown.capacity.nodes, grown.capacity.clusters, grown.capacity.visible,
+                  grown.capacity.material);
+    }
+
     const bool lowered =
         usedDicing > 0.0f &&
         dicing_.Update(PolyteDicingDemand{counters.patches, counters.microTriangles,
@@ -637,7 +636,9 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSetti
                      settings.maxMicroTriangles, dicing_.Scale());
     }
 
-    if (grown.dicingOverflow && dicing_.IsLowest() && !dicingOverflowReported_) {
+    // 배율을 더 낮출 수 있으면 다음 프레임부터 든다. 가장 낮은 배율로 그린 프레임만 본다.
+    const bool usedLowest = usedDicing > 0.0f && usedDicing <= dicing_.Scale();
+    if (grown.dicingOverflow && dicing_.IsLowest() && usedLowest && !dicingOverflowReported_) {
         dicingOverflowReported_ = true;
         Log::Warning(LogRenderer,
                      "Displaced Polyte surfaces do not fit even with the largest triangles: "

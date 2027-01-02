@@ -5,8 +5,8 @@
 #include <GraphicsTypes/PixelFormat.h>
 #include <Renderer/PolyteSettings.h>
 
-// Polyte culling의 목록 용량과, GPU가 센 값이다(Docs/Design/Polyte 5.4.4절). 목록은 작게 시작해
-// 넘치면 자란다.
+// Polyte culling의 목록 용량과, GPU가 센 값이다(Docs/Design/Polyte 5.4.4절). culling의 목록은 작게
+// 시작해 넘치면 자란다. 변위의 목록은 처음부터 설정의 상한이다.
 namespace rocks::render {
 
 // 목록의 항목 수다. material은 머티리얼 래스터의 목록(5.7.2절), patches와 microTriangles는 변위의
@@ -50,20 +50,24 @@ struct PolyteCullCounters {
     uint32 hiddenInstances = 0;
     uint32 hiddenNodes = 0;
     uint32 hiddenClusters = 0;
+    // 0이 아니면 더 성기게 다시 나눠도 들지 않아 빠진 변위 표면이 있다(9.4.1절). patches와
+    // microTriangles가 용량을 넘어도 다시 나눠 들었으면 0이다.
+    uint32 dicingLost = 0;
 };
 
 // 판의 texel 수(RGBA8 — uint 하나가 texel 하나)와 byte 수, 형식이다. 셰이더는
 // /Engine/Private/Polyte/PolyteCullCounters.rsf다.
-inline constexpr uint32 PolyteCullCountersWidth = 27;
+inline constexpr uint32 PolyteCullCountersWidth = 28;
 inline constexpr usize PolyteCullCountersBytes = PolyteCullCountersWidth * 4;
 inline constexpr graphics::PixelFormat PolyteCullCountersFormat = graphics::PixelFormat::RGBA8Unorm;
 
 // 판 byte(PolyteCullCountersBytes 이상, 작은 끝)를 읽는다.
 ROCKS_RENDERER_API PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept;
 
-// 넘친 목록을 담길 때까지 두 배씩 늘린 용량이다. settings의 상한에서 멈춘다. overflow는 상한에서도
-// 담기지 않는 culling 목록이 있는가이고, dicingOverflow는 변위 표면을 나눈 목록(patch, 작은
-// 삼각형)이 그런가다.
+// 넘친 목록을 담길 때까지 두 배씩 늘린 용량이다. settings의 상한에서 멈춘다. 변위 표면을 나눈
+// 목록(patch, 작은 삼각형)은 센 수와 상관없이 상한이다. overflow는 상한에서도 담기지 않는 culling
+// 목록이 있는가이고, dicingOverflow는 다시 나눠도 빠진
+// 변위 표면이 있는가다.
 struct PolyteCullGrowth {
     PolyteCullCapacity capacity;
     bool overflow = false;

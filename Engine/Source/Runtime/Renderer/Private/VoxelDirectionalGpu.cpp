@@ -21,13 +21,6 @@ TraceScopeName VoxelReduceDirectionalPassName("Renderer.VoxelReduceDirectional")
 constexpr uint32 VoxelReduceGroupSide = 4;
 constexpr uint32 VoxelReduceLevelFloats = 8;
 
-graphics::PipelineBindingNames VoxelReduceBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "voxelLevels";
-    names.writableTextures[0] = "voxelDirectionalTarget";
-    return names;
-}
-
 struct VoxelReduceRecord {
     const ShaderResourceMap* resourceMap = nullptr;
     const VoxelReduceParameters* parameters = nullptr;
@@ -41,7 +34,9 @@ void ExecuteVoxelReduce(GraphPassContext& pass, const VoxelReduceRecord& record)
     graphics::CommandContext& commands = pass.Commands();
     commands.SetPipeline(record.pipeline);
     if (!pass.SetParameters(*record.resourceMap, record.parameters).IsOk() ||
-        !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk()) {
+        !record.resourceMap
+             ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.constants))
+             .IsOk()) {
         if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
             Log::Error(LogRenderer, "Renderer voxel directional reduction could not bind its "
                                     "resources; this frame's directional voxel values are "
@@ -90,10 +85,9 @@ Result<void> OpenVoxelReduce(Allocator& allocator, ShaderSet& shaders,
     }
 
     const char* reason = nullptr;
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
-    auto resourceMap = ShaderResourceMap::Build(
-        allocator, shader::ShaderParameterLayoutOf<VoxelReduceParameters>(), stages,
-        VoxelReduceBindingNames(), &reason);
+    auto resourceMap = ShaderResourceMap::BuildCompute(
+        allocator, shader::ShaderParameterLayoutOf<VoxelReduceParameters>(),
+        shaders.BindingLayout(entry.Value()), &reason);
     if (!resourceMap) {
         Log::Error(LogRenderer,
                    "Renderer voxel directional reduction resource map failed: {Reason}",
@@ -124,8 +118,6 @@ Result<void> AddVoxelReduceDirectionalPasses(RenderGraph& graph, PipelineCache& 
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entry;
-    request.state.bindings = VoxelReduceBindingNames();
-    request.state.drawConstantBytes = sizeof(VoxelReduceConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,

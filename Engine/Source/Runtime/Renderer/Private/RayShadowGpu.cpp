@@ -27,11 +27,12 @@ bool HasRayShadowInputs(const RayShadowInputs& inputs) noexcept {
 }
 
 // CS 하나를 연다.
-Result<void>
-OpenRayShadowStage(Allocator& allocator, ShaderSet& shaders, const SharedConstantSlotTable& slots,
-                   const shader::ShaderTypeName& type, const shader::ShaderParameterLayout& layout,
-                   const graphics::PipelineBindingNames& names, RayShadowStage& out) noexcept {
-    auto pass = post_pass::OpenPass(allocator, shaders, type, 0, layout, names);
+Result<void> OpenRayShadowStage(Allocator& allocator, ShaderSet& shaders,
+                                const SharedConstantSlotTable& slots,
+                                const shader::ShaderTypeName& type,
+                                const shader::ShaderParameterLayout& layout,
+                                RayShadowStage& out) noexcept {
+    auto pass = post_pass::OpenPass(allocator, shaders, type, 0, layout);
     if (!pass) {
         return Result<void>::Failure(pass.Error());
     }
@@ -55,18 +56,6 @@ OpenRayShadowStage(Allocator& allocator, ShaderSet& shaders, const SharedConstan
 }
 
 } // namespace
-
-graphics::PipelineBindingNames RayShadowStageNames(const char* output,
-                                                   const char* secondOutput) noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RaySceneName;
-    names.bufferViews[1] = RayGeometriesName;
-    names.bufferViews[2] = RayTrianglesName;
-    names.bufferViews[3] = RayShadowLightDataName;
-    names.writableTextures[0] = output;
-    names.writableTextures[1] = secondOutput;
-    return names;
-}
 
 Result<post_pass::PassTarget> CreateRayShadowLayers(RenderGraph& graph, IntVec2 size, uint32 layers,
                                                     graphics::PixelFormat format,
@@ -117,28 +106,26 @@ Result<void> OpenRayShadow(Allocator& allocator, ShaderSet& shaders,
     struct Request {
         const shader::ShaderTypeName& type;
         shader::ShaderParameterLayout layout;
-        graphics::PipelineBindingNames names;
         RayShadowStage RayShadowShaders::* stage;
     };
     const Request requests[] = {
         {RayShadowTraceComputeType, shader::ShaderParameterLayoutOf<RayShadowTraceParameters>(),
-         RayShadowStageNames(RayShadowMaskOutputName, RayShadowDistanceOutputName),
          &RayShadowShaders::trace},
         {RayShadowSurfaceComputeType, shader::ShaderParameterLayoutOf<RayShadowSurfaceParameters>(),
-         RayShadowStageNames(RayShadowSurfaceOutputName), &RayShadowShaders::surface},
+         &RayShadowShaders::surface},
         {RayShadowPrepareComputeType, shader::ShaderParameterLayoutOf<RayShadowPrepareParameters>(),
-         RayShadowStageNames(RayShadowSignalOutputName), &RayShadowShaders::prepare},
+         &RayShadowShaders::prepare},
         {RayShadowFilterComputeType, shader::ShaderParameterLayoutOf<RayShadowFilterParameters>(),
-         RayShadowStageNames(RayShadowSignalOutputName), &RayShadowShaders::filter},
+         &RayShadowShaders::filter},
         {RayShadowTemporalComputeType,
          shader::ShaderParameterLayoutOf<RayShadowTemporalParameters>(),
-         RayShadowStageNames(RayShadowSignalOutputName), &RayShadowShaders::temporal},
+         &RayShadowShaders::temporal},
         {RayShadowResolveComputeType, shader::ShaderParameterLayoutOf<RayShadowResolveParameters>(),
-         RayShadowStageNames(RayShadowMaskOutputName), &RayShadowShaders::resolve}};
+         &RayShadowShaders::resolve}};
     RayShadowShaders opened;
     for (const Request& request : requests) {
         if (auto stage = OpenRayShadowStage(allocator, shaders, slots, request.type, request.layout,
-                                            request.names, opened.*request.stage);
+                                            opened.*request.stage);
             !stage) {
             return stage;
         }
@@ -148,7 +135,7 @@ Result<void> OpenRayShadow(Allocator& allocator, ShaderSet& shaders,
     if (auto stage =
             OpenRayShadowStage(allocator, shaders, slots, RayShadowSurfaceErrorComputeType,
                                shader::ShaderParameterLayoutOf<RayShadowSurfaceErrorParameters>(),
-                               RayShadowSurfaceErrorNames(), opened.surfaceError);
+                               opened.surfaceError);
         !stage && stage.Error() != ErrorCode::NotFound) {
         return stage;
     }
@@ -205,9 +192,8 @@ Result<RayShadowTargets> AddRayShadowPasses(RenderGraph& graph, PipelineCache& c
         const RayShadowTraceConstants constants =
             MakeRayShadowTraceConstants(inputs.lights[layer], layer, settings);
         if (auto traced = engine_compute::AddSharedDispatch(
-                graph, cache, shaders, opened.trace.pass.entry, *opened.trace.pass.map,
-                RayShadowStageNames(RayShadowMaskOutputName, RayShadowDistanceOutputName),
-                parameters, constants, *inputs.bindings, opened.trace.slots,
+                graph, cache, shaders, opened.trace.pass.entry, *opened.trace.pass.map, parameters,
+                constants, *inputs.bindings, opened.trace.slots,
                 post_pass::GroupsOf(inputs.renderSize), RayShadowPassName);
             !traced) {
             return Out::Failure(traced.Error());

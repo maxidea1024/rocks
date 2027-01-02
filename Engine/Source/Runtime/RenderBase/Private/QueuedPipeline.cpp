@@ -64,10 +64,6 @@ Result<void> QueuedPipeline::Assign(const PipelineWork& work) noexcept {
     isCompute_ = work.compute != nullptr;
     if (isCompute_) {
         compute_ = *work.compute;
-        compute_.state.compile = nullptr;
-        if (auto copied = CopyNames(compute_.state.bindings); !copied) {
-            return copied;
-        }
     } else {
         graphics_ = *work.graphics;
         graphics_.pixelSet = &work.PixelSet();

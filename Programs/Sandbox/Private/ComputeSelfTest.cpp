@@ -136,17 +136,9 @@ struct ComputeBench {
         request.set = set;
         auto entry = set->FindEntry(type.nameHash);
         request.computeEntry = entry ? entry.Value() : render::NoShaderSetEntry;
-        request.state.drawConstantBytes = sizeof(SequenceConstants);
         return request;
     }
 };
-
-// 수열 파이프라인 요청이다(쓰기 slot 0 = Values).
-ComputePipelineRequest SequenceRequest(const ComputeBench& bench) noexcept {
-    ComputePipelineRequest request = bench.Request(shaders::GraphSequenceCS);
-    request.state.bindings.writableBuffers[0] = "Values";
-    return request;
-}
 
 // handle의 장치 버퍼를 words로 읽는다.
 bool ReadWords(ComputeBench& bench, RenderHandle handle, usize count,
@@ -217,7 +209,7 @@ void RunGraph(ComputeBench& bench, bool async, ComputeRun& run) noexcept {
 
         // 수열: 직접 dispatch(그룹 4, 마지막 그룹은 일부 스레드만 쓴다).
         if (ok) {
-            const ComputePipelineRequest request = SequenceRequest(bench);
+            const ComputePipelineRequest request = bench.Request(shaders::GraphSequenceCS);
             GraphPassAccesses accesses(graph);
             accesses.BufferView(valuesWrite.Value(), ResourceAccess::UavCompute);
             GraphComputeDispatch dispatch;
@@ -238,8 +230,7 @@ void RunGraph(ComputeBench& bench, bool async, ComputeRun& run) noexcept {
 
         // 인자: compute가 raw 버퍼에 간접 인자를 쓴다.
         if (ok) {
-            ComputePipelineRequest request = bench.Request(shaders::GraphArgumentsCS);
-            request.state.bindings.writableBuffers[0] = "Arguments";
+            const ComputePipelineRequest request = bench.Request(shaders::GraphArgumentsCS);
             GraphPassAccesses accesses(graph);
             accesses.BufferView(argumentsWrite.Value(), ResourceAccess::UavCompute);
             GraphComputeDispatch dispatch;
@@ -260,9 +251,7 @@ void RunGraph(ComputeBench& bench, bool async, ComputeRun& run) noexcept {
         // 무늬: 앞 pass가 쓴 인자로 간접 dispatch하고 수열을 SRV view로 읽는다(인자 버퍼의
         // IndirectArgs 접근은 도우미가 더한다).
         if (ok) {
-            ComputePipelineRequest request = bench.Request(shaders::GraphPatternCS);
-            request.state.bindings.bufferViews[0] = "ReadValues";
-            request.state.bindings.writableTextures[0] = "Pattern";
+            const ComputePipelineRequest request = bench.Request(shaders::GraphPatternCS);
             GraphPassAccesses accesses(graph);
             accesses.BufferView(valuesRead.Value(), ResourceAccess::SrvCompute)
                 .TextureView(patternWrite.Value(), ResourceAccess::UavCompute);
@@ -374,9 +363,10 @@ void RunRejections(ComputeBench& bench) noexcept {
         GraphPassAccesses accesses(graph);
         GraphComputeDispatch dispatch;
         dispatch.groups = ComputeGroupCount{limit + 1, 1, 1};
-        auto added = graph.AddComputePass(
-            RejectedName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects, accesses,
-            *bench.cache, SequenceRequest(bench), dispatch, [](GraphPassContext&) noexcept {});
+        auto added = graph.AddComputePass(RejectedName, GraphPassKind::Compute,
+                                          GraphPassFlags::HasSideEffects, accesses, *bench.cache,
+                                          bench.Request(shaders::GraphSequenceCS), dispatch,
+                                          [](GraphPassContext&) noexcept {});
         Check(limit != 0 && added.Error() == ErrorCode::InvalidArgument &&
                   Mentions(graph, "over the device limit") &&
                   graph.Execute().Error() == ErrorCode::InvalidArgument,
@@ -386,10 +376,10 @@ void RunRejections(ComputeBench& bench) noexcept {
     {
         RenderGraph graph(bench.Desc());
         GraphPassAccesses accesses(graph);
-        auto added = graph.AddComputePass(RejectedName, GraphPassKind::Raster,
-                                          GraphPassFlags::HasSideEffects, accesses, *bench.cache,
-                                          SequenceRequest(bench), GraphComputeDispatch{},
-                                          [](GraphPassContext&) noexcept {});
+        auto added = graph.AddComputePass(
+            RejectedName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects, accesses,
+            *bench.cache, bench.Request(shaders::GraphSequenceCS), GraphComputeDispatch{},
+            [](GraphPassContext&) noexcept {});
         Check(added.Error() == ErrorCode::InvalidArgument && Mentions(graph, "must be a Compute") &&
                   graph.Execute().Error() == ErrorCode::InvalidArgument,
               "a raster compute pass is rejected");

@@ -111,9 +111,9 @@ inline constexpr shader::ShaderTypeDesc DirectionalMaskDesc = MakePageType(
 inline constexpr shader::ShaderTypeDesc LocalMaskDesc =
     MakePageType(VirtualShadowLocalMaskComputeType,
                  "/Engine/Private/VirtualShadow/VirtualShadowLocalMask.rsf", LocalMaskLayouts);
-inline constexpr shader::ShaderTypeDesc VisualizeDesc =
+inline constexpr shader::ShaderTypeDesc VisualizeDesc = shader::CreatedOnUse(
     MakePageType(VirtualShadowVisualizeComputeType,
-                 "/Engine/Private/VirtualShadow/VirtualShadowVisualize.rsf", VisualizeLayouts);
+                 "/Engine/Private/VirtualShadow/VirtualShadowVisualize.rsf", VisualizeLayouts));
 inline constexpr shader::ShaderTypeDesc MeshCullDesc =
     MakePageType(VirtualShadowMeshCullComputeType,
                  "/Engine/Private/VirtualShadow/VirtualShadowMeshCull.rsf", MeshLayouts);

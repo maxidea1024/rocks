@@ -110,6 +110,10 @@ uint32 SplitCount(uint32 factor) noexcept {
     return factor > PolytePatchMaxFactor ? math::Min(pieces, PolytePatchMaxFactor) : 1;
 }
 
+float RefitScale(float use) noexcept {
+    return math::Clamp(0.5f / use, 0.125f, 0.5f);
+}
+
 uint32 EdgeFactor(const EdgeFactorView& view, const Vec3& position0, const Vec3& position1,
                   float depth0, float depth1) noexcept {
     const float nearest = math::Min(depth0, depth1);

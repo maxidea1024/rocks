@@ -147,13 +147,11 @@ bool BuildPipelineKey(const graphics::PipelineDesc& state, PipelineCacheKey& out
     return !key.Failed();
 }
 
-bool BuildPipelineKey(const graphics::ComputePipelineDesc& state, PipelineCacheKey& out) noexcept {
+bool BuildComputePipelineKey(PipelineCacheKey& out) noexcept {
     out.bytes.Clear();
     KeyWriter key(out.bytes);
     key.Put(ComputeKeyKind);
     key.Bytes(out.code.bytes, sizeof(out.code.bytes));
-    key.Put(state.drawConstantBytes);
-    PutNames(key, state.bindings);
     out.hash = HashKey(out.bytes.View());
     return !key.Failed();
 }

@@ -1,5 +1,6 @@
 #include "RecordingDevice.h"
 #include "RegistryShaderSet.h"
+#include "UtilityShaderLayout.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
@@ -24,6 +25,7 @@
 // 캐시(부호화·키·상한·Retire). 실제 픽셀은 Sandbox self-test(UtilityPassSelfTest.cpp)가 본다.
 using namespace rocks;
 using namespace rocks::render;
+using rocks::render::testing::FillUtilityLayout;
 using rocks::render::testing::RecordingDevice;
 using rocks::render::testing::RegistryShaderSet;
 
@@ -369,7 +371,7 @@ TEST(RenderBase_ClearResourcesRecording) {
     shader::ShaderTypeRegistry registry(Allocator_());
     REQUIRE(registry.Register(EngineShaderTypes()));
     REQUIRE(registry.Freeze());
-    RegistryShaderSet shaders(Allocator_(), device, registry);
+    RegistryShaderSet shaders(Allocator_(), device, registry, &FillUtilityLayout);
     REQUIRE(shaders.ready);
     PipelineCache cache(Allocator_(), device);
 

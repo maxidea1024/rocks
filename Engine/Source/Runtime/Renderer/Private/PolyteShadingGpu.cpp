@@ -336,8 +336,7 @@ PolyteShadingGpu::AddTiles(const SceneGpuFrame& frame,
     const auto dispatch = [&](const PostShaderPass& pass, ComputeGroupCount groups,
                               TraceScopeName& name) noexcept {
         return engine_compute::AddDispatch(graph, frame.cache, frame.shaders, pass.entry, *pass.map,
-                                           polyte_shading::BindingNames(), bin, constants,
-                                           GraphTextureView{}, groups, name);
+                                           bin, constants, groups, name);
     };
 
     auto added = polyte_shading::AddFullscreen(

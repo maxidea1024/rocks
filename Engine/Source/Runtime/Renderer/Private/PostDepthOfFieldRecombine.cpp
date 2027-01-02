@@ -19,12 +19,6 @@ TraceScopeName DepthOfFieldRecombinePassName("Renderer.DepthOfFieldRecombine");
 // 셰이더 난수의 프레임 주기다(UE StateFrameIndexMod8).
 constexpr uint32 RecombineNoisePeriod = 8;
 
-graphics::PipelineBindingNames RecombineBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofRecombineTarget";
-    return names;
-}
-
 bool ReadsSetupFull(const DepthOfFieldPlan& plan) noexcept {
     return plan.recombineQuality > 0 && !plan.alpha;
 }
@@ -46,8 +40,7 @@ Result<void> depth_of_field::OpenRecombine(Allocator& allocator, ShaderSet& shad
 
         auto pass = depth_of_field::OpenPass(
             allocator, shaders, DepthOfFieldRecombineComputeType, permutation,
-            shader::ShaderParameterLayoutOf<DepthOfFieldRecombineParameters>(),
-            RecombineBindingNames());
+            shader::ShaderParameterLayoutOf<DepthOfFieldRecombineParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }
@@ -167,10 +160,10 @@ AddDepthOfFieldRecombinePass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     const DepthOfFieldShaders::Pass& pass = opened.recombine[DepthOfFieldRecombinePermutation(
         static_cast<uint32>(plan.recombineQuality), plan.gatherForeground, plan.gatherBackground,
         bokeh, plan.alpha)];
-    if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, pass.entry, *pass.map, RecombineBindingNames(), parameters,
-            &constants, depth_of_field::GroupsOf(plan.fullSize), DepthOfFieldRecombinePassName,
-            "depth of field recombine");
+    if (auto added =
+            AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map, parameters,
+                                     &constants, depth_of_field::GroupsOf(plan.fullSize),
+                                     DepthOfFieldRecombinePassName, "depth of field recombine");
         !added) {
         return ResultType::Failure(added.Error());
     }

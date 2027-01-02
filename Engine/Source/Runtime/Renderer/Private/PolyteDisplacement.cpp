@@ -27,4 +27,16 @@ PolyteDisplacementRow MakePolyteDisplacementRow(const RenderMaterialDisplacement
     return row;
 }
 
+float PolyteFlatDepthOf(const RenderMaterialDisplacement& displacement) noexcept {
+    const PolyteDisplacementRow row = MakePolyteDisplacementRow(displacement, 1.0f);
+    if (row.fadeEnd >= PolyteNoDisplacementFade) {
+        return 0.0f;
+    }
+
+    // 셰이더의 PolyteLowestDisplacement와 같은 값이다.
+    const float lowest =
+        math::Min(-row.center * row.magnitude, (1.0f - row.center) * row.magnitude);
+    return lowest == 0.0f ? row.fadeEnd : -row.fadeEnd;
+}
+
 } // namespace rocks::render

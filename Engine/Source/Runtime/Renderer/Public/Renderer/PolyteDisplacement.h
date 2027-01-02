@@ -28,4 +28,9 @@ inline constexpr float PolyteNoDisplacementFade = 1.0e30f;
 ROCKS_RENDERER_API PolyteDisplacementRow MakePolyteDisplacementRow(
     const RenderMaterialDisplacement& displacement, float pixelsPerCentimeter) noexcept;
 
+// 변위가 사라지는 깊이다(Docs/Design/Polyte 9.4.2절). 인스턴스 배율이 1이고 거리 1 cm에 있는 1 cm가
+// 픽셀 하나인 view의 cm라, 다른 view에서는 그 픽셀 수를 곱한다. 사라지지 않으면 0이다. 그림자는
+// 변위가 사라지면 가장 안쪽으로 가므로(9.2절), 가장 안쪽이 바탕 표면이 아니면 음수로 알린다.
+ROCKS_RENDERER_API float PolyteFlatDepthOf(const RenderMaterialDisplacement& displacement) noexcept;
+
 } // namespace rocks::render

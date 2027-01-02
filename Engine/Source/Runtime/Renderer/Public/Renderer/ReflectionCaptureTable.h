@@ -62,6 +62,8 @@ struct ReflectionCapturePlan {
     // 한도 때문에 뺀 capture 수와 sky light 변화로 모두 다시 찍는가다(진단·시험).
     uint32 dropped = 0;
     bool recaptureAll = false;
+    // allowCapture가 거짓이라 미룬 capture 수다. 찍을 것이 없으면 0이다.
+    uint32 waitingForScene = 0;
     // texturesSettling 때문에 미룬 capture 수와, 이번 계획부터 미루기 시작했는지다.
     uint32 waitingForTextures = 0;
     bool textureWaitStarted = false;

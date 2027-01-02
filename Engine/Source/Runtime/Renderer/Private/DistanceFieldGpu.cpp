@@ -43,40 +43,6 @@ static_assert(DistanceFieldAtlasBricksPerAxis == MeshDistanceFieldAtlasBricksPer
                   DistanceFieldNoObject == NoDistanceFieldObject,
               "the shader layout must match the CPU distance field constants");
 
-graphics::PipelineBindingNames DistanceFieldUploadBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldUploadBricksName;
-    names.bufferViews[1] = DistanceFieldUploadDataName;
-    names.writableTextures[0] = DistanceFieldUploadTargetName;
-    return names;
-}
-
-graphics::PipelineBindingNames DistanceFieldCopyBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = DistanceFieldCopyTargetName;
-    return names;
-}
-
-graphics::PipelineBindingNames DistanceFieldSampleBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldObjectsName;
-    names.bufferViews[1] = DistanceFieldAssetsName;
-    names.bufferViews[2] = DistanceFieldIndirectionName;
-    names.bufferViews[3] = DistanceFieldSampleInputsName;
-    names.writableBuffers[0] = DistanceFieldSampleResultsName;
-    return names;
-}
-
-graphics::PipelineBindingNames DistanceFieldTraceBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = DistanceFieldObjectsName;
-    names.bufferViews[1] = DistanceFieldAssetsName;
-    names.bufferViews[2] = DistanceFieldIndirectionName;
-    names.bufferViews[3] = DistanceFieldTraceInputsName;
-    names.writableBuffers[0] = DistanceFieldTraceResultsName;
-    return names;
-}
-
 Result<GraphTextureView> DistanceFieldWriteView(RenderGraph& graph, GraphTexture texture) noexcept {
     graphics::TextureViewDesc write;
     write.access = graphics::ViewAccess::ReadWrite;
@@ -140,32 +106,28 @@ Result<void> OpenDistanceFieldShaders(Allocator& allocator, ShaderSet& shaders,
                                       DistanceFieldShaders& out) noexcept {
     auto upload =
         post_pass::OpenPass(allocator, shaders, DistanceFieldAtlasUploadComputeType, 0,
-                            shader::ShaderParameterLayoutOf<DistanceFieldAtlasUploadParameters>(),
-                            DistanceFieldUploadBindingNames());
+                            shader::ShaderParameterLayoutOf<DistanceFieldAtlasUploadParameters>());
     if (!upload) {
         return Result<void>::Failure(upload.Error());
     }
 
     auto copy =
         post_pass::OpenPass(allocator, shaders, DistanceFieldAtlasCopyComputeType, 0,
-                            shader::ShaderParameterLayoutOf<DistanceFieldAtlasCopyParameters>(),
-                            DistanceFieldCopyBindingNames());
+                            shader::ShaderParameterLayoutOf<DistanceFieldAtlasCopyParameters>());
     if (!copy) {
         return Result<void>::Failure(copy.Error());
     }
 
     auto sample =
         post_pass::OpenPass(allocator, shaders, DistanceFieldSampleComputeType, 0,
-                            shader::ShaderParameterLayoutOf<DistanceFieldSampleParameters>(),
-                            DistanceFieldSampleBindingNames());
+                            shader::ShaderParameterLayoutOf<DistanceFieldSampleParameters>());
     if (!sample) {
         return Result<void>::Failure(sample.Error());
     }
 
     auto trace =
         post_pass::OpenPass(allocator, shaders, DistanceFieldTraceSampleComputeType, 0,
-                            shader::ShaderParameterLayoutOf<DistanceFieldTraceSampleParameters>(),
-                            DistanceFieldTraceBindingNames());
+                            shader::ShaderParameterLayoutOf<DistanceFieldTraceSampleParameters>());
     if (!trace) {
         return Result<void>::Failure(trace.Error());
     }
@@ -396,8 +358,7 @@ Result<void> DistanceFieldGpu::PrepareAtlas(const SceneGpuFrame& frame, uint32 d
         parameters->distanceFieldCopyTarget.view = target.Value();
         if (auto added = engine_compute::AddDispatch(
                 frame.graph, frame.cache, frame.shaders, shaders_.copy.entry, *shaders_.copy.map,
-                DistanceFieldCopyBindingNames(), parameters, engine_compute::NoConstants{},
-                GraphTextureView{},
+                parameters, engine_compute::NoConstants{},
                 ComputeGroupCount{DistanceFieldAtlasBricksPerAxis, DistanceFieldAtlasBricksPerAxis,
                                   atlasDepth_},
                 DistanceFieldCopyPassName);
@@ -449,8 +410,7 @@ Result<void> DistanceFieldGpu::UploadBricks(const SceneGpuFrame& frame,
     constants.uploadControl = shader::ShaderUint4{count, 0u, 0u, 0u};
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.upload.entry, *shaders_.upload.map,
-        DistanceFieldUploadBindingNames(), parameters, constants, GraphTextureView{},
-        WrapGroupCount(math::Max(count, 1u)), DistanceFieldUploadPassName);
+        parameters, constants, WrapGroupCount(math::Max(count, 1u)), DistanceFieldUploadPassName);
 }
 
 void DistanceFieldGpu::ReportSettled(const MeshDistanceFieldStreaming& streaming) noexcept {
@@ -512,8 +472,7 @@ Result<void> DistanceFieldGpu::RecordSample(const SceneGpuFrame& frame, RenderSc
     constants.sampleControl = shader::ShaderUint4{count, 0u, 0u, 0u};
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.sample.entry, *shaders_.sample.map,
-        DistanceFieldSampleBindingNames(), parameters, constants, GraphTextureView{},
-        WrapGroupCount(GroupsFor(count, DistanceFieldSampleGroupSize)),
+        parameters, constants, WrapGroupCount(GroupsFor(count, DistanceFieldSampleGroupSize)),
         DistanceFieldSamplePassName);
 }
 
@@ -541,8 +500,8 @@ Result<void> DistanceFieldGpu::RecordTrace(const SceneGpuFrame& frame, RenderSce
     constants.sampleControl = shader::ShaderUint4{count, 0u, 0u, 0u};
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.trace.entry, *shaders_.trace.map,
-        DistanceFieldTraceBindingNames(), parameters, constants, GraphTextureView{},
-        WrapGroupCount(GroupsFor(count, DistanceFieldSampleGroupSize)), DistanceFieldTracePassName);
+        parameters, constants, WrapGroupCount(GroupsFor(count, DistanceFieldSampleGroupSize)),
+        DistanceFieldTracePassName);
 }
 
 void DistanceFieldGpu::RemoveScene(RenderSceneId scene, Array<RenderHandle>& retired) noexcept {

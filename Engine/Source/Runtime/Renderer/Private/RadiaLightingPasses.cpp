@@ -188,10 +188,10 @@ Result<void> AddLightingPass(const SceneGpuFrame& frame, const LightingPass& lig
                              const RadiaLightingParameters* parameters,
                              const RadiaLightingConstants& constants,
                              const SharedConstantBindings& bindings) noexcept {
-    return engine_compute::AddSharedDispatch(
-        frame.graph, frame.cache, frame.shaders, lighting.shader.entry, *lighting.shader.map,
-        lighting.tracesMeshes ? MeshShadowNames() : LightingNames(), parameters, constants,
-        bindings, lighting.slotMap, ComputeGroupCount{}, lighting.name, lighting.groups);
+    return engine_compute::AddSharedDispatch(frame.graph, frame.cache, frame.shaders,
+                                             lighting.shader.entry, *lighting.shader.map,
+                                             parameters, constants, bindings, lighting.slotMap,
+                                             ComputeGroupCount{}, lighting.name, lighting.groups);
 }
 
 RadiaLightingConstants LightingConstants(const SceneGpuFrame& frame,
@@ -377,10 +377,10 @@ Result<void> AddArgumentsPass(const SceneGpuFrame& frame, const RadiaLightingSha
     RadiaLightingArgumentsConstants constants{};
     constants.argumentsControl =
         shader::ShaderUint4{request.firstState, request.count, request.limit, request.multiplier};
-    return engine_compute::AddDispatch(
-        frame.graph, frame.cache, frame.shaders, shaders.arguments.entry, *shaders.arguments.map,
-        ArgumentsNames(), parameters, constants, GraphTextureView{},
-        ComputeGroupCount{request.count, 1, 1}, RadiaLightingArgumentsPassName);
+    return engine_compute::AddDispatch(frame.graph, frame.cache, frame.shaders,
+                                       shaders.arguments.entry, *shaders.arguments.map, parameters,
+                                       constants, ComputeGroupCount{request.count, 1, 1},
+                                       RadiaLightingArgumentsPassName);
 }
 
 Result<void> AddSelectPasses(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
@@ -430,9 +430,9 @@ Result<void> AddSelectPasses(const SceneGpuFrame& frame, const RadiaLightingShad
         {shaders.bucket, ComputeGroupCount{1, 1, 1}, RadiaLightingBucketPassName},
         {shaders.tiles, pages, RadiaLightingTilesPassName}};
     for (const SelectPass& pass : passes) {
-        if (auto added = engine_compute::AddDispatch(
-                frame.graph, frame.cache, frame.shaders, pass.shader.entry, *pass.shader.map,
-                SelectNames(), parameters, constants, GraphTextureView{}, pass.groups, pass.name);
+        if (auto added = engine_compute::AddDispatch(frame.graph, frame.cache, frame.shaders,
+                                                     pass.shader.entry, *pass.shader.map,
+                                                     parameters, constants, pass.groups, pass.name);
             !added) {
             return added;
         }
@@ -475,8 +475,8 @@ Result<void> AddCombinePass(const SceneGpuFrame& frame, const RadiaLightingShade
     constants.combineAtlas.z = 1.0f / inputs.quality.diffuseColorBoost;
     const PostShaderPass& pass = storesIndirect ? shaders.storeIndirect : shaders.combine;
     return engine_compute::AddDispatch(
-        frame.graph, frame.cache, frame.shaders, pass.entry, *pass.map, CombineNames(), parameters,
-        constants, GraphTextureView{}, ComputeGroupCount{}, RadiaLightingCombinePassName,
+        frame.graph, frame.cache, frame.shaders, pass.entry, *pass.map, parameters, constants,
+        ComputeGroupCount{}, RadiaLightingCombinePassName,
         engine_compute::IndirectGroups{request.tileArguments, RadiaLightingArgumentsPerElement});
 }
 
@@ -487,69 +487,6 @@ SamplerOverride TexelSampler() noexcept {
     desc.addressV = graphics::AddressMode::Clamp;
     desc.addressW = graphics::AddressMode::Clamp;
     return SamplerOverride::Of(desc);
-}
-
-graphics::PipelineBindingNames SelectNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaCardsName;
-    names.bufferViews[1] = RadiaCardPagesName;
-    names.bufferViews[2] = RadiaLightingViewsName;
-    names.writableBuffers[0] = RadiaLightingStateName;
-    names.writableBuffers[1] = RadiaPageUpdatesName;
-    names.writableBuffers[2] = RadiaLightingTilesName;
-    return names;
-}
-
-graphics::PipelineBindingNames ArgumentsNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaLightingCountsName;
-    names.writableBuffers[0] = RadiaLightingArgumentsName;
-    return names;
-}
-
-graphics::PipelineBindingNames LightingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "forwardLight_lightData";
-    names.bufferViews[1] = RadiaCardsName;
-    names.bufferViews[2] = RadiaCardPagesName;
-    names.bufferViews[3] = RadiaLightingViewsName;
-    names.bufferViews[4] = RadiaTileListName;
-    names.bufferViews[5] = RadiaPageUpdateListName;
-    names.bufferViews[6] = GlobalDistanceFieldClipmapsName;
-    names.bufferViews[7] = GlobalDistanceFieldPageTableName;
-    names.bufferViews[8] = DistanceFieldObjectsName;
-    names.bufferViews[9] = DistanceFieldAssetsName;
-    names.bufferViews[10] = DistanceFieldIndirectionName;
-    names.bufferViews[11] = RadiaShadowTileListName;
-    names.bufferViews[12] = RadiaShadowObjectListName;
-    names.bufferViews[13] = RaySceneName;
-    names.bufferViews[14] = RayGeometriesName;
-    names.bufferViews[15] = RayTrianglesName;
-    names.writableBuffers[0] = RadiaLightingStateName;
-    names.writableBuffers[1] = RadiaTileLightsName;
-    names.writableBuffers[2] = RadiaLightTilesName;
-    names.writableBuffers[3] = RadiaLightVisibilityName;
-    names.writableTextures[4] = RadiaDirectTargetName;
-    return names;
-}
-
-graphics::PipelineBindingNames MeshShadowNames() noexcept {
-    graphics::PipelineBindingNames names = LightingNames();
-    // 하드웨어 광선의 장면 대신 지형 카드의 페이지 표를 읽는다.
-    names.bufferViews[13] = RadiaPagesName;
-    names.bufferViews[14] = nullptr;
-    names.bufferViews[15] = nullptr;
-    return names;
-}
-
-graphics::PipelineBindingNames CombineNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaCardPagesName;
-    names.bufferViews[1] = RadiaTileListName;
-    names.bufferViews[2] = RadiaLightingCountsName;
-    names.writableTextures[0] = RadiaFinalTargetName;
-    names.writableTextures[1] = RadiaIndirectTargetName;
-    return names;
 }
 
 Result<void> BuildSlotMaps(ShaderSet& shaders, const SharedConstantSlotTable& slots,

@@ -7,6 +7,7 @@
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <Platform/ThreadStack.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 namespace rocks::render {
 
@@ -617,9 +618,14 @@ Result<FrameTicket> RenderLane::BeginFrame() noexcept {
 
     // 빈 slot이 없거나 상한에 닿았으면 가장 오래된 프레임의 GPU 완료를 기다린다. 프레임은 순서대로
     // 끝나므로 두 slot이 비면 그보다 앞선 프레임도 모두 끝났다.
-    auto freed = WaitUntil(HangPolicy::Fail, [this, &isFree]() noexcept {
-        return isFree() || failure_ != ErrorCode::None;
-    });
+    auto freed = Result<void>::Success();
+    {
+        ROCKS_TRACE_CPU_SCOPE("RenderLane.WaitForFrame");
+        freed = WaitUntil(HangPolicy::Fail, [this, &isFree]() noexcept {
+            return isFree() || failure_ != ErrorCode::None;
+        });
+    }
+
     if (!freed) {
         return Result<FrameTicket>::Failure(freed.Error());
     }

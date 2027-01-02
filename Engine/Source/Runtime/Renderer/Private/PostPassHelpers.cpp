@@ -16,6 +16,12 @@ TraceScopeName EmptyPassName("Renderer.PostEmpty");
 
 Result<PostShaderPass> OpenPass(Allocator& allocator, ShaderSet& shaders,
                                 const shader::ShaderTypeName& type, uint32 permutation,
+                                const shader::ShaderParameterLayout& layout) noexcept {
+    return OpenPass(allocator, shaders, type, permutation, layout, {}, NoShaderSetEntry);
+}
+
+Result<PostShaderPass> OpenPass(Allocator& allocator, ShaderSet& shaders,
+                                const shader::ShaderTypeName& type, uint32 permutation,
                                 const shader::ShaderParameterLayout& layout,
                                 const graphics::PipelineBindingNames& names,
                                 uint32 vertexEntry) noexcept {
@@ -30,10 +36,11 @@ Result<PostShaderPass> OpenPass(Allocator& allocator, ShaderSet& shaders,
         shaders.BindingLayout(drawn ? vertexEntry : entry.Value()),
         drawn ? shaders.BindingLayout(entry.Value()) : nullptr};
     const char* reason = nullptr;
-    auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
+    auto built = drawn ? ShaderResourceMap::Build(allocator, layout, stages, names, &reason)
+                       : ShaderResourceMap::BuildCompute(allocator, layout, stages[0], &reason);
     if (!built) {
-        Log::Error(LogRenderer, "Renderer post process {Type} resource map failed: {Reason}",
-                   type.name, reason != nullptr ? reason : "no reason");
+        Log::Error(LogRenderer, "Renderer pass {Type} resource map failed: {Reason}", type.name,
+                   reason != nullptr ? reason : "no reason");
         return ResultType::Failure(built.Error());
     }
 

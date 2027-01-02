@@ -79,10 +79,9 @@ struct SuperResolutionPassDesc {
     const char* what = "";
 };
 
-// pass의 정보다. 쓰기 이름은 그 순열이 선언한 것만 넣는다.
+// pass의 정보다.
 UpscalerComputePassInfo SuperResolutionPassInfo(uint32 index) noexcept {
     UpscalerComputePassInfo info;
-    StringView(&writes)[graphics::MaxPipelineNamedSlots] = info.bindings.writableTextures;
     const auto fill = [&info](const shader::ShaderTypeName& type,
                               const shader::ShaderParameterLayout& layout, TraceScopeName& name,
                               const char* what, uint32 permutation) noexcept {
@@ -105,89 +104,44 @@ UpscalerComputePassInfo SuperResolutionPassInfo(uint32 index) noexcept {
         fill(SuperResolutionDilateVelocityComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionDilateVelocityParameters>(),
              SuperResolutionDilateName, "super resolution dilate velocity", permutation);
-        writes[0] = "tsrClosestDepthTarget";
-        writes[1] = "tsrReprojectionTarget";
-        writes[2] = "tsrDilateMaskTarget";
-        writes[3] = "tsrOccluderTarget";
-        if ((permutation & SuperResolutionFieldPermutation) != 0) {
-            writes[4] = "tsrJacobianTarget";
-            writes[5] = "tsrBoundaryTarget";
-        }
     } else if (permutationOf(SuperResolutionPass::DecimateHistoryFirst,
                              SuperResolutionGuidePermutationCount, permutation)) {
         fill(SuperResolutionDecimateHistoryComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionDecimateHistoryParameters>(),
              SuperResolutionDecimateName, "super resolution decimate history", permutation);
-        writes[0] = "tsrGuideTarget";
-        writes[1] = "tsrDecimateMaskTarget";
-        writes[2] = "tsrFilledReprojectionTarget";
-        if ((permutation & SuperResolutionAlphaPermutation) != 0) {
-            writes[3] = "tsrGuideUncertaintyTarget";
-        }
-
-        if ((permutation & SuperResolutionFlickerPermutation) != 0) {
-            writes[4] = "tsrFlickerTarget";
-        }
-
-        if ((permutation & SuperResolutionResurrectionPermutation) != 0) {
-            writes[5] = "tsrMovedResurrectedGuideTarget";
-            if ((permutation & SuperResolutionAlphaPermutation) != 0) {
-                writes[6] = "tsrMovedResurrectedUncertaintyTarget";
-            }
-        }
     } else if (index == static_cast<uint32>(SuperResolutionPass::DetectThinGeometry)) {
         fill(SuperResolutionDetectThinGeometryComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionDetectThinGeometryParameters>(),
              SuperResolutionThinName, "super resolution detect thin geometry", 0);
-        writes[0] = "tsrThinGeometryTarget";
-        writes[1] = "tsrCoverageHistoryTarget";
     } else if (permutationOf(SuperResolutionPass::MeasureFlickerFirst,
                              SuperResolutionFlickerPermutationCount, permutation)) {
         fill(SuperResolutionMeasureFlickerComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionMeasureFlickerParameters>(),
              SuperResolutionFlickerName, "super resolution measure flicker", permutation);
-        writes[0] = "tsrFlickerErrorTarget";
-        writes[1] = "tsrFlickerHistoryTarget";
     } else if (permutationOf(SuperResolutionPass::RejectShadingFirst,
                              SuperResolutionRejectPermutationCount, permutation)) {
         fill(SuperResolutionRejectShadingComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionRejectShadingParameters>(),
              SuperResolutionRejectName, "super resolution reject shading", permutation);
-        writes[0] = "tsrRejectionTarget";
-        writes[1] = "tsrGuideHistoryTarget";
-        writes[2] = "tsrEdgeLumaTarget";
-        writes[3] = "tsrEdgeMaskTarget";
-        if ((permutation & SuperResolutionAlphaPermutation) != 0) {
-            writes[4] = "tsrGuideHistoryUncertaintyTarget";
-        }
     } else if (index == static_cast<uint32>(SuperResolutionPass::SpatialAntiAliasing)) {
         fill(SuperResolutionSpatialAntiAliasingComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionSpatialAntiAliasingParameters>(),
              SuperResolutionSpatialName, "super resolution spatial anti-aliasing", 0);
-        writes[0] = "tsrEdgeOffsetTarget";
     } else if (permutationOf(SuperResolutionPass::UpdateHistoryFirst,
                              SuperResolutionUpdatePermutationCount, permutation)) {
         fill(SuperResolutionUpdateHistoryComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionUpdateHistoryParameters>(),
              SuperResolutionUpdateName, "super resolution update history", permutation);
-        const bool alpha = (permutation & SuperResolutionAlphaPermutation) != 0;
-        writes[0] = alpha ? "tsrHistoryColorAlphaTarget" : "tsrHistoryColorTarget";
-        writes[1] = "tsrHistoryValidityTarget";
-        if ((permutation & SuperResolutionWriteOutputPermutation) != 0) {
-            writes[2] = "tsrOutputTarget";
-        }
     } else if (permutationOf(SuperResolutionPass::VisualizeFirst,
                              SuperResolutionVisualizePermutationCount, permutation)) {
         fill(SuperResolutionVisualizeComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionVisualizeParameters>(),
              SuperResolutionVisualizeName, "super resolution visualization", permutation);
         info.rootBytes = sizeof(SuperResolutionVisualizeConstants);
-        writes[0] = "tsrOutputTarget";
     } else {
         fill(SuperResolutionResolveHistoryComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionResolveHistoryParameters>(),
              SuperResolutionResolveName, "super resolution resolve history", 0);
-        writes[0] = "tsrOutputTarget";
     }
 
     return info;

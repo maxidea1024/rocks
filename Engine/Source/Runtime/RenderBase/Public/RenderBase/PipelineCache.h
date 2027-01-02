@@ -41,8 +41,6 @@
 //   render::ComputePipelineRequest compute;
 //   compute.set = &set;
 //   compute.computeEntry = reduce.Entry();          // TypedShader<ReduceCS>::Find(set)
-//   compute.state.drawConstantBytes = 16;
-//   compute.state.bindings.writableBuffers[0] = "Output";
 //   auto pipeline = cache.FindOrCreate(compute);
 //
 // 미리 만들기(Docs/Design/PipelinePrewarm 5.3절)는 PipelineCompiler를 받은 캐시만 한다.
@@ -83,11 +81,12 @@ struct GraphicsPipelineRequest {
     graphics::PipelineDesc state;
 };
 
-// compute 파이프라인 요청이다. state.computeShader는 무시한다(캐시가 집합에서 채운다).
+// compute 파이프라인 요청이다. slot 이름과 상수 크기는 캐시가 셰이더의 바인딩 layout에서 만든다
+// (ComputePipelineState.h의 FillComputeState — Docs/Design/PipelinePrewarm 5b.2a절). 자원을 묶는 쪽도
+// 같은 헤더에서 slot을 얻는다.
 struct ComputePipelineRequest {
     ShaderSet* set = nullptr;
     uint32 computeEntry = NoShaderSetEntry;
-    graphics::ComputePipelineDesc state;
 };
 
 class ROCKS_RENDERBASE_API PipelineCache {
@@ -120,7 +119,8 @@ public:
 
     // compute 판이다. 규칙은 위와 같고 단계 검사는 CS 하나다(단계 사이 연결 검사는 없다). 실패:
     // 집합 없음·항목 번호 밖·단계가 CS가 아님 InvalidArgument, 집합 Ready 아님 NotReady·Retire됨
-    // Destroyed, 장치 셰이더·파이프라인 생성 실패는 그 오류(Device::CreateComputePipeline).
+    // Destroyed, 셰이더의 자원이 slot보다 많음 CapacityExceeded, 장치 셰이더·파이프라인 생성 실패는 그
+    // 오류(Device::CreateComputePipeline). 코드의 해시가 바인딩 layout까지 덮으므로 키는 코드 하나다.
     Result<graphics::PipelineHandle> FindOrCreate(const ComputePipelineRequest& request) noexcept;
 
     // 미리 만들어 달라고 한다. 기다리지 않는다. 같은 것이 이미 있으면 그 번호를 주고, 더 급한
