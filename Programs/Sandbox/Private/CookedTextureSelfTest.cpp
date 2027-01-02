@@ -394,7 +394,7 @@ bool RunMode(const char* name, render::RenderLaneMode mode, graphics::Device& de
         }
 
         CheckCapturePixel(screen.Renderer().CapturedPixels(check.slot), check.x, check.y,
-                          check.expected, SceneCaptureTolerance, name, modeName, check.what,
+                          check.expected, check.tolerance, name, modeName, check.what,
                           cookedFailures);
     }
 

@@ -31,6 +31,8 @@ struct SceneCheck {
     uint32 x = 0;
     uint32 y = 0;
     DisplayPixel expected{};
+    // 쿠킹한 텍스처의 채널 허용 차다. 색 블록(BC1·BC3)의 표본점은 장치마다 다른 사이 색만큼 넓다.
+    int tolerance = SceneCaptureTolerance;
     char what[MaxSceneCheckName] = {};
 };
 

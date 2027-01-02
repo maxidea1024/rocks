@@ -2,6 +2,7 @@
 
 #include "TexelCodec.h"
 
+#include <Texture/TextureBlockDecode.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,8 +29,11 @@ constexpr CrossCell CrossCells[graphics::CubeFaceCount] = {{2, 1, 0}, {0, 1, 1},
                                                            {1, 2, 3}, {1, 1, 4}, {3, 1, 5}};
 constexpr uint32 CrossColumns = 4;
 constexpr uint32 CrossRows = 3;
-// 장치 사이 대조의 기준(처음 돈 장치)을 담을 수 있는 key 수다(장면 64 × 점 8).
-constexpr uint32 MaxReferenceKeys = 64 * MaxScenePoints;
+// 색 블록(BC1·BC3)에서 장치가 끝점 사이 색을 푸는 식의 차이다(블록의 색 범위에 대한 비율). D3D 식은
+// 1/3이고 NVIDIA GPU의 초록은 (80 + 1/4) / 256이라 범위의 2%쯤 다르다(RTX 3070 Ti에서 잼).
+constexpr double ColorBlockDeviceError = 0.03;
+// 장치 사이 대조의 기준(처음 돈 장치)을 담을 수 있는 key 수다(capture 자리마다 점 8).
+constexpr uint32 MaxReferenceKeys = screen::MaxCaptureSlots * MaxScenePoints;
 constexpr usize MaxDeviceName = 64;
 constexpr usize MaxGroups = 2;
 
@@ -59,8 +63,10 @@ bool PixelAt(const uint8* pixels, usize size, uint32 x, uint32 y, int (&rgb)[3])
 }
 
 void AddCheck(Array<SceneCheck>& checks, uint32 key, uint32 slot, uint32 x, uint32 y,
-              const DisplayPixel& expected, const char* sceneName, const char* point) noexcept {
+              const DisplayPixel& expected, const char* sceneName, const char* point,
+              int tolerance = SceneCaptureTolerance) noexcept {
     SceneCheck check;
+    check.tolerance = tolerance;
     check.key = key;
     check.slot = slot;
     check.x = x;
@@ -175,6 +181,62 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
 
         return true;
     };
+    // 표본이 읽는 texel들의 색 블록에서 채널의 가장 큰 범위를 저장 값(sRGB면 부호화 값)으로 구해,
+    // 그 비율만큼 허용 차를 넓힌다. 한 색 블록과 다른 형식은 그대로다.
+    TextureBlockFormat blockFormat = TextureBlockFormat::Bc1;
+    const bool isColorBlock =
+        TextureBlockFormatOf(format, blockFormat) &&
+        (blockFormat == TextureBlockFormat::Bc1 || blockFormat == TextureBlockFormat::Bc3);
+    const bool isSrgb = graphics::GetPixelFormatInfo(format).srgb;
+    auto blockRange = [&](uint32 slice, uint32 z, uint32 texelX, uint32 texelY) noexcept -> double {
+        const uint32 left = texelX - texelX % TextureBlockSize;
+        const uint32 top = texelY - texelY % TextureBlockSize;
+        double lowest[3] = {1.0, 1.0, 1.0};
+        double highest[3] = {};
+        for (uint32 y = top; y < top + TextureBlockSize && y < height; ++y) {
+            for (uint32 x = left; x < left + TextureBlockSize && x < width; ++x) {
+                float texel[4];
+                if (!texelAt(slice, x, y, z, texel)) {
+                    continue;
+                }
+
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    const double stored =
+                        isSrgb ? LinearToSrgb(texel[channel]) : static_cast<double>(texel[channel]);
+                    lowest[channel] = fmin(lowest[channel], stored);
+                    highest[channel] = fmax(highest[channel], stored);
+                }
+            }
+        }
+
+        double range = 0.0;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            range = fmax(range, highest[channel] - lowest[channel]);
+        }
+
+        return range;
+    };
+    auto toleranceAt = [&](uint32 slice, uint32 z, double u, double v) noexcept -> int {
+        if (!isColorBlock) {
+            return SceneCaptureTolerance;
+        }
+
+        // sampleAt이 읽는 이웃 2 × 2다(점 필터면 그 안의 하나).
+        const double x0 = fmax(floor(u * width - 0.5), 0.0);
+        const double y0 = fmax(floor(v * height - 0.5), 0.0);
+        double range = 0.0;
+        for (uint32 j = 0; j < 2; ++j) {
+            for (uint32 i = 0; i < 2; ++i) {
+                const uint32 x = static_cast<uint32>(fmin(x0 + i, width - 1.0));
+                const uint32 y = static_cast<uint32>(fmin(y0 + j, height - 1.0));
+                range = fmax(range, blockRange(slice, z, x, y));
+            }
+        }
+
+        constexpr double ChannelMax = 255.0;
+        return SceneCaptureTolerance +
+               static_cast<int>(ceil(range * ColorBlockDeviceError * ChannelMax));
+    };
     if (cube) {
         const uint32 cellWidth = SceneCaptureWidth / CrossColumns;
         const uint32 cellHeight = SceneCaptureHeight / CrossRows;
@@ -187,14 +249,15 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
             const double u = (px + 0.5) * CrossColumns / SceneCaptureWidth - cell.column;
             const double v = (py + 0.5) * CrossRows / SceneCaptureHeight - cell.row;
             float value[4];
-            if (!sampleAt(layer * graphics::CubeFaceCount + cell.face, 0, u, v, value)) {
+            const uint32 faceSlice = layer * graphics::CubeFaceCount + cell.face;
+            if (!sampleAt(faceSlice, 0, u, v, value)) {
                 continue;
             }
 
             char label[32];
             snprintf(label, sizeof(label), "face %u", cell.face);
             AddCheck(checks, base + point, slot, px, py, ExpectedInspectorPixel(texture, value),
-                     sceneName, label);
+                     sceneName, label, toleranceAt(faceSlice, 0, u, v));
         }
 
         return;
@@ -218,7 +281,7 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
         char label[32];
         snprintf(label, sizeof(label), "quadrant %u", point);
         AddCheck(checks, base + point, slot, px, py, ExpectedInspectorPixel(texture, value),
-                 sceneName, label);
+                 sceneName, label, toleranceAt(slice, z, u, v));
     }
 }
 
