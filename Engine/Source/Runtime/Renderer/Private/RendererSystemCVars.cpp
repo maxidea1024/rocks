@@ -855,9 +855,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar,
         cvars::PipelineHitchThresholdVar, cvars::PipelineReportVar, cvars::PipelinePrewarmVar,
         cvars::PipelinePrewarmThreadsVar, cvars::PipelinePrewarmRetryFailedVar,
-        cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
-        cvars::VolumeLightmapSampleRadiusVar, cvars::VolumeLightmapSampleMinScreenVar,
-        cvars::LightmapDensityIdealVar, cvars::LightmapDensityMaxVar);
+        cvars::PipelinePrewarmEngineComputeVar, cvars::TransientAliasingVar,
+        cvars::VolumeLightmapMaxUploadVar, cvars::VolumeLightmapSampleRadiusVar,
+        cvars::VolumeLightmapSampleMinScreenVar, cvars::LightmapDensityIdealVar,
+        cvars::LightmapDensityMaxVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {

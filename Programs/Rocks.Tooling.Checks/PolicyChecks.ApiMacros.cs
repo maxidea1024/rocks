@@ -163,6 +163,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MaterialCompiler/Private/Generation/PixelShapeQueries.h",
         // 시험이 가상 그림자의 래스터 입력을 만들고 마스크를 쓰는 광원을 직접 고른다(VirtualShadows 6.1절 — EngineModular 링크).
         "Engine/Source/Runtime/Renderer/Private/EngineComputeDispatch.h",
+        "Engine/Source/Runtime/Renderer/Private/SlottedComputeGpu.h",
         "Engine/Source/Runtime/Renderer/Private/PostPassHelpers.h",
         "Engine/Source/Runtime/Renderer/Private/VirtualShadowMaskLights.h",
         // NetWorldReplication.h의 inline 함수가 부른다(GameNetworking 7.28절 — EngineModular 링크).
