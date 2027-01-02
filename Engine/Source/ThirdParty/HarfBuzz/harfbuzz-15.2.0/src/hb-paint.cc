@@ -44,21 +44,21 @@
  **/
 
 static void
-hb_paint_push_transform_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                             float xx, float yx,
-                             float xy, float yy,
-                             float dx, float dy,
-                             void *user_data) {}
+hb_paint_push_transform_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                             float xx HB_UNUSED, float yx HB_UNUSED,
+                             float xy HB_UNUSED, float yy HB_UNUSED,
+                             float dx HB_UNUSED, float dy HB_UNUSED,
+                             void *user_data HB_UNUSED) {}
 
 static void
-hb_paint_pop_transform_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                            void *user_data) {}
+hb_paint_pop_transform_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                            void *user_data HB_UNUSED) {}
 
 static hb_bool_t
-hb_paint_color_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                          hb_codepoint_t glyph,
-                          hb_font_t *font,
-                          void *user_data) { return false; }
+hb_paint_color_glyph_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                          hb_codepoint_t glyph HB_UNUSED,
+                          hb_font_t *font HB_UNUSED,
+                          void *user_data HB_UNUSED) { return false; }
 
 static void
 hb_paint_fill_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
@@ -66,7 +66,7 @@ hb_paint_fill_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
                          hb_font_t *font,
                          hb_bool_t is_foreground,
                          hb_color_t color,
-                         void *user_data)
+                         void *user_data HB_UNUSED)
 {
   /* Decompose into the equivalent general sequence. */
   funcs->push_clip_glyph (paint_data, glyph, font);
@@ -75,90 +75,90 @@ hb_paint_fill_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
 }
 
 static void
-hb_paint_push_clip_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                              hb_codepoint_t glyph,
-                              hb_font_t *font,
-                              void *user_data) {}
+hb_paint_push_clip_glyph_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                              hb_codepoint_t glyph HB_UNUSED,
+                              hb_font_t *font HB_UNUSED,
+                              void *user_data HB_UNUSED) {}
 
 static void
-hb_paint_push_clip_rectangle_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                                  float xmin, float ymin, float xmax, float ymax,
-                                  void *user_data) {}
+hb_paint_push_clip_rectangle_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                                  float xmin HB_UNUSED, float ymin HB_UNUSED, float xmax HB_UNUSED, float ymax HB_UNUSED,
+                                  void *user_data HB_UNUSED) {}
 
 static hb_draw_funcs_t *
-hb_paint_push_clip_path_start_nil (hb_paint_funcs_t *funcs, void *paint_data,
+hb_paint_push_clip_path_start_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
                                    void **draw_data,
-                                   void *user_data) { if (draw_data) *draw_data = nullptr; return nullptr; }
+                                   void *user_data HB_UNUSED) { if (draw_data) *draw_data = nullptr; return nullptr; }
 
 static void
-hb_paint_push_clip_path_end_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                                 void *user_data) {}
+hb_paint_push_clip_path_end_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                                 void *user_data HB_UNUSED) {}
 
 static void
-hb_paint_pop_clip_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                       void *user_data) {}
+hb_paint_pop_clip_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                       void *user_data HB_UNUSED) {}
 
 static void
-hb_paint_color_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                    hb_bool_t is_foreground,
-                    hb_color_t color,
-                    void *user_data) {}
+hb_paint_color_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                    hb_bool_t is_foreground HB_UNUSED,
+                    hb_color_t color HB_UNUSED,
+                    void *user_data HB_UNUSED) {}
 
 static hb_bool_t
-hb_paint_image_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                    hb_blob_t *image,
-                    unsigned int width,
-                    unsigned int height,
-                    hb_tag_t format,
-                    float slant_xy_deprecated,
-                    hb_glyph_extents_t *extents,
-                    void *user_data) { return false; }
+hb_paint_image_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                    hb_blob_t *image HB_UNUSED,
+                    unsigned int width HB_UNUSED,
+                    unsigned int height HB_UNUSED,
+                    hb_tag_t format HB_UNUSED,
+                    float slant_xy_deprecated HB_UNUSED,
+                    hb_glyph_extents_t *extents HB_UNUSED,
+                    void *user_data HB_UNUSED) { return false; }
 
 static void
-hb_paint_linear_gradient_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                              hb_color_line_t *color_line,
-                              float x0, float y0,
-                              float x1, float y1,
-                              float x2, float y2,
-                              void *user_data) {}
+hb_paint_linear_gradient_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                              hb_color_line_t *color_line HB_UNUSED,
+                              float x0 HB_UNUSED, float y0 HB_UNUSED,
+                              float x1 HB_UNUSED, float y1 HB_UNUSED,
+                              float x2 HB_UNUSED, float y2 HB_UNUSED,
+                              void *user_data HB_UNUSED) {}
 
 static void
-hb_paint_radial_gradient_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                              hb_color_line_t *color_line,
-                              float x0, float y0, float r0,
-                              float x1, float y1, float r1,
-                              void *user_data) {}
+hb_paint_radial_gradient_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                              hb_color_line_t *color_line HB_UNUSED,
+                              float x0 HB_UNUSED, float y0 HB_UNUSED, float r0 HB_UNUSED,
+                              float x1 HB_UNUSED, float y1 HB_UNUSED, float r1 HB_UNUSED,
+                              void *user_data HB_UNUSED) {}
 
 static void
-hb_paint_sweep_gradient_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                             hb_color_line_t *color_line,
-                             float x0, float y0,
-                             float start_angle,
-                             float end_angle,
-                             void *user_data) {}
+hb_paint_sweep_gradient_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                             hb_color_line_t *color_line HB_UNUSED,
+                             float x0 HB_UNUSED, float y0 HB_UNUSED,
+                             float start_angle HB_UNUSED,
+                             float end_angle HB_UNUSED,
+                             void *user_data HB_UNUSED) {}
 
 static void
-hb_paint_push_group_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                         void *user_data) {}
+hb_paint_push_group_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                         void *user_data HB_UNUSED) {}
 
 static void
 hb_paint_push_group_for_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                             hb_paint_composite_mode_t mode,
-                             void *user_data)
+                             hb_paint_composite_mode_t mode HB_UNUSED,
+                             void *user_data HB_UNUSED)
 {
   hb_paint_push_group (funcs, paint_data);
 }
 
 static void
-hb_paint_pop_group_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                        hb_paint_composite_mode_t mode,
-                        void *user_data) {}
+hb_paint_pop_group_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                        hb_paint_composite_mode_t mode HB_UNUSED,
+                        void *user_data HB_UNUSED) {}
 
 static hb_bool_t
-hb_paint_custom_palette_color_nil (hb_paint_funcs_t *funcs, void *paint_data,
-                                   unsigned int color_index,
-                                   hb_color_t *color,
-                                   void *user_data) { return false; }
+hb_paint_custom_palette_color_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                                   unsigned int color_index HB_UNUSED,
+                                   hb_color_t *color HB_UNUSED,
+                                   void *user_data HB_UNUSED) { return false; }
 
 static hb_bool_t
 hb_paint_set_budget_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
@@ -288,7 +288,9 @@ DEFINE_NULL_INSTANCE (hb_paint_funcs_t) =
 #define HB_PAINT_FUNC_IMPLEMENT(name) hb_paint_##name##_nil,
     HB_PAINT_FUNCS_IMPLEMENT_CALLBACKS
 #undef HB_PAINT_FUNC_IMPLEMENT
-  }
+  },
+  nullptr, /* user_data */
+  nullptr  /* destroy */
 };
 
 /**

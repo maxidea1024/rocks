@@ -806,7 +806,7 @@ struct hb_iota_iter_t :
   void __next__ () { inc (step, hb_prioritize); }
   void __prev__ () { v -= step; }
   hb_iota_iter_t __end__ () const { return *this; }
-  bool operator != (const hb_iota_iter_t& o) const { return true; }
+  bool operator != (const hb_iota_iter_t& o HB_UNUSED) const { return true; }
 
   private:
   T v;
@@ -830,7 +830,7 @@ struct hb_repeat_iter_t :
   static constexpr bool is_random_access_iterator = true;
   static constexpr bool is_sorted_iterator = true;
   __item_t__ __item__ () const { return v; }
-  __item_t__ __item_at__ (unsigned j) const { return v; }
+  __item_t__ __item_at__ (unsigned j HB_UNUSED) const { return v; }
   bool __more__ () const { return true; }
   unsigned __len__ () const { return UINT_MAX; }
   void __next__ () {}
@@ -838,7 +838,7 @@ struct hb_repeat_iter_t :
   void __prev__ () {}
   void __rewind__ (unsigned) {}
   hb_repeat_iter_t __end__ () const { return *this; }
-  bool operator != (const hb_repeat_iter_t& o) const { return true; }
+  bool operator != (const hb_repeat_iter_t& o HB_UNUSED) const { return true; }
 
   private:
   T v;

@@ -100,7 +100,7 @@ struct LigatureSubstFormat1_2
 
   }
 
-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
+  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
 
   void collect_glyphs (hb_collect_glyphs_context_t *c) const
   {

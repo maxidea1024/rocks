@@ -232,8 +232,8 @@ AAT::morx::is_blocklisted (hb_blob_t *blob,
 }
 
 bool
-AAT::mort::is_blocklisted (hb_blob_t *blob,
-                           hb_face_t *face) const
+AAT::mort::is_blocklisted (hb_blob_t *blob HB_UNUSED,
+                           hb_face_t *face HB_UNUSED) const
 {
 #ifdef HB_NO_AAT_LAYOUT_BLOCKLIST
   return false;

@@ -779,9 +779,37 @@ DEFINE_NULL_INSTANCE (hb_buffer_t) =
 
   false, /* successful */
   false, /* have_output */
-  true  /* have_positions */
+  true, /* have_positions */
 
-  /* Zero is good enough for everything else. */
+  0, /* idx */
+  0, /* len */
+  0, /* out_len */
+
+  0, /* allocated */
+  nullptr, /* info */
+  nullptr, /* out_info */
+  nullptr, /* pos */
+
+  {}, /* context */
+  {}, /* context_len */
+
+  {}, /* digest */
+
+  0, /* allocated_var_bits */
+  0, /* serial */
+  0, /* random_state */
+  HB_BUFFER_SCRATCH_FLAG_DEFAULT, /* scratch_flags */
+  0, /* max_len */
+  0, /* max_ops */
+
+#ifndef HB_NO_BUFFER_MESSAGE
+  nullptr, /* message_func */
+  nullptr, /* message_data */
+  nullptr, /* message_destroy */
+  nullptr, /* changed_func */
+  nullptr, /* changed_data */
+  0, /* message_depth */
+#endif
 };
 
 
