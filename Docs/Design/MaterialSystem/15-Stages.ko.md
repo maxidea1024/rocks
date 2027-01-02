@@ -50,7 +50,10 @@
 | MS12 | sparse volume texture(`MPQ-SparseVolumeTexture` 해소 — 6.14절 개정 152, Renderer 48.10절·47.5g절 6 요청): MS12a1 참조 역할·노드 참조 선언, MS12a2 머티리얼·레이어 SVT 표·인스턴스 override 형·동기화·인스턴스 해석·첫 SVT 파라미터 함수(HV8b), MS12b IR 종류 7·연산 넷·노드 넷 lowering·주소 모드 사실·선행 해제·HLSL 생성·샘플러 셈, MS12c artifact 번호·render cache SVT 표·장면 연결 id·DynamicMaterialInstance·UI 거부(b·c는 함께 push) | 6.14절 10항 시험, 렌더 Sandbox GPU 값 대조(48.10절 6) 뒤 머티리얼 장면 SVT self-test | — |
 | MSC | 머티리얼 쇼케이스(20장 — SC1–SC5): Sandbox에서 지금까지 구축한 머티리얼 기능을 전시대로 보인다 | 20.7절 |
 | PCV1 | 컬렉션의 World 값(9.8절): `ParameterCollectionSubsystem`, 펼친 값의 이름, 알림, 다시 저장 | 9.8절의 시험 목록. 선행 없음. Plume PU11a3이 기다린다. 코드와 시험은 있고 빌드와 실행은 묶음을 기다린다(2027-01-01) |
-| PCV2–PCV4 | 컬렉션 상수 블록과 그리기 바인딩(렌더 장면마다), Sparks API, Sandbox 장면 | 컬렉션을 쓰는 머티리얼이 그려지고 World 값을 바꾸면 다음 프레임에 바뀜, 네 백엔드. 선행 PCV1, PCV2의 바인딩은 Rendering과 정한다 |
+| PCV2 | 9.9절: layout 서명, 머티리얼이 가진 기본값과 장면이 가진 World 값, 이름으로 묶기, 값이 바뀐 장면의 캐시 | 9.9절 시험. 패키지만 다시 쿠킹한다. 코드와 시험은 있고 빌드와 실행은 묶음을 기다린다(2027-01-01) |
+| PCV2b | UI 머티리얼과 노드 미리보기의 컬렉션(9.10절, b1–b3) | 위젯이 속한 World의 값으로 그려짐, 미리보기는 기본값 |
+| PCV3 | Sparks API(9.8절 "Sparks") | 스크립트에서 이름으로 읽고 쓰고 되돌림. 알림은 주지 않는다(UE도 C++에만 있다). 코드와 시험은 있고 빌드와 실행은 묶음을 기다린다(2027-01-01) |
+| PCV4 | Sandbox 장면 `PC`(9.9절) | 컬렉션 값을 바꾸면 여러 머티리얼이 그 프레임에 함께 바뀜(화면 확인). 코드와 에셋의 소스는 있고 임포트와 실행은 묶음을 기다린다(2027-01-01) |
 
 ### 15.3 시험
 

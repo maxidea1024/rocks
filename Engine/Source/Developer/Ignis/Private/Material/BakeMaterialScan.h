@@ -86,6 +86,10 @@ struct BakeMaterialScan {
     // 하늘 용도가 읽는 하늘 자료다. 다른 용도는 비어 있다.
     BakeSkyReads skyReads;
 
+    // 닿은 값이 읽는 custom primitive data다(번호마다 1 bit). 표면 키와 레벨 지문이 이 번호의 값만
+    // 쓴다.
+    uint64 customPrimitiveData = 0;
+
     // 닿은 텍스처 slot이다(읽는 값의 번호 순으로 처음 닿은 순, 겹치지 않음 — 14.9.4절 "훑기").
     Array<BakeScanTexture> textures;
     // 닿은 TextureSize가 크기를 읽는 텍스처 slot이다(처음 닿은 순, 겹치지 않음). 상수 블록 평가가

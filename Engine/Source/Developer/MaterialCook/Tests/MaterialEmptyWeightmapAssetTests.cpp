@@ -1,3 +1,4 @@
+#include "EngineFileTestSupport.h"
 #include "MaterialCookProcessorTestSupport.h"
 
 #include <AssetDatabase/AssetImporter.h>
@@ -25,32 +26,6 @@ constexpr uint32 EmptyWeightmapSize = 4;
 constexpr uint32 EmptyWeightmapPixelBytes = 4;
 constexpr StringView EmptyWeightmapSource = "SourceArt/Materials/T_EmptyWeightmap.png";
 
-// 저장소 Engine 폴더 아래 relative의 경로다(이 파일은 Engine/Source/Developer/MaterialCook/Tests에
-// 있다).
-bool EmptyWeightmapEnginePath(StringView relative, String& out) noexcept {
-    constexpr uint32 LevelsBelowEngine = 5;
-    const StringView source(__FILE__);
-    usize cut = source.ByteCount();
-    for (uint32 level = 0; level < LevelsBelowEngine && cut > 0; ++level) {
-        --cut;
-        while (cut > 0 && source.Data()[cut - 1] != '/' && source.Data()[cut - 1] != '\\') {
-            --cut;
-        }
-    }
-
-    return out.TryAssign(StringView(source.Data(), cut)).IsOk() && out.TryAppend(relative).IsOk();
-}
-
-bool ReadEmptyWeightmapFile(StringView relative, Allocator& allocator, Array<uint8>& out) noexcept {
-    String path(allocator);
-    bool existed = false;
-    return EmptyWeightmapEnginePath(relative, path) &&
-           ReadWholeFile(platform::PhysicalFileSystem(), path.View(), EmptyWeightmapMaxBytes, out,
-                         existed)
-               .IsOk() &&
-           existed;
-}
-
 } // namespace
 
 // 패키지가 지금 원본으로 가져온 것이고, 모든 채널이 0인 선형 텍스처이며 압축과 mip이 없다.
@@ -60,7 +35,7 @@ TEST(MaterialCook_EngineEmptyWeightmapAsset) {
     Allocator& allocator = scene.env.allocator;
     ObjectRegistry& registry = *scene.env.source;
     Array<uint8> bytes(allocator);
-    REQUIRE(ReadEmptyWeightmapFile("Content/Materials/T_EmptyWeightmap.rasset", allocator, bytes));
+    REQUIRE(ReadEngineFile("Content/Materials/T_EmptyWeightmap.rasset", allocator, bytes));
     PackageLoadOptions options;
     options.read.expectedKind = PackageKind::Editor;
     options.read.engineVersion = build::CurrentEngineVersion();
@@ -77,7 +52,7 @@ TEST(MaterialCook_EngineEmptyWeightmapAsset) {
     const ImportSource& source = record.Value().sources[0];
     CHECK(source.relativePath.View() == EmptyWeightmapSource);
     String sourcePath(allocator);
-    REQUIRE(EmptyWeightmapEnginePath(EmptyWeightmapSource, sourcePath));
+    REQUIRE(EnginePath(EmptyWeightmapSource, sourcePath));
     Array<uint8> buffer(allocator);
     REQUIRE(buffer.TryResize(ImportStatusReadBytes));
     ErrorCode error = ErrorCode::None;
@@ -110,7 +85,7 @@ TEST(MaterialCook_EngineEmptyWeightmapAsset) {
 
     // 쿠킹이 언제나 담는 필수 항목이다.
     Array<uint8> contentBytes(allocator);
-    REQUIRE(ReadEmptyWeightmapFile("Config/EngineContent.json5", allocator, contentBytes));
+    REQUIRE(ReadEngineFile("Config/EngineContent.json5", allocator, contentBytes));
     JsonDocument json(allocator);
     JsonReadOptions syntax;
     syntax.syntax = JsonSyntax::Json5;

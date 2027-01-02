@@ -100,8 +100,8 @@
 - **에셋.** scalar·vector 파라미터 목록(`ParameterId`·이름·기본값). layout = scalar를 4개씩 묶은 `float4` + vector `float4` 배열이다(UE와 같은 배치, `RE/Private/Materials/ParameterCollection.cpp:720–731`).
 - **펼치기(Ignis IGD54, 2026-12-22).** base 상속을 펼친 layout과 기본값(가까운 base override가 이김 — UE `GetParameterData`)은 Material 모듈 `FlattenParameterCollection`(`Material/ParameterCollectionFlatten.h`) 하나가 계산한다. 쿠킹의 layout, 조명 굽기의 값, 런타임 컬렉션 버퍼가 함께 쓴다. 항목 형 `MaterialCollectionEntry`는 MaterialSchema에 있다(MaterialCompiler에서 옮김).
 - **머티리얼당 개수.** 처음에는 2개다. UE 값과 같다(`RE/Public/ParameterCollection.h:13–18`). pass 셰이더 하나의 상수 버퍼는 공유 slot 5 + 정적 조명 1 + 머티리얼 블록 1 + 컬렉션 2 + pass 1 = 최대 10으로 형식 정의 상한 12–14 안이다(RenderBase 9.5절, 개정 5). 늘리려면 이 예산을 다시 본다.
-- **크기 상한(개정 5).** GLES는 상수 버퍼·루트 상수가 모두 uniform `vec4` 배열이라 단계의 합(렌더러 공유 slot·정적 조명·머티리얼 블록·컬렉션·pass 상수·루트 상수)이 PS 에뮬레이션 `vec4` 224 안이어야 하고, 셰이더 워커가 job 형식 상한으로 그 합을 검사한다(셰이더 시스템 7.2절 4항, RenderBase 9.5절). 그래서 컬렉션 하나의 `float4` 상한 = (224 − 렌더러 쪽 합 − 루트 상수 8 − 머티리얼 블록 상한) ÷ 2로 정한다. 렌더러 쪽 합이 구조체 확정(Renderer RS0) 뒤 정해지므로 값도 그때 정하고, 렌더러 추정(약 100, Renderer 15.2절)으로는 컬렉션당 약 50이다. 넘으면 컬렉션 에셋 저장·쿠킹 오류다(UE는 경고만 낸다).
-- **바인딩.** 컬렉션은 공유 상수 slot(RenderBase 9.5절)이다. slot 등록은 정적 표가 아니라 컬렉션 에셋 identity로 하는 동적 등록이다(16절 MRB4). 생성 원문은 `cbuffer MaterialCollection<k>`로 내고, layout 서명은 컬렉션 layout의 SHA-256이다.
+- **크기 상한(개정 231).** 컬렉션에 따로 상한을 두지 않는다. 셰이더 워커가 형식마다 단계의 uniform `vec4` 합(GLES PS 224)과 상수 버퍼 크기를 검사하므로(셰이더 시스템 7.2절 4항), 넘는 머티리얼은 그 형식의 셰이더 컴파일 오류로 알 수 있다. 같은 컬렉션이라도 함께 쓰는 블록에 따라 들어가는지가 달라서 에셋 저장 때 정할 수 없다(개정 5의 고정 값 계획을 바꾼다).
+- **바인딩(개정 231).** 생성 원문은 `cbuffer MaterialCollection<k>`로 내고, 렌더러는 머티리얼 상수 블록(`MaterialConstants`)처럼 이름으로 찾아 묶는다(9.9절). 공유 상수 slot의 동적 등록(16절 MRB4)은 하지 않는다.
 - **값.** World마다 컬렉션별 값이 있고 게임 lane이 바꾼다(9.8절). 바뀐 값은 프레임 packet으로 넘어가고 렌더 lane이 컬렉션 상수 블록을 갱신한다.
 - **키.** 컬렉션 **layout**(파라미터 목록·순서)이 번역 키에 들어간다. 기본값·실행 중 값은 들어가지 않는다. UE는 컬렉션 StateId를 셰이더 맵 키에 넣는다(`RE/Public/MaterialShared.h:1351–1354`).
 
@@ -213,11 +213,151 @@ Plume의 쓰임(PU11a3)은 이렇다: 연결된 컬렉션마다 `AddObserver` �
 
 **펼친 값의 이름.** `FlattenedParameterCollection`에 항목과 순서가 같은 `names : Array<Name>`과 `levels : Array<uint32>`(가장 깊은 base가 0)를 더한다. 쿠킹 layout과 서명은 그대로다(이름은 셰이더에 들어가지 않는다).
 
-**렌더 상수(PCV2).** PCV1의 값 저장소가 지금 `float4` 배열과 판 번호를 갖고 있으므로 PCV2는 그것을 옮기기만 한다. 정해진 것과 남은 것은 이렇다.
+**렌더 상수(PCV2).** 9.9절이다.
 
-- 값은 World마다 다르므로 블록은 (렌더 장면, 컬렉션)마다 하나다. 프레임에 여러 번 바꿔도 packet을 만들 때 마지막 값을 한 번 보낸다(UE `FlushDeferredParameterCollectionInstanceUpdates`).
-- 장면이 없는 그리기(머티리얼 미리보기)는 기본값 블록을 쓴다(UE `GDefaultMaterialParameterCollectionInstances`).
-- 머티리얼이 쿠킹된 때의 layout과 지금 컬렉션의 layout이 다르면(에디터에서 컬렉션만 먼저 바뀐 동안) 묶지 않고 기본 머티리얼로 그린다. 다른 자리의 값을 읽지 않게 하려는 것이다.
-- 남은 것: `MaterialCollection<k>`를 그리기에 묶는 자리(16절 MRB4), `RenderMaterialTable`의 `Collections` 판정을 없애는 조건, GLES의 크기 상한 값. Rendering과 함께 PCV2를 시작할 때 정한다.
+**Sparks(PCV3).** UE는 Blueprint에 `UKismetMaterialLibrary`의 `Set`·`GetScalarParameterValue`, `Set`·`GetVectorParameterValue`를 준다(`Engine/Classes/Kismet/KismetMaterialLibrary.h:30–42`). Rocks는 모듈 `ScriptRendering`이 `World.Rendering`에 host 정의 함수로 준다([RenderTargetTexture 13장](../RenderTargetTexture/07-Sparks.ko.md)과 같은 bridge).
+
+| 함수 | C++ |
+|---|---|
+| `SetCollectionScalar(collection: ParameterCollection, name: string, value: float)` | `SetScalar` |
+| `SetCollectionVector(collection: ParameterCollection, name: string, value: Color)` | `SetVector` |
+| `GetCollectionScalar(collection: ParameterCollection, name: string): float?` | `Use`, `GetScalar` |
+| `GetCollectionVector(collection: ParameterCollection, name: string): Color?` | `Use`, `GetVector` |
+| `ResetCollection(collection: ParameterCollection)` | `ResetValues` |
+| `IsCollectionReady(collection: ParameterCollection): bool` | `Use`, `State` |
+
+- **대상은 스크립트의 World다.** 다른 World의 값은 바꾸지 않는다. 렌더 연결이 없는 전용 서버에서도 값을 읽고 바꾼다.
+- **읽는 중.** `Set`은 적어 두고 성공이다. `Get`은 null이고 `IsCollectionReady`는 거짓이며 Warning이 없다. 정상인 상태이기 때문이다. 셋 다 쓰지 않은 컬렉션이면 읽기를 시작한다. 스크립트는 `?? 기본값`으로 쓰거나 `IsCollectionReady`를 기다린다. UE는 에셋이 늘 메모리에 있어 이 상태가 없다.
+- **실패.** 하지 못한 부름은 원인 Warning 한 줄이고 `Get`은 null이다(RTD14와 같다). 없는 이름, 다른 종류, 빈 이름, 읽지 못한 컬렉션이 여기에 든다. UE의 `Get`은 없는 이름에 0을 준다. 0은 쓸 수 있는 값이라 null로 가른다.
+- **`IsCollectionReady`와 실패.** 읽기를 시작하지 못한 그 부름만 Warning이다. 이미 실패한 컬렉션은 거짓만 준다. 프레임마다 묻는 함수라서 되풀이해 알리거나 다시 읽지 않는다. 읽지 못한 원인은 subsystem이 Error로 한 번 남긴다. 에셋 관리자가 없는 World는 컬렉션의 상태가 남지 않아 부를 때마다 알린다.
+- **`ParameterCollection`에 `ScriptType`을 붙인다.** 스크립트 필드와 `Asset(...)`에 쓸 수 있는 타입이 된다.
+- **알림은 주지 않는다.** UE도 값이 바뀐 알림(`OnScalarParameterUpdated`)은 C++에만 있다. host 정의 이벤트의 인자는 객체와 엔진 struct뿐이라 컬렉션과 이름을 넘길 수도 없다. 스크립트는 필요한 때 `Get`으로 읽는다.
+
+시험: 읽기 전의 `Set`과 `Get`(Warning 없음, 읽은 뒤 적용), 지금 값과 되돌리기, 렌더 연결이 있을 때와 없을 때, 없는 이름·다른 종류·빈 이름의 `Set`과 `Get`, 읽을 수 없는 World, `EveryHostMember.spark`의 모든 함수 링크.
 
 **시험(PCV1).** 기본값(base 둘, 가까운 override), `Get`이 덮은 기본값을 돌려줌, 이름이 겹치는 base와 자식(값과 판 번호), 한 컬렉션 안의 겹친 이름, 오류(인자, 없는 이름, 다른 종류, 다른 pool, manager 없음, World가 끝난 뒤), 같은 값·NaN·기본값과 같은 첫 값의 알림 없음, 읽기 전에 적은 값(순서, 없는 이름, 다른 종류, 지우기), 상주한 에셋의 첫 `Use`와 첫 `Set`(알림 하나), 읽기 실패와 다시 읽기(적어 둔 값이 남음, `Failed` 한 번), World 둘의 값이 따로임, 알림 안의 Set·Add·자기 Remove·다른 컬렉션 Use, 다시 저장(값 유지, 없어진 이름, 기본값만 바뀜, base만 바뀜, 그대로면 알림 없음, 새 판 실패), World가 먼저 끝난 뒤 온 통지, 미리보기 World에 있음.
+
+### 9.9 컬렉션의 렌더 상수(PCV2)
+
+World 값(9.8절)을 머티리얼이 읽게 한다.
+
+**UE 5.8 방식.** 렌더 장면이 `StateId → 상수 버퍼` 맵을 갖고(`Renderer/Private/ScenePrivate.h:2080`, `RendererScene.cpp:778–797`), 그릴 때 장면의 버퍼가 없으면 컬렉션의 기본값 버퍼를 묶는다(`Renderer/Private/ShaderBaseClasses.cpp:127–140`). `StateId`는 컬렉션의 layout이 바뀌면 바뀐다. 값이 바뀌어도 그림자 캐시를 무효로 하지 않는다.
+
+**키.** (컬렉션 `AssetId`, layout 서명)이다. 서명이 UE의 `StateId` 몫을 한다. 같은 서명이면 같은 자리에 같은 파라미터가 있다.
+
+- 서명은 MaterialSchema `MaterialCollectionSignature(entries, vectors)` 하나가 계산한다: float4 수, 항목마다 `ParameterId`·칸·성분. 이름과 기본값은 들어가지 않는다(셰이더가 읽는 자리와 상관없다).
+- 쿠킹한 artifact에 `collectionLayouts : Array<ContentHash>`를 더한다. `collections`와 수와 순서가 같다(다르면 쿠킹 데이터 손상). 번역 너겟과 셰이더 묶음에는 들어가지 않으므로 다시 번역하거나 컴파일하지 않는다. 패키지만 다시 쓰게 처리기의 설정 키에 `MaterialArtifactFormatVersion`(1)을 더한다.
+
+**누가 무엇을 갖는가.**
+
+| 값 | 자리 | 수명 |
+|---|---|---|
+| 기본값 | `RenderMaterialDesc::parameterCollections` → `RenderMaterial` → 머티리얼 GPU 상태의 상수 버퍼 | 머티리얼 |
+| World 값 | `SceneChangeList::parameterCollectionUpdates` → `RenderScene` → 장면 GPU 상태의 상수 버퍼 | 장면 |
+
+- `MaterialCollectionValues { AssetId collection; ContentHash layout; Span<const Vec4> values; }`다. 순서는 `ResolveMaterialReferenceTables(artifact 주인)`의 `collections`(루트 다음에 사슬 레이어의 것)이고, `artifact.collections[k]`가 그 번호다. 셰이더의 `MaterialCollection<k>`는 `k`이지 이 번호가 아니다. 읽지 못했거나 비어 있는 칸은 null id다. `MaterialRenderCache`가 `FlattenParameterCollection`으로 채운다. 기본값 버퍼를 UE처럼 컬렉션마다 하나로 나누지 않는다. 머티리얼마다 많아야 두 개의 작은 버퍼이고, 그 대신 등록과 해제 순서가 따로 필요 없다.
+- `RenderParameterCollectionUpdate { AssetId collection; ContentHash layout; Span<const Vec4> values; }`다. 장면은 컬렉션마다 하나를 쥐고, 새 갱신이 서명과 값을 함께 바꾼다.
+- 그릴 때 장면에 키가 같은 값이 있으면 그것을, 아니면 기본값을 묶는다. World가 한 번도 쓰지 않은 컬렉션은 보내지 않으므로 기본값으로 그려진다. 미리보기처럼 값을 바꾸지 않는 World도 같다.
+
+**판정.** artifact가 읽는 컬렉션의 칸이 없거나 null이거나 서명이 artifact와 다르면 지금처럼 `Collections` 판정(기본 머티리얼)이다. 칸이 어긋난 머티리얼을 렌더러가 그리는 일은 없다.
+
+**다시 저장(에디터).** 컬렉션을 고쳐 저장하면 머티리얼 캐시가 새 기본값으로 새 판을 만들지만, 머티리얼을 다시 쿠킹하기 전까지는 artifact의 서명이 옛것이다. 연결은 그 판을 `MaterialNextVerdict::Drop`으로 버리고 경고를 남긴다. 기다리게 두지 않는 까닭은, 다시 쿠킹하지 못하는 머티리얼이면 끝이 없어 풀 지도와 표면 추적이 계속 `NotReady`가 되기 때문이다. 캐시는 다음 에셋 바꾸기가 끝나면 다시 요청한다. 지금 판이 자기 옛 기본값으로 계속 그려지고(World 값은 새 서명이라 맞지 않는다), 다시 쿠킹한 판이 오면 바꾼다. 없어진 컬렉션을 읽는 판은 버리지 않는다(다시 쿠킹해도 생기지 않는다).
+
+**보내기.** `RenderSceneSubsystem`이 packet을 만들 때 `ParameterCollectionSubsystem`의 `Ready` 컬렉션을 훑어, 판 번호나 서명이 마지막으로 보낸 것과 다르면 싣는다. 한 프레임에 여러 번 바꿔도 마지막 값 한 번이다. packet이 받아들여지지 않으면 다음 프레임에 다시 싣는다. 새 연결에 붙으면 그 장면은 비어 있으므로 보낸 기록을 지운다. `ParameterCollectionConstants`에 `layout`을 더하고, 훑는 함수 `ForEachConstants`를 더한다. 값이 바뀐 packet은 그림을 바꾸는 변경이다(`HasDrawnSceneChanges` — 에디터의 다시 그리기와 경로 추적 누적이 본다).
+
+**묶기.** 머티리얼 pass를 여는 세 함수가 단계마다 `MaterialCollection0`·`MaterialCollection1`의 자리를 `MaterialConstants`와 함께 찾고, `BindMaterial`이 묶는다. 그리기를 만드는 쪽은 `RendererGpu::BindMaterialShaders` 하나로 버퍼를 정한다. 셰이더가 읽는 칸에 버퍼가 없으면 `BindMaterial`이 거짓이고 그리지 않는다. 장면은 지금 그래프를 만드는 장면(`Renderer::LastScene`)이다. 장면 버퍼는 `UploadScene`에서 판 번호가 다를 때만 새로 만들고 옛것은 `Retire`한다. 개수 상한 2(`MaxMaterialCollections`)는 번역기와 함께 쓰도록 MaterialSchema로 옮긴다.
+
+**값이 바뀌면 다시 그리는 것.** 머티리얼 상수가 바뀐 것과 같은 규칙을 그 장면에만 적용한다.
+
+- 그림자 깊이를 머티리얼 셰이더로 그리거나 변위를 쓰는 머티리얼이 바뀐 컬렉션을 읽으면, 그 행의 머티리얼 번호를 올린다(`ApplyMaterialChanges`의 `ShadowValues`). 바뀐 컬렉션을 읽는 그런 머티리얼이 없으면 행을 훑지 않는다. 값을 프레임마다 바꾸는 World의 정적 그림자 캐시는 그 행에서 프레임마다 다시 그려진다(머티리얼 파라미터를 프레임마다 바꿀 때와 같다). 비용은 PCV4 장면에서 잰다. 지형은 그림자 서명에 컬렉션 판 번호를 섞는다. UE는 이때 캐시한 그림자를 그대로 둔다. 캐시가 낡은 모양을 남기는 분명한 결함이고, 머티리얼 상수에는 이미 이 규칙이 있다.
+- voxel화한 재질과 Radia의 지형 카드도 머티리얼 revision을 섞는 자리에 컬렉션 판 번호를 섞는다.
+- 광선의 불투명도·투과 테이블은 여러 장면이 메시마다 나눠 쓴다. 컬렉션을 읽는 머티리얼의 테이블만 장면마다 따로 두고(`RayOpacityKey::scene`), 텍스처의 지문에 컬렉션 판 번호를 섞어 낡은 것으로 만든다. 다시 구한 테이블은 경로 추적 누적을 처음부터 시작하게 한다.
+- Radia의 메시 카드와 지형의 풀 지도는 따로 무효로 하지 않는다. 카드는 배경 갱신이 차례로 새 값을 담고, 풀은 머티리얼 파라미터 값이 바뀐 때와 같다.
+- 런타임 가상 텍스처의 페이지는 다시 그리지 않는다. 머티리얼 파라미터 값이 바뀐 때와 같다(VirtualTexture 8.3절).
+- 컬렉션을 쓰지 않는 머티리얼의 행은 건드리지 않는다.
+
+**이전 프레임 값.** 컬렉션 값으로 정점을 미는 머티리얼의 velocity는 이전 위치도 지금 컬렉션 값으로 구한다(UE와 같다).
+
+**UI 머티리얼(PCV2b).** UiRender는 상수와 묶기가 따로라 나중 단계로 나눈다(9.10절). 그때까지 UI 머티리얼과 노드 미리보기는 지금 오류 그대로다.
+
+**시험(PCV2).**
+
+- 서명: 칸·성분·id·float4 수가 바뀌면 다름, 이름과 기본값은 같음. 쿠킹한 artifact에 서명이 있음, 수가 다르면 손상.
+- 판정: 칸 없음, null, 다른 서명, 맞는 서명. 기본값 사본이 desc가 사라진 뒤에도 유효함.
+- 장면: 갱신 적용, 같은 값이면 판 번호 그대로, 서명 교체, 장면 둘이 따로임, 잘못된 갱신(null, 유한하지 않은 값은 그대로 받음 — 값은 검사하지 않는다).
+- 캐시: 마스크 머티리얼 행만 번호가 오름, 다른 장면의 행과 컬렉션을 쓰지 않는 행은 그대로, 지형 그림자 서명, voxel 키.
+- 보내기: 쓰지 않은 컬렉션은 없음, 첫 `Ready`, 여러 번 바꾼 값은 마지막 하나, 같으면 없음, 거절된 packet 뒤 다시 보냄, 다시 저장 뒤 새 서명.
+- 불투명도: 컬렉션을 읽는 머티리얼의 테이블만 장면의 것.
+- 다시 저장: 배치가 낡은 새 판은 버리고 지금 판이 남음, 다시 쿠킹한 판은 바꿈.
+- 그리기: 아래의 Sandbox 장면 `PC`. 머티리얼 셰이더는 쿠킹해야 생기므로 단위 시험이 아니라 쿠킹 장면으로 본다. WARP가 광선 pass를 돌리지 못하면 실제 GPU에서 본다.
+
+**Sandbox 장면 `PC`(PCV4, 장면 번호 94).** 컬렉션으로 칠하고 민 그림을, 같은 값을 상수로 적은 머티리얼의 그림과 프레임마다 견준다. 물체와 기준 그림은 장면 `CP`(Renderer 58.9절)의 것을 쓴다.
+
+- 에셋은 `/Game/Collections`에 둔다. 컬렉션 둘(`PC_Tint`의 벡터 `Tint`, `PC_Motion`의 스칼라 `Lift`)과 머티리얼 넷(표면, Volume, 광원 함수, 후처리)이다. 두 컬렉션은 크기가 다르고, 읽지 않는 파라미터의 값은 -300이다. 칸이나 컬렉션이 어긋나면 그림이 크게 달라진다. 소스와 임포트 명령은 `Sources/Collections/make_collections.py`가 만든다.
+- 렌더러에 주는 기본값은 쿠킹한 컬렉션을 `FlattenParameterCollection`으로 펼친 것이다. World 값은 `parameterCollectionUpdates`로 바로 보낸다. 컴포넌트에서 packet까지는 9.8절과 9.9절의 시험이 본다.
+
+| 부분 | 읽는 곳 | 경로 |
+|---|---|---|
+| 메시(보통, 묶음, 스플라인, 스킨), Polyte, 지형 | 픽셀과 정점 셰이더, 그림자 깊이 | 둘 다(Polyte는 Deferred) |
+| 이종 볼륨, 안개, 구름 | 볼륨 compute와 픽셀 셰이더 | 둘 다(이종 볼륨은 Deferred). 구름은 원근 view만 |
+| 광선 | 광선이 맞은 재질의 확산색과 정점 변위 | Deferred, 광선을 쏘는 장치 |
+| 광원 함수, 후처리 | 광원 함수 atlas, 후처리 pass | 둘 다 |
+
+- 표면과 광선의 프레임: (1)(2) 기본값, (3) World가 높이를 바꿈, (4) World가 색을 바꿈, (5) 색을 기준의 값으로 되돌림. (4)만 기준과 다르다. 기본값과 World 값이 모두 상수와 같은지 이렇게 본다.
+- 나머지 부분의 기본값은 기준과 다르다. World가 (1)부터 기준의 값을 보내고 (4)에 바꾼다. 광원 함수와 후처리는 (5)에 되돌린다. 안개와 볼륨과 구름은 앞 프레임의 이력을 섞으므로 되돌리지 않고 (5)에서 다른지만 본다.
+- 컬렉션이 민 정점은 velocity를 쓰지 않는다(이전 위치도 지금 값으로 구한다). 변환을 옮긴 기준과 다르므로 견주지 않고, 메시와 Polyte에서 움직인 화소가 없는지 본다.
+- 그림자 atlas는 모든 프레임에서 기준과 같다. 그림자 캐시가 낡은 모양을 남기지 않는지 이것으로 본다. 다시 그린 그림자 view의 수를 적어 프레임마다 값을 바꾸는 비용을 본다.
+- UI 머티리얼의 칸은 World 값이 UI에 닿는 PCV2b3과 함께 더한다. 그 앞의 UI는 기본값만 읽고, 그것은 `UiMaterialTable` 시험과 미리보기가 본다.
+
+### 9.10 UI 머티리얼이 읽는 컬렉션(PCV2b)
+
+상태: 설계(개정 234, UI 담당의 검토 반영). b1은 바로 구현한다. b2는 여섯째 묶음이 트렁크에 든 뒤(그 묶음이 `Element`를 고친다) 시작하고, 렌더러 쪽은 시작 전에 렌더 담당과 맞춘다.
+
+**UE 5.8.4에서 확인한 것.**
+
+- Slate의 그리기 요소는 만들 때의 장면 번호(`GetCurrentSceneIndex`)를 갖고, 묶음의 키에도 들어간다(`FSlateRenderBatch`의 `SceneIndex`). 장면이 다르면 한 묶음이 되지 않는다.
+- 장면은 범위로 정한다. `FSceneViewport`, `SRetainerWidget`, 위젯 디자이너가 자기 World의 장면을 `RegisterCurrentScene`으로 걸고 범위가 끝나면 앞 값으로 돌린다. 캐시한 위젯은 그릴 때의 번호(`IncomingSceneIndex`)를 기억했다가 다시 그릴 때 건다.
+- 컬렉션은 그 장면의 버퍼를 읽고, 장면이 없거나 장면에 없으면 컬렉션의 기본값 버퍼를 읽는다(`FMaterialShader::GetParameterCollectionBuffer`).
+
+**누가 무엇을 갖는가.** 9.9절과 같이 나눈다. 기본값은 UI 머티리얼이, World 값은 값 범위가 갖는다.
+
+| 이름 | 모듈 | 내용 |
+|---|---|---|
+| `UiMaterialDesc::parameterCollections` | UiCore | 기본값. 9.9절의 `MaterialCollectionValues`를 그대로 빌린다(UiCore는 전방 선언만 하고, UiRender는 MaterialSchema를 거쳐 정의를 안다). `RenderMaterialDesc`처럼 `parameterCollectionCount`와 함께 둔다 |
+| `UiValueScopeId` | UiCore | 값을 읽을 범위. 렌더러가 발급하는 slot과 세대이고, 기본값 없음은 "머티리얼의 기본값만" |
+| `UiRenderer::CreateValueScope`, `UpdateValueScope(scope, Span<const MaterialCollectionValues>)`, `ReleaseValueScope` | UiCore, UiRender | World 하나에 범위 하나. 갱신은 `UpdateMaterial`과 같이 다음 프레임 기록 앞에 마지막 값만 보낸다 |
+
+**범위를 거는 곳.** `Element`의 상속 그리기 상태다(픽셀 맞춤 `pixelSnap`과 같은 길). 게임 viewport 위젯, 월드 위젯의 뿌리, 위젯 디자이너가 자기 World의 범위를 속성으로 정한다. 그리기 목록의 스택만으로는 안 된다. 바뀐 요소만 다시 기록하는 `CacheRoot::Refresh`와 창 끝에서 그리는 `PaintDeferredEntry`는 조상의 그리기를 거치지 않아 범위를 잃는다.
+
+- 속성의 값은 셋이다: 물려받음(기본), 범위 없음(머티리얼의 기본값), 범위 하나. 범위 안에 놓인 미리보기가 기본값으로 돌아갈 수 있어야 하므로 앞의 둘은 다른 값이다.
+- 속성이 바뀌면 `SetPixelSnapping`처럼 그리기 계획을 무효로 해 모두 다시 기록한다.
+- 상자와 그리기 명령이 `UiValueScopeId`를 갖는다. 묶음은 범위가 같은 머티리얼 명령끼리만 합친다. 머티리얼이 없는 상자의 범위는 비워 두어, 범위 때문에 이미지와 글자의 묶음이 나뉘지 않게 한다.
+- 상속 상태를 저장하고 되돌리고 견주는 곳을 모두 고친다: `Element`의 상속 상태와 지연 그리기, `CacheRoot`의 항목·가지 재사용·뿌리 인자·"정점만 갱신" 판정, `DrawBatch::Build`, `PaintList::Clear`, 그리고 따로 기록하는 `SurfaceContentCapture`의 상태와 키(`OffscreenLayer`, `ShadowBox`).
+- 팝업과 툴팁은 여는 요소의 하위 트리 밖에 붙으므로, 연 요소가 물려받은 범위를 붙일 때 그 뿌리에 정한다. UE가 이 경우에 어느 장면을 쓰는지는 b2를 시작할 때 확인한다.
+- 해제한 범위의 번호로 그리는 명령은 기본값을 읽는다(UE는 이때 모든 위젯을 무효로 한다). 세대가 있어 새 World의 값을 잘못 읽지 않는다.
+
+**보내기.** World마다 범위를 하나 만들고 프레임마다 `ParameterCollectionSubsystem::ForEachConstants`로 판 번호나 서명이 바뀐 컬렉션만 보내는 일은 UiWorld가 한다. 장면 packet으로 보낸 값과 같은 프레임의 값이다. 범위는 World가 사라질 때 해제한다.
+
+**다시 그리기.** 창은 그리기 목록이 바뀐 프레임만 제출한다. 그래서 값이 바뀐 범위를 쓰는 머티리얼 명령이 있는 창과 보관 표면은 목록이 같아도 다시 제출한다. 그 머티리얼이 바뀐 컬렉션을 실제로 읽을 때만이다(`MaterialContentRevision`에 범위를 함께 묻는 판을 더한다).
+
+- `DrawsChangedContent`는 전체 revision이 그대로면 명령을 보지 않는다. 그래서 범위의 값이 바뀌면 전체 revision(`TextureContentRevision`)도 올린다.
+- revision은 `UpdateValueScope`를 부른 때 올린다. GPU로 보낼 때 올리면 제출할 것이 없는 프레임에는 올라가지 않는다. 값이 그대로면 올리지 않는다.
+- `ReleaseValueScope`도 올린다. 그러지 않으면 사라진 World의 값이 화면에 남는다.
+
+**판정과 그리기.** 표(`UiMaterialTable`)의 판정은 9.9절과 같다. artifact가 읽는 칸이 없거나 비었거나 서명이 다르면 `Collections`다. 그릴 때 범위에 키가 같은 값이 있으면 그 버퍼를, 아니면 머티리얼의 기본값 버퍼를 묶는다. 범위의 버퍼는 값이 바뀐 때만 새로 만들고 옛것은 프레임이 끝난 뒤 놓는다. 셰이더가 읽는 칸에 버퍼가 없으면 그리지 않고 색으로 대신한다(지금의 `Tint`).
+
+**노드 미리보기와 평면 미리보기.** 범위를 걸지 않으므로 기본값으로 그려진다(UE도 미리보기 World에 값을 쓰지 않는 한 같다). 노드 그림의 값은 번역이 모은 참조(`MaterialCookSources::CollectionValues`)에서, 평면 그림의 값은 머티리얼 캐시에서 온다. 컬렉션을 고치면 기존의 참조 변경 경로로 미리보기를 다시 만든다. 노드 그림은 컬렉션 때문에 막히지 않는다. 평면 그림은 컬렉션이 없거나 쿠킹한 뒤 배치가 바뀐 때만 까닭을 보인다.
+
+**머티리얼 값 읽기.** `RequestMaterialValues`(픽셀을 읽어 오는 도구)는 범위를 인자로 받지 않고 기본값을 읽는다.
+
+**시험.**
+
+- 명령: 같은 범위는 합쳐짐, 다른 범위는 나뉨, 머티리얼이 없는 명령은 범위가 달라도 합쳐짐, 정점 수가 같고 범위만 바뀌면 명령도 새로 만듦.
+- 상속: 물려받음과 범위 없음의 구분, 범위 안의 요소 하나만 다시 그림, 지연 그리기, `CachePanel` 가지를 다시 쓰는 중에 조상의 범위가 바뀜, `OffscreenLayer`와 `ShadowBox` 안의 머티리얼, 팝업과 툴팁.
+- 표: 칸 없음, 비어 있음, 다른 서명, 맞는 서명, desc가 사라진 뒤의 기본값.
+- 범위: 값 교체, 같은 값은 다시 만들지 않음, 해제한 범위는 기본값, 두 World의 값이 섞이지 않음, 할당 실패 뒤 옛 값 유지.
+- 다시 그리기: 읽는 컬렉션이 바뀐 창만 다시 제출(텍스처가 바뀌지 않은 프레임), 읽지 않는 컬렉션은 제출하지 않음, 범위를 해제한 뒤 다시 제출.
+- 보내기: 첫 `Ready`, 바뀐 것만, World가 사라지면 해제.
+- 그리기: Sandbox 장면 `PC`(9.9절)에 UI 머티리얼 칸을 더한다(b3과 함께).
+
+**나누는 순서.** PCV2b1 desc와 표의 기본값, 미리보기 → PCV2b2 범위와 명령 묶기 → PCV2b3 World 값 보내기와 다시 그리기. b1만으로 컬렉션을 읽는 UI 머티리얼이 기본값으로 보인다.

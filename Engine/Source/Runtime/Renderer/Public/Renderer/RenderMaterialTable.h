@@ -17,6 +17,7 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <Renderer/RenderMaterialCollectionValues.h>
 #include <Renderer/RenderSubsurfaceProfileTable.h>
 #include <Renderer/RenderSpecularProfileTable.h>
 #include <Renderer/RenderToonProfileTable.h>
@@ -29,11 +30,12 @@
 // 바이트(렌더 lane에서 EvaluateMaterialConstants)·판정을 만든다.
 //
 // 판정(머티리얼 단위 — section 판정의 재료):
-//   - Draw: 지원(RendererSupportsMaterial이나 RenderTargetDrawSupported)·컬렉션 미사용·묶음 완결
+//   - Draw: 지원(RendererSupportsMaterial이나 RenderTargetDrawSupported)·읽는 컬렉션 모두 있음·묶음
+//   완결
 //     (StaticMesh, Terrain, Polyte, RenderTargetQuad 정점 입력 가운데 하나, UserInterface는 UI
 //     셰이더 — 엔진 기본 머티리얼은 StaticMesh)·자원 Ready. 어디에 그릴 수 있는지는 meshReady,
 //     terrainReady, quadReady 등이 따로 말한다.
-//   - Skip: 미지원·컬렉션 사용·묶음 불완전·자원 Failed(RS0b5부터 기본 머티리얼로 대체).
+//   - Skip: 미지원·컬렉션 없음·묶음 불완전·자원 Failed(RS0b5부터 기본 머티리얼로 대체).
 //   - Wait: 자원 Pending(문맥 없음 포함 — 그리지 않고 대체하지 않는다).
 //
 // 판정 문맥(RendererMaterialContext)이 장치·셰이더 라이브러리에 닿는 부분을 hook으로 준다. 문맥을
@@ -171,9 +173,9 @@ struct RendererMaterialContext {
 // 버려져도(할당 실패로 적용하지 못한 packet) 이미 놓은 값을 읽지 않는다.
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
-        : parameters(allocator), textures(allocator), textureExtents(allocator),
-          subsurfaceProfiles(allocator), toonProfiles(allocator), specularProfiles(allocator),
-          sparseVolumeTextures(allocator), virtualTextures(allocator),
+        : parameters(allocator), collections(allocator), textures(allocator),
+          textureExtents(allocator), subsurfaceProfiles(allocator), toonProfiles(allocator),
+          specularProfiles(allocator), sparseVolumeTextures(allocator), virtualTextures(allocator),
           userSceneTextureOverrides(allocator), textureReferences(allocator), constants(allocator) {
     }
 
@@ -182,6 +184,9 @@ struct RenderMaterial {
     Span<const material::MaterialFormatArtifact> formatArtifacts;
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
+    // Material::parameterCollections 순 기본값(복사본)이다. 비었으면 컬렉션을 받지 않은 것이다.
+    // 그리기는 MaterialCollectionAt으로 읽는다.
+    Array<RenderMaterialCollectionValues> collections;
     // Material::referencedTextures 순(복사본)이다.
     Array<RenderTextureRef> textures;
     // textures와 같은 순서의 크기(쿠킹 mip 0 — 복사본)다. 상수 평가가 읽는다.
@@ -264,6 +269,17 @@ struct RenderMaterial {
     // DropContent가 내용을 놓았다. 다음 Replace까지 값 갱신을 받지 않고 지나간다.
     bool contentDropped = false;
 };
+
+// 머티리얼의 값만 바뀌어도 그림자 깊이가 달라질 수 있는가다. 그림자 깊이를 머티리얼 셰이더로
+// 그리거나, Polyte 표면을 머티리얼이 민다.
+ROCKS_RENDERER_API bool
+MaterialValuesShapeDepth(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// 셰이더의 컬렉션 자리 slot(MaterialCollection0·1)이 읽는 컬렉션의 기본값이다(MaterialSystem
+// 9.9절). artifact가 없거나, 컬렉션이 없거나, 배치가 쿠킹 때와 다르면 null이다. Draw 판정의
+// 머티리얼은 모든 자리가 있다.
+ROCKS_RENDERER_API const RenderMaterialCollectionValues*
+MaterialCollectionAt(const RenderMaterial& material, uint32 slot) noexcept;
 
 // 텍스처 매개변수 하나를 다른 텍스처로 바꾸는 값이다(EvaluateConstants — 크기는 쿠킹 mip 0).
 struct RenderMaterialTextureOverride {
@@ -393,6 +409,18 @@ public:
     // 엔진 기본 머티리얼이다(정하지 않았으면 nullptr).
     const RenderMaterial* FindEngineDefault() const noexcept {
         return Find(engineDefault_);
+    }
+
+    // 살아 있는 머티리얼 가운데 predicate(const RenderMaterial&)가 참인 것이 있는가다.
+    template <typename Predicate>
+    bool AnyOf(Predicate&& predicate) const noexcept {
+        for (usize index = 0; index < materials_.Size(); ++index) {
+            if (alive_[index] && predicate(materials_[index])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // 마지막 ClearChanged 뒤 장면이 봐야 하는 머티리얼이다(추가 포함, 순서는 처음 바뀐 순, 하나씩).

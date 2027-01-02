@@ -249,6 +249,7 @@ void RenderSceneSubsystem::CompleteMeshSwap(uint32 index) noexcept {
     primitive.transformDirty = former.transformDirty;
     primitive.velocityReset = former.velocityReset;
     primitive.splineDirty = former.splineDirty;
+    primitive.customDataDirty = former.customDataDirty;
     primitive.indirectMeshSent = former.indirectMeshSent;
     primitive.indirectSectionsSent = former.indirectSectionsSent;
     former.indirectMeshSent = InstanceLodLists::None;

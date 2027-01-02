@@ -9,6 +9,6 @@ namespace rocks::material {
 // (MaterialContextValueTable.cpp)의 행을 바꾼 것도 그렇다. 번역 결과를 캐시하는
 // 쪽(MaterialCook의 번역 키·쿠킹 설정 키)이 이 값을 키에 넣어, 전에 성공한 번역이 적중해 새 오류를
 // 가리지 않게 한다.
-inline constexpr uint32 MaterialTranslationRuleVersion = 17;
+inline constexpr uint32 MaterialTranslationRuleVersion = 18;
 
 } // namespace rocks::material

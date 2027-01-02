@@ -27,7 +27,8 @@ D3D12Device::D3D12Device(Allocator& allocator) noexcept
       touchedTextures_(allocator), bufferViews_(allocator), cpuUavs_(allocator),
       bufferStates_(allocator), splits_(allocator), rootSignatures_(allocator),
       constantBuffers_(allocator), constantPages_(allocator), graphicsRings_(allocator),
-      computeRings_(allocator), samplerTables_(allocator), shaders_(allocator) {
+      computeRings_(allocator), onlineHeaps_(allocator), samplerTables_(allocator),
+      shaders_(allocator) {
 }
 
 D3D12Device::~D3D12Device() {
@@ -57,6 +58,16 @@ D3D12Device::~D3D12Device() {
                   allocators_.Size(), computeAllocators_.Size(), allocatorWaits_,
                   computeAllocatorWaits_);
     }
+
+    if (mostOnlineUsed_ != 0) {
+        Log::Info(LogGraphicsD3D12,
+                  "D3D12 used up to {Descriptors} shader-visible descriptors in one recording (the "
+                  "shared ring has {Ring}), and kept up to {Heaps} extra heaps; {Created} extra "
+                  "heaps were created",
+                  mostOnlineUsed_, OnlineDescriptorsPerQueue, onlineHeaps_.MostHeld(),
+                  onlineHeaps_.Created());
+    }
+
     // 모든 제출이 끝났거나(WaitIdle) 장치가 제거되어 관찰 스레드가 곧 빠져나온다.
     timeline_.StopWatcher();
     timeline_.Close();
@@ -66,6 +77,7 @@ D3D12Device::~D3D12Device() {
     }
     readbacks_.Clear();
     readbackPool_.Clear();
+    onlineHeaps_.Clear();
     retired_.Clear();
     swapChains_.Clear();
     textures_.Clear();

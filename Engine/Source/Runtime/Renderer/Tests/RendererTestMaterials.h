@@ -68,8 +68,10 @@ struct TestMaterialOptions {
     // 하늘 머티리얼이다(53.2절 FU2).
     bool isSky = false;
     uint32 shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
-    // 파라미터 컬렉션 하나를 쓴다(RS0b 미지원 — Skip Collections).
+    // 파라미터 컬렉션 하나를 쓴다. 값을 주지 않으면 Skip Collections다.
     bool usesCollection = false;
+    // 쿠킹한 머티리얼이 읽는 컬렉션 layout의 서명이다.
+    ContentHash collectionLayout{};
     // (형식, 품질) 표가 범위 밖 artifact를 가리킨다(쿠킹 데이터 손상 — Failed).
     bool corrupt = false;
     // artifact가 이 형식 id만 갖는다(다르면 형식 artifact 없음 — Failed).
@@ -222,7 +224,8 @@ struct TestMaterial {
         }
 
         if (options.usesCollection) {
-            ready = ready && artifact.collections.TryPushBack(0).IsOk();
+            ready = ready && artifact.collections.TryPushBack(0).IsOk() &&
+                    artifact.collectionLayouts.TryPushBack(options.collectionLayout).IsOk();
             collectionCount = 1;
         }
 

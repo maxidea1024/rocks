@@ -642,10 +642,13 @@ private:
     // 전용이거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckReroutes(const PanelSelfCheckContext& context) noexcept;
     // Custom Primitive Data self-check다(MaterialEditor 13.6절 ME7d3a): 파라미터의 번호가 목록에
-    // 서고, 겹친 번호를 알리고, 켰을 때만 미리보기 메시에 들어간다. 목록과 메뉴를 캡처하고
-    // 되돌린다. 읽기 전용이거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    // 서고, 겹친 번호를 알리고, 켰을 때만 미리보기 메시에 들어가고, 그 값이 그림에 나온다(Renderer
+    // 58.9절 CPD7). 목록과 메뉴와 그림을 캡처하고 되돌린다. 읽기 전용이거나 프레임을 그릴 수 없으면
+    // 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckPrimitiveData(const PanelSelfCheckContext& context) noexcept;
-    bool AddPrimitiveDataNodes() noexcept;
+    // 검사할 파라미터들을 더한다. shown은 그림으로 볼 Vector 노드의 id다.
+    bool AddPrimitiveDataNodes(Guid& shown) noexcept;
+    bool SelfCheckPrimitivePicture(const PanelSelfCheckContext& context, Guid node) noexcept;
     // Layer Parameters self-check다(15.8절 "머티리얼 창"): 새 레이어 노드에 배경이 있고, 탭이
     // 레이어를 노드에 쓰고, undo를 따라간다. 레이어 둘의 화면을 캡처하고 되돌린다. 읽기 전용이거나
     // 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.

@@ -95,12 +95,14 @@ struct MaterialCookSources::OwnedAtlas {
 
 // 소유한 컬렉션 layout 항목이다.
 struct MaterialCookSources::OwnedCollection {
-    explicit OwnedCollection(Allocator& allocator) noexcept : entries(allocator) {
+    explicit OwnedCollection(Allocator& allocator) noexcept
+        : entries(allocator), values(allocator) {
     }
 
     Guid asset;
     Array<material::MaterialCollectionEntry> entries;
-    uint32 vectors = 0;
+    // 자리 순 기본값이다. 크기가 layout의 float4 수다.
+    Array<Vec4> values;
 };
 
 // 소유한 글꼴의 페이지 목록이다.
@@ -292,7 +294,7 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
 
     for (const UniquePtr<OwnedCollection>& owned : ownedCollections_) {
         if (auto pushed = collections_.TryPushBack(material::MaterialCollectionLayout{
-                owned->asset, owned->entries.View(), owned->vectors});
+                owned->asset, owned->entries.View(), static_cast<uint32>(owned->values.Size())});
             !pushed) {
             return pushed;
         }
@@ -1228,7 +1230,7 @@ Result<void> MaterialCookSources::AddCollection(const MaterialCookGatherContext&
         return added;
     }
 
-    // layout은 에셋 쪽 공용 함수가 펼친다(값은 쓰지 않는다 — semantic hash 밖).
+    // layout은 에셋 쪽 공용 함수가 펼친다. 값은 미리보기만 쓴다(semantic hash 밖).
     FlattenedParameterCollection flat(*allocator_);
     auto flattened = FlattenParameterCollection(*context.registry, context.access, object, flat);
     if (!flattened) {
@@ -1247,7 +1249,10 @@ Result<void> MaterialCookSources::AddCollection(const MaterialCookGatherContext&
 
     OwnedCollection& collection = *owned.Value();
     collection.asset = asset;
-    collection.vectors = static_cast<uint32>(flat.vectors.Size());
+    if (auto copied = collection.values.TryAppend(flat.vectors.View()); !copied) {
+        return copied;
+    }
+
     if (auto copied = collection.entries.TryAppend(flat.entries.View()); !copied) {
         return copied;
     }
@@ -1326,6 +1331,16 @@ MaterialCookSources::FindCollection(Guid asset) const noexcept {
     }
 
     return nullptr;
+}
+
+Span<const Vec4> MaterialCookSources::CollectionValues(Guid asset) const noexcept {
+    for (const UniquePtr<OwnedCollection>& collection : ownedCollections_) {
+        if (collection->asset == asset) {
+            return collection->values.View();
+        }
+    }
+
+    return {};
 }
 
 const material::MaterialGraphSnapshot*

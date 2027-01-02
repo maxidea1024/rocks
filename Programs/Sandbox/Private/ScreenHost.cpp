@@ -1067,11 +1067,13 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
     if (!waiting) {
         contentReady_ = true;
         contentReadyThisFrame_ = true;
-        // 메시가 없는 장면(지형·하늘만)은 광원이나 지형이 들어온 뒤 끝난 로드가 첫 내용이다.
+        // 에셋 메시가 없는 장면은 광원이나 지형, 코드로 만든 메시(월드 글자)가 들어온 뒤 끝난
+        // 로드가 첫 내용이다.
         const bool meshes = sceneCaches_->Meshes().CountIn(MeshRenderState::Ready) != 0;
-        const bool anyPrimitives = scene->LivePrimitives() != 0 || scene->PendingPrimitives() != 0;
-        const bool otherContent = scene->LiveLights() != 0 || scene->LiveTerrainComponents() != 0;
-        contentDrawn_ = meshes || (contentLoadSeen_ && !anyPrimitives && otherContent);
+        const bool otherContent = scene->LiveLights() != 0 || scene->LiveTerrainComponents() != 0 ||
+                                  scene->LivePrimitives() != 0;
+        contentDrawn_ =
+            meshes || (contentLoadSeen_ && scene->PendingPrimitives() == 0 && otherContent);
     }
 
     return true;

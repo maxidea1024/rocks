@@ -255,6 +255,14 @@ constexpr NamedSource NamedSources[] = {
      BakeContextSource::Primitive,
      BakeContextField::LocalVectorToWorld,
      {}},
+    {"CustomPrimitiveData1",
+     BakeContextSource::Primitive,
+     BakeContextField::CustomPrimitiveData,
+     {}},
+    {"CustomPrimitiveData4",
+     BakeContextSource::Primitive,
+     BakeContextField::CustomPrimitiveData,
+     {}},
 
     // 격자 값과 번역 대상 값.
     {"ViewSize", BakeContextSource::View, BakeContextField::ViewSize, {}},

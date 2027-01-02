@@ -4,7 +4,7 @@
 // graph v2 외부 참조 복원 시험이다(Docs/Design/ObjectFoundations.ko.md 5.4·5.5·5.7절, 9절 Oe "복원
 // imports"): SCC 두 그래프가 서로 외부 참조(allocate-all 뒤 apply-all, transaction.FindObject로
 // 해석), 1단계의 importTypes·값 범위 검사, 2b imports 확인(개수·생존·선언 타입·기록한 기대 형식 —
-// 쓰기 전, 실패는 트랜잭션 고정), 편의 복원의 imports, 65536 경계.
+// 쓰기 전, 실패는 트랜잭션 고정), 편의 복원의 imports, 131072 경계.
 using namespace rocks;
 namespace graph_external_load_tests_file {
 
@@ -424,8 +424,8 @@ TEST(GraphExternalLoad_ConvenienceImports) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 65536 경계(maxExternalReferences 기본값 = AS object import 상한): 서로 다른 외부 대상 65536개는
-// 저장·복원되고(ObjectRefArray 원소 — 쓰임은 import마다 1) 65537개면 저장이 CapacityExceeded다.
+// 131072 경계(maxExternalReferences 기본값 = AS object import 상한): 서로 다른 외부 대상 131072개는
+// 저장·복원되고(ObjectRefArray 원소 — 쓰임은 import마다 1) 131073개면 저장이 CapacityExceeded다.
 // 저장 Registry는 복원 전에 닫는다(같은 allocator의 생존 할당이 많을 때 회수가 느려지지 않게).
 TEST(GraphExternalLoad_ExternalCountBoundary) {
     SystemAllocator allocator;

@@ -33,7 +33,7 @@ constexpr uint32 OldFormatVersion = 2;
 // 2^31 — 노드 수 상한을 넘는 한도다.
 constexpr uint32 OversizedLimit = 0x80000000u;
 // externalCount 칸에 넣는, 기본 maxExternalReferences보다 큰 값이다.
-constexpr uint32 OversizedExternalCount = 70000;
+constexpr uint32 OversizedExternalCount = ObjectGraphLimits{}.maxExternalReferences + 1;
 // NodeTable 항목의 고정 byte(종류 1 + Guid 16 + outer 4 + 이름 길이 8)와 이름 길이 위치다.
 constexpr usize EntryFixedBytes = 1 + sizeof(Guid) + sizeof(uint32) + sizeof(uint64);
 constexpr usize EntryNameLengthOffset = 1 + sizeof(Guid) + sizeof(uint32);

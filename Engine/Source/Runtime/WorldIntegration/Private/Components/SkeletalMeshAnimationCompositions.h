@@ -86,6 +86,12 @@ public:
     Result<void> SetPaused(SkeletalMeshComponent& owner, AnimationCompositionHandle handle,
                            bool paused) noexcept;
 
+    // leaderMesh의 재생 leader가 지나가는 구간을 handle이 그대로 지나가게 한다(6.12절).
+    Result<void> Follow(SkeletalMeshComponent& owner, AnimationCompositionHandle handle,
+                        ObjectHandle leaderMesh, AnimationCompositionHandle leader) noexcept;
+    Result<void> StopFollowing(SkeletalMeshComponent& owner,
+                               AnimationCompositionHandle handle) noexcept;
+
     Optional<AnimationCompositionStatus> Find(AnimationCompositionHandle handle) const noexcept;
     Result<void> CopyLinkOverrides(AnimationCompositionHandle handle,
                                    Array<AnimationCompositionLink>& out) const noexcept;
@@ -129,6 +135,13 @@ public:
     // 거짓이다. 그때 움직임은 앞 진행의 것이므로 쓰지 않는다.
     bool Advance(SkeletalMeshComponent& owner, double delta,
                  AnimationCompositionRootMotionScope scope) noexcept;
+    // 컴포넌트가 Tick했지만 Advance를 부르지 않았다. 그동안 leader가 지나간 구간을 버린다.
+    void SkipFollowedTime(SkeletalMeshComponent& owner) noexcept;
+    // pose를 계산하기 바로 전에 부른다. 이 뒤에 옮긴 것은 다음 프레임에 다른 메시가 따른다.
+    void SealPaths() noexcept {
+        player_.SealPaths();
+    }
+
     // 쌓인 이벤트와 통지를 부른다.
     void SendEvents(SkeletalMeshComponent& owner) noexcept;
     // 참인 동안에는 조작 함수가 만든 이벤트와 통지를 바로 내지 않는다. 컴포넌트의 Tick이 시간
@@ -294,6 +307,19 @@ private:
         AnimationCompositionNotStartedReason cancelled = AnimationCompositionNotStartedReason::None;
     };
 
+    // 이 컴포넌트의 재생 handle이 leaderMesh의 재생 leader를 따른다.
+    struct FollowLink {
+        AnimationCompositionHandle handle;
+        ObjectHandle leaderMesh;
+        AnimationCompositionHandle leader;
+    };
+
+    // after가 before보다 나중에 Tick한다.
+    struct TimingEdge {
+        ObjectHandle after;
+        ObjectHandle before;
+    };
+
     // 로드 통지 함수다(EngineRuntime 33.4절).
     static void OnCompositionReady(const ComponentAssetReady& ready) noexcept;
     static void OnClipReady(const ComponentAssetReady& ready) noexcept;
@@ -387,6 +413,36 @@ private:
     void CancelAll(SkeletalMeshComponent& owner,
                    AnimationCompositionNotStartedReason reason) noexcept;
 
+    // --- 다른 재생을 따르기(6.12절) ---
+
+    // mesh의 재생 상태로 function을 부른다. mesh가 없거나 재생한 적이 없으면 부르지 않는다.
+    template <class Function>
+    void ReadCompositionsOf(const SkeletalMeshComponent& owner, ObjectHandle mesh,
+                            Function&& function) const noexcept;
+    // 따르거나 이끌 수 있는 재생인지다. 오류: 끝났으면 StaleHandle, 블렌드 아웃 중이면 Unsupported.
+    Result<void> CheckFollowable(AnimationCompositionHandle handle) const noexcept;
+    FollowLink* FindFollow(AnimationCompositionHandle handle) noexcept;
+    const FollowLink* FindFollow(AnimationCompositionHandle handle) const noexcept;
+    // link를 더하면 따르는 관계가 고리가 되는지다.
+    bool LeadsBack(const SkeletalMeshComponent& owner, const FollowLink& link) const noexcept;
+    // 진행 중인 재생이 따르기 시작한다. leader가 로드를 기다리면 제자리에서 기다린다.
+    Result<void> Join(const SkeletalMeshComponent& owner, const FollowLink& link) noexcept;
+    // 기다리던 재생 handle이 시작했다. 따를 것이 있으면 따르기 시작한다.
+    void JoinStarted(SkeletalMeshComponent& owner, AnimationCompositionHandle handle) noexcept;
+    // 다른 메시의 leader가 지나간 구간을 가져오고, 끝난 관계를 풀고, Tick 간선을 맞춘다.
+    void TakeLeaderPaths(SkeletalMeshComponent& owner) noexcept;
+    // 구간을 가져온다. 관계가 끝났으면 거짓이다.
+    bool TakeLeaderPath(const SkeletalMeshComponent& owner, const FollowLink& link) noexcept;
+    // 재생을 모두 끝낸 뒤에 남은 관계와 간선을 정리한다.
+    void ReleaseFollows(SkeletalMeshComponent& owner) noexcept;
+    void UpdateTimingEdges(SkeletalMeshComponent& owner) noexcept;
+    Result<void> CollectTimingEdges(const SkeletalMeshComponent& owner,
+                                    Array<TimingEdge>& out) const noexcept;
+    // owner의 애니메이션 시간을 자기 Tick에서 진행하는 이동 컴포넌트다.
+    static Result<void> CollectTimeMovers(const SkeletalMeshComponent& owner,
+                                          Array<ObjectHandle>& out) noexcept;
+    static bool HasEdge(Span<const TimingEdge> edges, const TimingEdge& edge) noexcept;
+
     bool AdvanceFrame(SkeletalMeshComponent& owner, double delta,
                       AnimationCompositionRootMotionScope scope) noexcept;
     // 쌓인 이벤트와 통지를 모두 낸다. 이미 내는 중이면 바깥이 이어서 낸다.
@@ -404,6 +460,9 @@ private:
     Array<Entry> entries_;
     Array<Waiting> waiting_;
     Array<MissingLayer> missingLayers_;
+    Array<FollowLink> follows_;
+    // 따르느라 World에 건 간선이다.
+    Array<TimingEdge> timingEdges_;
     AnimationCompositionPlayer player_;
     SkeletalMeshSlotLayers slotLayers_;
     // AddGraphRootMotion의 작업 버퍼다.

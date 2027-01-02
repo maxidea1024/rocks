@@ -75,7 +75,7 @@
   - **GLES uniform 예산.** GLES는 상수 버퍼와 루트 상수가 모두 uniform `vec4` 배열이므로(9.4절), PS 에뮬레이션 `vec4` 224(ES 3.2 최소 보장)를 공유 slot·`PrecomputedLighting`·머티리얼 블록·컬렉션·pass 상수·루트 상수(8 `vec4`)의 **합**으로 검사한다. 렌더러 쪽 합은 구조체를 정한 뒤 정하고(Renderer 15.2절 추정 약 100), 머티리얼 블록과 컬렉션 크기 상한은 그 나머지 안에서 정한다(머티리얼 시스템 9.7절).
   - HLSL 이름은 slot 이름과 같은 cbuffer 이름이다(SX1 "파라미터 구조체 하나 = 이름 있는 cbuffer 하나"). 원문은 공용 `.rsh`의 선언을 include한다. UE도 정적 slot을 이름으로 묶는다(`RC/Public/ShaderParameterMacros.h:1511–1590`).
   - 렌더러는 `ViewSet`마다 `Scene`을, view마다 나머지 slot을 기록 객체의 slot 표에 다시 묶는다(7.5절 선언 순서). GLES는 9.4절의 (program, 순번)별 identity·version 판단으로 바뀐 것만 올린다.
-  - 머티리얼 파라미터 컬렉션의 동적 slot(머티리얼 시스템 MRB4)은 이 정적 표 밖이며 머티리얼 단계에서 정한다. 위 예산에는 넣는다.
+  - 머티리얼 파라미터 컬렉션은 slot이 아니다. 머티리얼 상수 블록처럼 이름으로 묶는다(머티리얼 시스템 9.9절). 위 예산에는 넣는다.
 
 ### 9.6 파라미터 구조체와 렌더 그래프
 
@@ -212,6 +212,12 @@
 **구현(2026-11-25, 개정 39).** 위 결정 그대로다.
 - 파일: Graphics `Graphics/ConstantBuffer.h`(수명·handle·`ConstantBufferAlignment`·`MaxConstantBufferSlots`·`ConstantBufferSlots`·`ConstantBuffersSatisfied`·`ConstantBufferBytes`), `Graphics/RootBudget.h`(`PlanRootBudget` — 예산 계획을 API 객체 없이 계산해 CPU 시험으로 확인한다), `Graphics/ShaderBindings.h`(`PipelineSlots::constantSlots`·`debugBuffer`, `FindConstantBufferSlot`), `Device.h`(`CreateConstantBuffer`·`UpdateConstantBuffer`·`Retire`, `SetConstantBuffer`·`SetConstantData`), `DeviceFeatures::pixelDebugBuffer`. backend는 `D3D12Constants.cpp`·`D3D11Constants.cpp`·`VulkanConstants.cpp`·`GlesDeviceConstants.cpp`, D3D12 root 배치는 `D3D12Pipeline.cpp`. RenderBase `ConstantBlock::Commit`·`Release`·`IsCommitted`, `ApplyConstantBlock`·`ApplyConstantBuffer`·`ShaderStageOfBit`. RenderGraph `GraphConstantBuffer`, `RenderGraph::CreateConstants`(바이트·`ConstantBlock` 두 판), `GraphPassContext::Constants`·`SetConstants`, 기록 목록의 `SetConstantBuffer`·`SetConstantData` 재생.
 - D3D12: SRV·UAV 원본 descriptor heap(`srvs_`)을 CPU 전용으로 바꾸고, shader-visible heap은 queue마다 131072칸인 ring(`OnlineDescriptorsPerQueue`, `UploadRingAllocator`)이다. SRV·UAV table 복사와 넘친 CBV table은 단계마다 바로 앞 원본 목록(CBV는 주소·크기 목록)과 같으면 그 구간을 다시 쓰고, 기록마다 비운다. `ClearWritableBufferView`의 GPU handle도 ring 사본이다. 넘친 CBV table의 빈 slot은 장치의 0 구간(256 byte)을 가리킨다.
+- D3D12의 descriptor heap 갈아타기(개정 134, UE `FD3D12LocalOnlineHeap::RollOver`): 기록이 ring에서 자리를 얻지 못하면 기다리거나 그리기를 버리지 않고, 같은 크기의 다른 shader-visible heap으로 갈아탄다(`OnlineHeapPool`). 앞 프레임이 아직 쓰는 칸 때문에 모자랄 때도 같다.
+  - 갈아타면 `SetDescriptorHeaps`를 다시 부르고 앞에서 복사한 SRV·UAV·CBV table을 잊는다. root table을 거는 도중에 갈아탔으면 갈아타지 않고 다 걸 때까지 그 그리기의 table을 처음부터 다시 건다. Sampler heap은 그대로다.
+  - 다음 기록은 ring부터 쓴다. ring이 아직 차 있으면 queue가 채우는 중인 heap의 남은 칸을 이어 쓰고, 그 heap도 찼을 때만 다음 heap으로 간다(UE `FD3D12LocalOnlineHeap`도 명령 목록이 바뀌어도 남은 칸을 이어 쓴다). 프레임 하나가 기록 수십 개일 수 있어, 기록마다 새 heap을 주면 GPU가 따라올 때까지 그 수만큼 는다.
+  - 쓴 heap은 마지막으로 쓴 제출의 fence가 끝나면 처음부터 다시 채우고, 기록 4,096번 동안 쓰지 않으면 놓는다.
+  - heap을 만들지 못하면 앞 제출이 ring을 비울 때까지 기다린다. 그래도 모자라면 그 뒤의 그리기를 무시하고 Error를 남긴다. 장치를 닫을 때 기록 하나가 쓴 가장 많은 칸 수, 한때 가장 많았던 heap 수, 만든 heap 수를 로그에 적는다.
+  - 시험: Sandbox `--self-test`의 `RunDescriptorRollOver`. ring 끝의 0–7칸 앞까지 채운 뒤 dispatch와 그리기를 해, table 사이의 어느 자리에서 갈아타도 픽셀과 버퍼가 맞는지 본다. 이어서 queue를 세워 ring이 찬 채로 작은 기록 여럿을 기다리지 않고 내, 기록마다 제 버퍼에 쓰는지 본다. `RunDoubleRollOver`는 같은 상태에서 table 셋짜리 그리기 하나가 heap을 두 번 갈아타게 한다. 다중 텍스처 자기 시험은 텍스처를 번갈아 33,000번 그려, 갈아탄 뒤에 옛 heap의 VS table을 다시 쓰지 않는지와 Sampler table이 그대로 맞는지 본다.
 - 스펙과 다르게 정한 것:
   1. D3D11 handle은 `DYNAMIC`이 아니라 SingleFrame `IMMUTABLE`·MultiFrame `DEFAULT`다. 기록은 deferred context이고 deferred context의 `DYNAMIC` 내용은 그 기록에서 `WRITE_DISCARD`로 쓰기 전까지 정해지지 않기 때문이다. 기록 중 소유 스레드의 갱신은 기록 context의 `UpdateSubresource`, 다른 스레드의 기록 중 갱신은 새 `DEFAULT` 버퍼로 옮기고(옛것은 그 기록 fence 뒤 회수), 기록 밖 갱신은 업로드 기록이다 — 어느 경우도 기록 순서를 지킨다. 기록 명령은 결정대로 (단계, slot)별 `DYNAMIC` 버퍼다.
   2. D3D12 Sampler table은 복사하지 않고 영구 descriptor를 가리킨다(개발 경로는 단계당 짝 샘플러 하나).

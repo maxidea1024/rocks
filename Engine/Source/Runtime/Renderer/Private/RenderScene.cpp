@@ -259,15 +259,18 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       freeSkinSlots_(allocator), cloths_(allocator), groups_(allocator),
       groupsMovedThis_(allocator), groupsMovedLast_(allocator), indirectRows_(allocator),
       polyteOverrides_(allocator), reportedPolyteOverrides_(allocator), splines_(allocator),
-      splinesMovedThis_(allocator), splinesMovedLast_(allocator), keptMaterials_(allocator),
-      keptStates_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
-      dirtyRows_(allocator), removedRows_(allocator), changedSectionRows_(allocator),
-      movedThisFrame_(allocator), movedLastFrame_(allocator), particleDrawRows_(allocator),
-      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), virtualTextureVolumes_(allocator),
-      virtualTextureRows_(allocator), virtualTexturePreloads_(allocator), meshPrepares_(allocator),
-      terrains_(allocator), terrainVirtualTextures_(allocator), volumeLightmaps_(allocator),
-      lightmapTexels_(allocator), idleMovables_(allocator) {
+      splinesMovedThis_(allocator), splinesMovedLast_(allocator), customPrimitiveData_(allocator),
+      customDataChangedThis_(allocator), customDataChangedLast_(allocator),
+      keptMaterials_(allocator), keptStates_(allocator), clothScratchEntries_(allocator),
+      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
+      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
+      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
+      virtualTexturePreloads_(allocator), meshPrepares_(allocator),
+      parameterCollections_(allocator), terrains_(allocator), terrainVirtualTextures_(allocator),
+      volumeLightmaps_(allocator), lightmapTexels_(allocator), idleMovables_(allocator) {
+    terrains_.SetParameterCollections(&parameterCollections_);
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -292,6 +295,11 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = virtualTextureVolumes_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = parameterCollections_.Reserve(changes.parameterCollectionUpdates);
+        !reserved) {
         return reserved;
     }
 
@@ -376,6 +384,9 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(splines_, rows);
     ensure(splinesMovedThis_, rows);
     ensure(splinesMovedLast_, rows);
+    ensure(customPrimitiveData_, rows);
+    ensure(customDataChangedThis_, rows);
+    ensure(customDataChangedLast_, rows);
     ensure(dirtyRows_, rows);
     ensure(removedRows_, rows);
     ensure(changedSectionRows_, rows);
@@ -425,6 +436,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(indirectRows_, rows);
     ResizeReserved(polyteOverrides_, rows);
     ResizeReserved(splines_, rows);
+    ResizeReserved(customPrimitiveData_, rows);
     while (skinSlot_.Size() < rows) {
         (void)skinSlot_.TryPushBack(NoSkinSlot);
     }
@@ -470,6 +482,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto grown = ReserveSplineMeshes(changes); !grown) {
+        return grown;
+    }
+
+    if (auto grown = ReserveCustomPrimitiveData(changes); !grown) {
         return grown;
     }
 
@@ -722,6 +738,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             *splines_[row] = RowSplineMesh{desc.splineMesh, desc.splineMesh, frame, frame};
         }
 
+        // 자료가 있으면 앞 인스턴스의 값을 지운다(값이 있는 추가의 자료는 Reserve가 만들었다).
+        if (RowCustomPrimitiveData* data = customPrimitiveData_[row].Get(); data != nullptr) {
+            data->Reset(desc.customPrimitiveData, frame);
+        }
+
         SetSections(row, mesh, desc.sectionMaterials, desc.sectionStates, materials);
         SetPolyteOverride(row, desc.polyteSectionMaterials, materials);
         if (!particles) {
@@ -768,6 +789,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
                 splines_[row]->previous = splines_[row]->current;
                 splines_[row]->resetFrame = frame;
             }
+
+            if (RowCustomPrimitiveData* data = customPrimitiveData_[row].Get(); data != nullptr) {
+                data->DropMotion(frame);
+            }
         }
 
         const bool wasNegative = negativeDeterminant_[row];
@@ -782,6 +807,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
     ApplyInstanceGroupUpdates(changes, frame);
     ApplySplineMeshUpdates(changes, materials, frame);
+    ApplyCustomPrimitiveDataUpdates(changes, materials, frame);
 
     // Particles 행(53.13절)과 정점이 바뀌는 메시 행의 bounds(추가·변환 뒤)다.
     for (const RenderInstanceBoundsUpdate& update : changes.boundsUpdates) {
@@ -1032,6 +1058,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
     SettleInstanceGroups(frame);
     SettleSplineMeshes(frame);
+    SettleCustomPrimitiveData(frame);
 
     // 적용 밖에서 바뀐 행과, 배율이 바뀌었으면 WPO 끄기 거리가 있는 행(53.5절)과 거리로 자르는
     // 묶음(55.4절)이다. 그런 묶음은 배율을 곱한 묶음 값만 바뀐다. 인스턴스 항목은 그대로다.
@@ -1082,12 +1109,23 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
     // 대체 머티리얼의 규칙이 바뀌면 대체 목록이 있는 행이다(Docs/Design/Polyte 12.3.3절).
     const bool rulesChanged = polyteOverrideRulesChanged_;
     polyteOverrideRulesChanged_ = false;
-    if (!materialsChanged && !rulesChanged) {
+    // 모양을 바꾸는 머티리얼이 읽지 않는 컬렉션이면 행을 훑지 않는다. 값은 프레임마다 바뀔 수 있다.
+    const bool collectionsChanged =
+        parameterCollections_.HasChanged() &&
+        materials.AnyOf([this](const RenderMaterial& material) noexcept {
+            return MaterialValuesShapeDepth(material.traits) &&
+                   parameterCollections_.HasChanged(material);
+        });
+    if (!collectionsChanged) {
+        parameterCollections_.ClearChanged();
+    }
+
+    if (!materialsChanged && !rulesChanged && !collectionsChanged) {
         return;
     }
 
     // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(24.6절).
-    const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());
+    const RenderMaterialChange defaultChange = ChangeOf(materials.EngineDefault(), materials);
     if (materialsChanged) {
         terrains_.MarkMaterialsChanged();
         terrainVirtualTextures_.MarkMaterialsChanged();
@@ -1124,7 +1162,7 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
 
         for (usize section = 0; rows_[row].appliesPolyteOverride && section < overrides.Size();
              ++section) {
-            const RenderMaterialChange own = materials.ChangeOf(overrides[section]);
+            const RenderMaterialChange own = ChangeOf(overrides[section], materials);
             change = own > change ? own : change;
         }
 
@@ -1149,6 +1187,8 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
     if (dirtyRows_.Size() != dirtyCount) {
         dirtyRows_.Sort();
     }
+
+    parameterCollections_.ClearChanged();
 }
 
 void RenderScene::ApplyTerrains(const SceneChangeList& changes, RenderMaterialTable& materials,
@@ -1224,6 +1264,12 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
 
     splinesMovedThis_.Clear();
     splinesMovedLast_.Clear();
+    for (UniquePtr<RowCustomPrimitiveData>& data : customPrimitiveData_) {
+        data.Reset();
+    }
+
+    customDataChangedThis_.Clear();
+    customDataChangedLast_.Clear();
     virtualTextureRows_.Clear();
     virtualTexturePreloads_.Clear();
     dirtyRows_.Clear();
@@ -2039,12 +2085,12 @@ graphics::CullMode RenderScene::ObjectCull(uint32 row) const noexcept {
 
 RenderMaterialChange RenderScene::ChangeOf(const RowSections& sections,
                                            const RenderMaterialTable& materials,
-                                           RenderMaterialChange defaultChange) noexcept {
+                                           RenderMaterialChange defaultChange) const noexcept {
     RenderMaterialChange change = RenderMaterialChange::None;
     for (usize section = 0;
          change != RenderMaterialChange::Structure && section < sections.materials.Size();
          ++section) {
-        const RenderMaterialChange own = materials.ChangeOf(sections.materials[section]);
+        const RenderMaterialChange own = ChangeOf(sections.materials[section], materials);
         const RenderMaterialChange substitute =
             sections.states[section].verdict == RenderMaterialVerdict::Skip
                 ? defaultChange
@@ -2054,6 +2100,20 @@ RenderMaterialChange RenderScene::ChangeOf(const RowSections& sections,
     }
 
     return change;
+}
+
+RenderMaterialChange RenderScene::ChangeOf(RenderMaterialId id,
+                                           const RenderMaterialTable& materials) const noexcept {
+    const RenderMaterialChange change = materials.ChangeOf(id);
+    if (change != RenderMaterialChange::None || !parameterCollections_.HasChanged()) {
+        return change;
+    }
+
+    const RenderMaterial* const material = materials.Find(id);
+    return material != nullptr && MaterialValuesShapeDepth(material->traits) &&
+                   parameterCollections_.HasChanged(*material)
+               ? RenderMaterialChange::ShadowValues
+               : RenderMaterialChange::None;
 }
 
 void RenderScene::DropSectionCounts(RowSections& sections) noexcept {

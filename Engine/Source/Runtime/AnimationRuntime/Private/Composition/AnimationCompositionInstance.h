@@ -31,6 +31,8 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 
+#include "AnimationCompositionPath.h"
+
 namespace rocks {
 
 class RandomStream;
@@ -122,7 +124,7 @@ public:
     Result<void> SetNextSection(Name section, Name next, double now) noexcept;
     Result<void> SetPosition(float seconds, bool fireEvents, double now) noexcept;
     Result<void> SetPlayRate(float rate) noexcept;
-    void SetPaused(bool paused) noexcept;
+    Result<void> SetPaused(bool paused) noexcept;
 
     void BeginFrame(double now, AnimationCompositionRootMotionScope scope) noexcept;
     // limit까지 가는 동안 처음 만나는 즉시 이벤트를 찾는다. 재생은 움직이지 않는다.
@@ -182,6 +184,46 @@ public:
     // 이번 프레임의 움직임을 버리고 남은 시간에도 내지 않는다. error로 범위를 담지 못했다고 알린다.
     void DropRootMotion(ErrorCode error) noexcept;
 
+    // --- 다른 재생을 따르기(6.12절) ---
+
+    // leader가 지나간 구간을 지나가기 시작하고, 지금 leader가 있는 자리로 간다. 섹션이 바뀌면
+    // 알린다. 오류: 배율을 옮길 수 없으면 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    Result<void> Follow(const AnimationCompositionInstance& leader, double now) noexcept;
+    // leader가 시작할 때까지 제자리에 머문다.
+    void HoldForLeader(AnimationCompositionHandle leader) noexcept;
+    // 지금 자리에서 시각 now부터 스스로 간다.
+    void StopFollowing(double now) noexcept;
+    // 가져왔지만 지나가지 않은 구간을 버린다. 버린 것이 있으면 다음에 leader의 자리로 옮긴다.
+    void ForgetLeaderPath() noexcept;
+    bool IsFollowing() const noexcept {
+        return !leader_.IsNull();
+    }
+
+    AnimationCompositionHandle Leader() const noexcept {
+        return leader_;
+    }
+
+    // leader가 확정한 구간을 가져온다. 오류: 할당 실패. 그때도 leader의 자리로는 간다.
+    //
+    // 계약: leader는 Leader()의 재생이다.
+    Result<void> TakeLeaderPath(const AnimationCompositionInstance& leader, double now) noexcept;
+    // 지나간 구간을 다른 재생이 가져가게 한다.
+    void SealPath() noexcept;
+
+    // 이번 프레임에 아직 구간을 다 지나가지 않았는지다.
+    bool HasPathLeft() const noexcept {
+        return IsFollowing() && !pathDone_ && !ended_;
+    }
+
+    bool IsPathStarted() const noexcept {
+        return pathStarted_;
+    }
+
+    // 프레임의 끝 시각 time에서 구간을 지나가기 시작한다.
+    void BeginPath(double time) noexcept;
+    // 즉시 이벤트 하나를 만나거나 구간을 다 지나갈 때까지 간다. 부를 이벤트는 PopFire가 준다.
+    Result<void> StepPath() noexcept;
+
 private:
     using PointOrder = AnimationCompositionHitOrder;
     using EventPoint = AnimationCompositionHitPoint;
@@ -228,6 +270,20 @@ private:
     struct PastStep {
         AnimationCompositionBlendStep step;
         SharedPtr<const TangentCurve> curve;
+    };
+
+    // 따르는 재생의 자리다.
+    struct FollowedPlace {
+        uint32 section = 0;
+        float position = 0.0f;
+    };
+
+    enum class FollowSync : uint8 {
+        // leader가 아직 시작하지 않았다.
+        AwaitsLeader,
+        Synced,
+        // 구간을 버렸다. leader의 자리로 옮겨야 한다.
+        Skipped
     };
 
     // 시작
@@ -307,6 +363,37 @@ private:
     void QueueImmediateEnds() noexcept;
     // 진행 중인 일반 구간 이벤트를 모두 끝낸다. 자리는 EndFrame이 미리 잡으므로 실패하지 않는다.
     void EndStates() noexcept;
+
+    // 따르기
+    void StartFollowing(AnimationCompositionHandle leader) noexcept;
+    // 따르는 재생이 배울 빠르기다.
+    float FollowedRate() const noexcept;
+    // 블렌드 아웃의 시각을 leader의 빠르기로 구하게 한다.
+    void UseFollowRate() noexcept;
+    // leader의 연결이 바뀌었으면 이름이 같은 섹션에 옮겨 적는다.
+    void CopyLinks(const AnimationCompositionInstance& leader) noexcept;
+    // leader의 자리에 대응하는 이 재생의 자리다.
+    FollowedPlace PlaceOf(const AnimationCompositionInstance& leader, uint32 section,
+                          float position) const noexcept;
+    AnimationCompositionPathPiece
+    PieceOf(const AnimationCompositionInstance& leader,
+            const AnimationCompositionPathPiece& piece) const noexcept;
+    void AddPiece(const AnimationCompositionPathPiece& piece, Result<void>& result) noexcept;
+    // 시간을 쓰지 않고 자리를 옮긴다.
+    void PlaceOnPath(uint32 section, float position, bool enters) noexcept;
+    // 지금 자리에서 end까지 간다. 즉시 이벤트를 만나 멈췄으면 참이다. 처음 난 오류를 result에
+    // 적는다.
+    bool WalkPiece(float end, Result<void>& result) noexcept;
+    void ArriveOnPath(const Moment& moment) noexcept;
+    Result<void> PassRange(const AnimationCompositionRange& range) noexcept;
+    // 구간을 다 지나간 뒤 블렌드를 진행한다.
+    void FinishPath() noexcept;
+    // 지나간 구간을 적는다.
+    void AddPathRange(const AnimationCompositionRange& range) noexcept;
+    // 지금 시작점으로 옮긴 것을 적는다.
+    void AddPathMove() noexcept;
+    // 섹션에 들어갔다고 알리고 아직 움직이지 않았으면 그 자리를 적는다.
+    void AddPathEntry() noexcept;
 
     const ClipEvent& EventAt(uint32 clip, uint32 eventIndex) const noexcept;
     void Notify(AnimationCompositionNoticeKind kind, Name section = {}) noexcept;
@@ -395,6 +482,38 @@ private:
     // PopEvent가 꺼내는 자리다.
     uint32 eventList_ = 0;
     usize eventIndex_ = 0;
+
+    // 이 재생이 지나간 구간이다.
+    AnimationCompositionPath path_;
+    // 처음 시작한 자리다.
+    FollowedPlace firstPlace_;
+    // 섹션에 들어갔다고 알린 뒤 구간을 적지 않았다.
+    bool pathEntered_ = false;
+    // 자동 블렌드 아웃을 되살리는 조작과 연결 변경의 횟수다.
+    uint32 revivals_ = 0;
+    uint32 linkChanges_ = 0;
+
+    // 따르는 재생이다. 없으면 null이고 아래는 뜻이 없다.
+    AnimationCompositionHandle leader_;
+    FollowSync followSync_ = FollowSync::Synced;
+    // 다음에 가져올 leader의 구간 번호다.
+    uint64 nextPathNumber_ = 0;
+    // leader가 이미 들어간 섹션에서 따르기 시작했다. 다음 구간의 들어간 표시는 알리지 않는다.
+    bool skipsEntry_ = false;
+    uint32 seenRevivals_ = 0;
+    Optional<uint32> seenLinks_;
+    float followRate_ = 0.0f;
+    // leader가 끝났다. 구간을 다 지나가면 스스로 간다.
+    bool followEnds_ = false;
+    bool followReachedEnd_ = false;
+    // 아직 지나가지 않은 구간(이 재생의 섹션 번호)과, 다 지나간 뒤의 자리다.
+    Array<AnimationCompositionPathPiece> script_;
+    usize nextPiece_ = 0;
+    FollowedPlace followTarget_;
+    bool hasFollowTarget_ = false;
+    // 이번 프레임의 구간을 지나가기 시작했는지와 다 지나갔는지다.
+    bool pathStarted_ = false;
+    bool pathDone_ = false;
     // 이번 프레임에 통지를 넣지 못한 오류다. EndFrame이 돌려준다.
     ErrorCode noticeFailure_ = ErrorCode::None;
 };

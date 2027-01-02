@@ -278,25 +278,97 @@ Result<uint64> D3D12Device::AllocateTransient(UploadRingAllocator& ring, uint64 
 
 bool D3D12Device::AllocateOnline(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
                                  D3D12_GPU_DESCRIPTOR_HANDLE& gpu) noexcept {
-    TransientRings& rings = ActiveRings();
-    auto offset = AllocateTransient(rings.descriptors, count, 1);
-    if (!offset) {
-        if (!onlineExhaustedLogged_) {
-            onlineExhaustedLogged_ = true;
-            Log::Warning(LogGraphicsD3D12,
-                         "D3D12 shader-visible descriptor ring of a recording is exhausted; "
-                         "further draws in the recording are ignored");
+    ID3D12DescriptorHeap* heap = nullptr;
+    uint64 index = 0;
+    if (extraHeap_ == nullptr) {
+        TransientRings& rings = ActiveRings();
+        rings.descriptors.Reclaim(computeRecording_ ? ComputeCompletedValue()
+                                                    : fence_->GetCompletedValue());
+        auto offset = rings.descriptors.Allocate(count, 1);
+        if (offset) {
+            heap = online_.Get();
+            index = rings.descriptorBase + offset.Value();
+        } else if (offset.Error() != ErrorCode::CapacityExceeded) {
+            return false;
         }
-
-        return false;
     }
 
-    const uint64 index = rings.descriptorBase + offset.Value();
-    cpu = online_->GetCPUDescriptorHandleForHeapStart();
+    if (heap == nullptr) {
+        // ring이 찼거나(앞 프레임이 아직 쓰는 칸을 기다리지 않는다) 이미 갈아탔다.
+        const OnlineHeapPool::Slots slots = onlineHeaps_.Take(
+            device_.Get(), computeRecording_,
+            computeRecording_ ? ComputeCompletedValue() : fence_->GetCompletedValue(), count);
+        if (slots.heap != nullptr) {
+            if (slots.heap != extraHeap_) {
+                SwitchOnlineHeap(slots.heap);
+            }
+
+            heap = slots.heap;
+            index = slots.first;
+        } else {
+            // 새 heap을 만들지 못하면 앞 제출이 ring을 비울 때까지 기다린다.
+            TransientRings& rings = ActiveRings();
+            auto offset = extraHeap_ == nullptr
+                              ? AllocateTransient(rings.descriptors, count, 1)
+                              : Result<uint64>::Failure(ErrorCode::CapacityExceeded);
+            if (!offset) {
+                ReportOnlineHeapFailure(slots.failure);
+                return false;
+            }
+
+            heap = online_.Get();
+            index = rings.descriptorBase + offset.Value();
+        }
+    }
+
+    onlineUsed_ += count;
+    cpu = heap->GetCPUDescriptorHandleForHeapStart();
     cpu.ptr += static_cast<SIZE_T>(index) * onlineIncrement_;
-    gpu = online_->GetGPUDescriptorHandleForHeapStart();
+    gpu = heap->GetGPUDescriptorHandleForHeapStart();
     gpu.ptr += index * onlineIncrement_;
     return true;
+}
+
+void D3D12Device::ReportOnlineHeapFailure(HRESULT failure) noexcept {
+    if (onlineExhaustedLogged_) {
+        return;
+    }
+
+    onlineExhaustedLogged_ = true;
+    Log::Error(LogGraphicsD3D12,
+               "D3D12 could not create another shader-visible descriptor heap ({Result}); further "
+               "draws in the recording are ignored",
+               static_cast<uint32>(failure));
+}
+
+void D3D12Device::SwitchOnlineHeap(ID3D12DescriptorHeap* heap) noexcept {
+    if (onlineSwitches_++ == 0) {
+        Log::Info(LogGraphicsD3D12,
+                  "D3D12 recordings in flight need more than the shared ring of {Descriptors} "
+                  "descriptors; they move on to extra heaps",
+                  OnlineDescriptorsPerQueue);
+    }
+
+    extraHeap_ = heap;
+    ForgetViewTables();
+    BindOnlineHeaps();
+}
+
+void D3D12Device::BindOnlineHeaps() noexcept {
+    ID3D12DescriptorHeap* heaps[] = {extraHeap_ != nullptr ? extraHeap_ : online_.Get(),
+                                     onlineSamplers_.Get()};
+    list_->SetDescriptorHeaps(2, heaps);
+}
+
+void D3D12Device::ForgetViewTables() noexcept {
+    for (auto& stage : tableCache_) {
+        stage[SrvTableKind].valid = false;
+        stage[UavTableKind].valid = false;
+    }
+
+    for (CbvTableCache& cache : cbvTableCache_) {
+        cache.valid = false;
+    }
 }
 
 bool D3D12Device::AllocateOnlineSamplers(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
@@ -327,6 +399,10 @@ void D3D12Device::CloseTransientRings(bool compute, uint64 fence) noexcept {
     rings.constants.CloseBatch(fence);
     rings.descriptors.CloseBatch(fence);
     rings.samplers.CloseBatch(fence);
+    onlineHeaps_.Close(fence, fence_->GetCompletedValue(), ComputeCompletedValue());
+    extraHeap_ = nullptr;
+    mostOnlineUsed_ = onlineUsed_ > mostOnlineUsed_ ? onlineUsed_ : mostOnlineUsed_;
+    onlineUsed_ = 0;
 }
 
 D3D12_GPU_VIRTUAL_ADDRESS D3D12Device::BoundConstantAddress(uint32 stage, uint32 slot,

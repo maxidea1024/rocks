@@ -35,7 +35,8 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneWorldOffsetFloat4 = 11;
 // 더한 값이라(Docs/Design/Polyte 9.5절) WPO를 자르는 한도로 쓰면 안 된다. y = skinned 인스턴스의
 // skin 헤더 번호 + 1이다(아니면 0 — Docs/Design/Polyte 8.5절, 정수값 float). z =
 // 조립 메시의 붙임 표가 시작하는 원소 + 1이다(아니면 0 — 같은 문서 11.4.1절, 정수값 float).
-// 나머지는 0이다.
+// w = custom primitive data의 첫 원소 + 1이다(InstanceCustomData, 없으면 0 — Renderer 58.3절, 정수값
+// float).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsPadFloat4 = 12;
 // 라이트맵 행의 배치다(30.6.3절 RS7e1). GpuSceneInstanceFlagLightmap이 있는 인스턴스 행의 바로 다음
 // 행이고, float4 0의 w에 GpuSceneInstanceFlagFree를 두어 인스턴스가 아님을 알린다. 0 = x 그림자
@@ -89,6 +90,10 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagSingleSampleShadow = 128;
 // 비트 8 = 라이트맵을 받지만 쓰는 atlas가 없다. 다음 행이 굽기 전 라이트맵 행이다. 편집기가 물을
 // 때만 있다(비트 6과 함께 서지 않는다).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagUnbuiltLightmap = 256;
+// 비트 9–12 = custom primitive data의 지금 값이 차지한 원소(float4) 수다. 이전 프레임 값이 같은 수만큼
+// 이어진다(Renderer 58.3절).
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceCustomDataShift = 9;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceCustomDataMask = 15;
 // 비트 16–20 = 선택 외곽선 묶음 번호(RenderInstanceEditorOutlineMask — Renderer 45.2.13절)다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineShift = 16;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineMask = 31;

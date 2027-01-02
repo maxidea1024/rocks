@@ -291,6 +291,17 @@ TEST(RaySceneTerrain_MovingMaterialUpdatesNearLods) {
     bench.BuildAll();
     REQUIRE(bench.Apply());
     CHECK(cache.Updates().IsEmpty());
+
+    // 멈춘 칸도 정점을 미는 값이 바뀌면 한 번 고친다.
+    const float values[] = {0.5f};
+    const RenderTerrainCustomPrimitiveDataUpdate updates[] = {{Terrain(1), values}};
+    SceneChangeList changes;
+    changes.terrainCustomPrimitiveDataUpdates = updates;
+    REQUIRE(bench.Apply(changes));
+    REQUIRE(cache.Updates().Size() == 1 && cache.Updates()[0] == bench.SlotOf(1));
+    bench.BuildAll();
+    REQUIRE(bench.Apply());
+    CHECK(cache.Updates().IsEmpty());
 }
 
 // view마다 칸과 기록이 다르다. view가 없어지면 칸과 기록 모두 RayGeometryKeepFrames 뒤에 놓인다.
