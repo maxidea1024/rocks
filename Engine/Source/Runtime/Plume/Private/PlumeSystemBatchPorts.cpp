@@ -329,6 +329,9 @@ PlumePortInstanceContext PlumeSystemBatch::PortContext(PlumeSystemInstance& inst
     context.compiled = compiled_;
     context.source = source;
     context.emitterFixedBounds = instance.emitterRuntimeFixedBounds_.View();
+    context.stepNumber = step_.number;
+    context.stepCount = step_.count;
+    context.warmingUp = instance.warmingUp_ > 0;
     return context;
 }
 

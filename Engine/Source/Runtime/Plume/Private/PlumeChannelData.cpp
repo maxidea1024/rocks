@@ -1,6 +1,7 @@
 #include <Plume/PlumeChannelData.h>
 
 #include <Core/Error.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
@@ -73,6 +74,35 @@ PlumeChannelData::TryBeginWrite(usize count, PlumeChannelVisibility visibility,
     span.count = count;
     span.generation = generation_;
     return Out::Success(span);
+}
+
+Result<void> PlumeChannelData::TryAppendStore(const PlumeChannelStore& from, usize count,
+                                              PlumeChannelVisibility visibility,
+                                              uint32 source) noexcept {
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    // 자료 layout과 같은 객체여야 한다(채널 자산이 바뀌면 자료가 새 layout으로 다시 생긴다).
+    if (from.LayoutRef().Get() != layout_.Get() || count > from.Count()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto span = TryBeginWrite(count, visibility, source);
+    if (!span) {
+        return Result<void>::Failure(span.Error());
+    }
+
+    // 잡은 자리에 열마다 옮긴다(TryBeginWrite가 0으로 채운 자리 — 줄이기 없이 덮는다).
+    const Span<const PlumeChannelLayoutVariable> variables = layout_->Variables();
+    PlumeChannelStore& elements = pending_[span.Value().request].elements;
+    for (usize index = 0; index < variables.Size(); ++index) {
+        const PlumeChannelSlot slot{static_cast<uint32>(index)};
+        platform::MemoryCopy(elements.Element(slot, span.Value().first), from.Element(slot, 0),
+                             count * variables[index].elementBytes);
+    }
+
+    return Result<void>::Success();
 }
 
 bool PlumeChannelData::IsCurrent(const WriteSpan& span) const noexcept {

@@ -75,6 +75,14 @@ public:
     Result<WriteSpan> TryBeginWrite(usize count, PlumeChannelVisibility visibility,
                                     uint32 source = 0) noexcept;
 
+    // from의 앞 count 원소를 가시성 visibility·표지 source 요청으로 붙인다(TryBeginWrite 뒤 원소를
+    // 모두 옮긴 것과 같다 — 효과 쓰기 포트의 publish, Docs/Design/Plume/12-GameplayIntegration/
+    // 12.15-Pu11c1ChannelPorts.ko.md 12.15.4절). count 0은 아무것도 하지 않고 성공이다. 오류(바꾸지
+    // 않는다): from layout이 이 자료 layout과 다름·count > from 원소 수·가시성·표지는
+    // TryBeginWrite와 같이 InvalidArgument, OutOfMemory·Overflow.
+    Result<void> TryAppendStore(const PlumeChannelStore& from, usize count,
+                                PlumeChannelVisibility visibility, uint32 source = 0) noexcept;
+
     // 쓰기 자리가 아직 쓸 수 있는가(그 뒤 소비·프레임 시작이 없었다).
     bool IsCurrent(const WriteSpan& span) const noexcept;
 

@@ -469,6 +469,50 @@ PlumeChannelSubsystem::BeginRead(AssetId channel, const PlumeChannelAccessContex
     return Out::Success(PlumeChannelReader(allocator_, Move(target), previousFrame));
 }
 
+Result<PlumeChannelPortTarget>
+PlumeChannelSubsystem::FindForPort(AssetId channel,
+                                   const PlumeChannelAccessContext& context) noexcept {
+    using Out = Result<PlumeChannelPortTarget>;
+    auto entry = FindEntry(channel);
+    if (!entry) {
+        return Out::Failure(entry.Error());
+    }
+
+    Entry& found = *entry.Value();
+    auto data = DataFor(found, context, true);
+    if (!data) {
+        return Out::Failure(data.Error());
+    }
+
+    PlumeChannelPortTarget target;
+    target.handler = found.serial;
+    target.data = data.Value();
+    target.layout = found.layout;
+    target.keepPrevious = found.keepPrevious;
+    target.enforce = found.enforce;
+    target.finalPhase = found.finalPhase;
+    return Out::Success(Move(target));
+}
+
+Result<void> PlumeChannelSubsystem::AppendForPort(const PlumeChannelPortTarget& target,
+                                                  const PlumeChannelStore& store, usize count,
+                                                  PlumeChannelVisibility visibility) noexcept {
+    if (world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    auto data = ResolveData(target.handler, target.data);
+    if (!data) {
+        return Result<void>::Failure(data.Error());
+    }
+
+    return data.Value()->TryAppendStore(store, count, visibility, source_);
+}
+
 Result<int32> PlumeChannelSubsystem::ElementCount(AssetId channel,
                                                   const PlumeChannelAccessContext& context,
                                                   bool previousFrame) noexcept {

@@ -12,10 +12,12 @@
 #include <Core/TypeKey.h>
 #include <EnginePlume/PlumeChannelAccess.h>
 #include <EnginePlume/PlumeChannelAccessContext.h>
+#include <EnginePlume/PlumeChannelPortTarget.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Plume/PlumeChannelHandlerKind.h>
 #include <Plume/PlumeChannelLayout.h>
+#include <Plume/PlumeChannelStore.h>
 #include <Plume/PlumeChannelVisibility.h>
 #include <Plume/PlumeChannelWritePhase.h>
 #include <World/World.h>
@@ -117,6 +119,20 @@ public:
     // writer·reader가 부른다(구현 세부): 처리기 handler의 자료 data다. 오류: 다시 만들어졌거나
     // 정리된 처리기 StaleHandle.
     Result<PlumeChannelData*> ResolveData(uint64 handler, uint32 data) noexcept;
+
+    // 효과 채널 포트가
+    // 부른다(Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.4절):
+    // channel의 문맥 context 자료 자리를 찾는다(없으면 만든다 — BeginRead와 같은 찾기). 오류: 공통
+    // 오류.
+    Result<PlumeChannelPortTarget> FindForPort(AssetId channel,
+                                               const PlumeChannelAccessContext& context) noexcept;
+
+    // 효과 쓰기 포트의 publish다: store 앞 count 원소를 가시성 visibility로 target 자료에 지금 단계
+    // 표지로 붙인다(다음 단계 시작에 소비된다). count 0은 아무것도 하지 않는다. 오류: Deinitialize
+    // 뒤 WrongContext, 낡은 target StaleHandle, layout이 다름·가시성 None InvalidArgument, 할당
+    // 실패.
+    Result<void> AppendForPort(const PlumeChannelPortTarget& target, const PlumeChannelStore& store,
+                               usize count, PlumeChannelVisibility visibility) noexcept;
 
     // 새 판 요청의 공유 통지 창이다(구현 세부).
     struct Inbox {
