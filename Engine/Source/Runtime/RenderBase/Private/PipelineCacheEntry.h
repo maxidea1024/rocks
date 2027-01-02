@@ -13,6 +13,7 @@
 
 namespace rocks::render {
 
+class PipelineCache;
 class PipelineCreationLog;
 
 enum class PipelineCacheState : uint8 {
