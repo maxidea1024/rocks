@@ -121,6 +121,16 @@ MakeWaveComputeType(const shader::ShaderTypeName& type, const char* path,
     return desc;
 }
 
+// 퍼뮤테이션 1은 가상 그림자에 그릴 patch를 나눈다.
+constexpr shader::ShaderTypeDesc MakePatchSplitType() noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeWaveComputeType(PolytePatchSplitComputeType,
+                            "/Engine/Private/Polyte/PolytePatchSplit.rsf", PatchSplitLayouts);
+    desc.permutation.dimensions = ViewCullDimensions;
+    desc.shouldCompile = &ShouldCompileViewCull;
+    return desc;
+}
+
 constexpr shader::ShaderTypeDesc MakeCullType(const shader::ShaderTypeName& type,
                                               const char* path) noexcept {
     return MakeComputeType(type, path, CullLayouts);
@@ -252,8 +262,7 @@ inline constexpr shader::ShaderTypeDesc TessellateStatisticsComputeDesc =
 inline constexpr shader::ShaderTypeDesc PatchSplitArgsComputeDesc =
     MakeComputeType(PolytePatchSplitArgsComputeType, "/Engine/Private/Polyte/PolytePatchSplit.rsf",
                     PatchSplitLayouts);
-inline constexpr shader::ShaderTypeDesc PatchSplitComputeDesc = MakeWaveComputeType(
-    PolytePatchSplitComputeType, "/Engine/Private/Polyte/PolytePatchSplit.rsf", PatchSplitLayouts);
+inline constexpr shader::ShaderTypeDesc PatchSplitComputeDesc = MakePatchSplitType();
 inline constexpr shader::ShaderTypeDesc PatchBinCountComputeDesc =
     MakeComputeType(PolytePatchBinCountComputeType, "/Engine/Private/Polyte/PolytePatchSplit.rsf",
                     PatchSplitLayouts);

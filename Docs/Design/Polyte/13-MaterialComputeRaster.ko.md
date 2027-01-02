@@ -4,7 +4,7 @@
 
 근거: `NS/NaniteRasterizer.usf`(`ClusterRasterize`, `PatchRasterize`), `NaniteDice.ush`, `NaniteSplit.usf`, `NaniteTessellation.ush`, `NaniteRasterBinning.usf`, `WorkDistribution.ush`, `NaniteEncodeVertReuseBatch.cpp`, `TessellationTable.cpp`(5.8.4).
 
-상태: **설계. 구현하지 않았다.** 2027-01-02에 UE의 구조로 다시 쓰고 교차 검증을 반영했다(개정 105). 읽어서 찾은 것이고 돌려 본 것은 없다.
+상태: **MR1–MR4는 코드를 썼고 빌드와 장면 확인 전이다. MR5와 MR6이 남았다.** 2027-01-02에 UE의 구조로 다시 쓰고 교차 검증을 반영했다(개정 105). 읽어서 찾은 것이고 돌려 본 것은 없다.
 
 ## 13.1 먼저 잰 값
 
@@ -148,6 +148,16 @@ factor가 모두 1인 삼각형도 3과 같은 길이다. 나누지 않는 삼�
 
 한 그룹의 patch는 cluster가 서로 다를 수 있다. 가상 그림자에서는 view, 창, 층도 다르다. 그래서 view, groupshared의 페이지 표(16칸), 층, 섹션의 UV 밀도를 **patch마다** 다시 채운다. 그룹에서 한 번만 채우면 다른 페이지에 그린다.
 
+**가상 그림자**(MR4, UE `VIRTUAL_TEXTURE_TARGET`)는 같은 셰이더 파일을 `POLYTE_VIRTUAL_SHADOWS`로 컴파일한 다른 타입이다. 화면과 다른 것은 이것뿐이다.
+
+| 것 | 화면 | 가상 그림자 |
+|---|---|---|
+| 쓰는 곳 | visibility buffer의 64비트 원자 연산 | 깊이 풀의 32비트 원자 연산(`VirtualShadowDepths`). 창(512×512 화소)의 페이지 표 16칸을 지나 쓴다 |
+| 8보다 큰 삼각형 | cluster 셰이더가 한 단계 나눠 넣는다 | 통째로 넣는다(UE `NaniteRasterizer.usf`) |
+| 줄 번호 | 셰이딩 bin | 칸(`polyteBinRemap`). 모든 view가 줄을 함께 쓴다 |
+| 거르기(`PatchSplit`) | 화면의 사각형과 지난 HZB | 창에서 그릴 페이지와 겹치는지, 막는 물체의 HZB(VirtualShadows 11장) |
+| 대기열이 넘치면 | 경고 | 경고하고 이 프레임에 그린 페이지를 다시 그린다(VirtualShadows 9.6절). 페이지가 여러 프레임 남기 때문이다. UE는 다시 그리지 않는다 |
+
 ### 13.4.4 가까운 평면과 큰 삼각형
 
 UE처럼 compute에서 끝낸다.
@@ -273,7 +283,9 @@ WPO만 쓰는 머티리얼은 culling이 고른 쪽(compute나 하드웨어)으�
 
 **pass의 차례**: `AddClusters` → 머티리얼 래스터(하드웨어, cluster compute) → `PatchSplit`(엔진 셰이더) → patch 나누기 → 머티리얼 래스터(patch compute). 그래서 `PolyteMaterialRasterHook`을 단계(`PolyteMaterialRasterStage`)를 알려 주며 두 번 부른다.
 
-**셰이더 타입.** 엔진 셰이더는 `PolytePatchSplitArgsCompute`, `PolytePatchSplitCompute`, `PolytePatchBinCountCompute`, `PolytePatchBinRowsCompute`, `PolytePatchBinListCompute`다. 머티리얼 셰이더는 `PolyteMaterialRasterClusterCompute`와 `PolyteMaterialRasterPatchCompute`이고 변위 머티리얼에만 있다. 모두 wave 크기 32를 요구한다. 형식이나 장치가 그것을 못 하면 하드웨어 길로 그린다.
+**가상 그림자의 자료**(MR4). `PolyteMaterialClusters`는 칸을 나누는 목록도 줄을 두 배로 늘리고, 줄 `칸 수 + 칸`에 묶음을 넣는다. 모든 view가 줄을 함께 쓸 때만이다. `PolyteListGpu`가 `PolytePatchSplitGpu`를 하나 갖고, 그릴 목록마다 `PolyteTessellateGpu` 대신 이것을 부른다. 대기열과 Post의 규칙은 화면과 같다. 그리는 차례는 소프트웨어 래스터 → 하드웨어 → cluster compute → `PatchSplit` → patch compute이고 모두 `PolyteVirtualShadowGpu::AddRaster`가 넣는다. 머티리얼의 dispatch는 `PolyteVirtualShadowMaterials::RecordComputeDraws`가 준다. 화면과 같은 함수(`RendererGpu::RecordPolyteComputeBins`)가 만든다.
+
+**셰이더 타입.** 엔진 셰이더는 `PolytePatchSplitArgsCompute`, `PolytePatchSplitCompute`, `PolytePatchBinCountCompute`, `PolytePatchBinRowsCompute`, `PolytePatchBinListCompute`다. 머티리얼 셰이더는 `PolyteMaterialRasterClusterCompute`와 `PolyteMaterialRasterPatchCompute`, 가상 그림자에 그리는 `PolyteShadowMaterialClusterCompute`와 `PolyteShadowMaterialPatchCompute`이고 변위 머티리얼에만 있다. `PolytePatchSplitCompute`는 퍼뮤테이션 1이 가상 그림자의 것이다. 모두 wave 크기 32를 요구한다. 형식이나 장치가 그것을 못 하면 하드웨어 길로 그린다.
 
 **머티리얼마다의 dispatch**는 pass 하나에 모은다. visibility와 `polytePatchSplit`은 atomic으로만 적으므로 dispatch 사이에 UAV barrier를 두지 않는다(UE `AddPass_Rasterize`도 그렇다). pass만의 자원은 쓰는 것까지 `PolyteMaterialComputeParameters`의 지도로 묶는다(`RendererGpu::OpenMaterialComputePass`의 `passLayout`).
 
@@ -324,7 +336,7 @@ MR1부터 MR5까지를 한 묶음으로 올려 재쿠킹을 한 번으로 줄인
 | MR1c | `WorkDistribution.rsh`, Vulkan의 wave 연산과 크기 32(코드 끝). page의 묶음과 C++ 참조, 시험(코드 끝, 13.4.1절) |
 | MR2(코드 끝, 빌드와 장면 확인 전) | 화면의 변위: cluster 래스터, 여섯 단계의 `PatchSplit`, patch 래스터, 마스크 |
 | MR3(코드 끝, 빌드와 장면 확인 전) | patch의 HZB 시험과 Post의 대기열 |
-| MR4 | 가상 그림자의 변위 |
+| MR4(코드 끝, 빌드와 장면 확인 전) | 가상 그림자의 변위(13.4.3절, 13.7.1절) |
 | MR5 | WPO 머티리얼(화면과 가상 그림자) |
 | MR6 | 데모에서 같은 카메라로 전후를 잰다. 남은 하드웨어 변위 길을 옮기고 지운다 |
 

@@ -8,6 +8,7 @@
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/PolyteTessellateGpu.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowPagesGpu.h>
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/PolyteShaderTypes.h>
@@ -161,6 +162,21 @@ Result<void> PolytePatchSplitGpu::Open(ShaderSet& shaders) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> PolytePatchSplitGpu::OpenVirtualShadows(ShaderSet& shaders) noexcept {
+    if (!IsOpen()) {
+        return Result<void>::Success();
+    }
+
+    auto pass = post_pass::OpenPass(*allocator_, shaders, PolytePatchSplitComputeType, 1,
+                                    shader::ShaderParameterLayoutOf<PolytePatchSplitParameters>());
+    if (!pass) {
+        return Result<void>::Failure(pass.Error());
+    }
+
+    shaders_.shadowSplit = Move(pass.Value());
+    return Result<void>::Success();
+}
+
 Result<PolytePatchSplitOutput>
 PolytePatchSplitGpu::Begin(const SceneGpuFrame& frame, const PolyteSettings& settings,
                            const PolyteTessellateInputs& inputs) const noexcept {
@@ -221,7 +237,9 @@ Result<void> PolytePatchSplitGpu::AddSplits(const SceneGpuFrame& frame,
         return Result<void>::Success();
     }
 
-    if (!IsOpen() || clusters.culled == nullptr || clusters.meshes == nullptr) {
+    const PolyteVirtualShadowInputs* const shadows = inputs.virtualShadows;
+    if (!IsOpen() || clusters.culled == nullptr || clusters.meshes == nullptr ||
+        (shadows != nullptr && (!HasVirtualShadows() || shadows->pages == nullptr))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -274,11 +292,22 @@ Result<void> PolytePatchSplitGpu::AddSplits(const SceneGpuFrame& frame,
     shared.polyteHzb.view = hzb;
     shared.polytePatchOccluded.view =
         views.Write(patches.occluded.IsNull() ? patches.patches : patches.occluded);
+    if (shadows != nullptr) {
+        shared.polyteBinRemap.view = clusters.binRemap;
+        shared.virtualShadowMaps.view = shadows->pages->maps;
+        shared.virtualShadowFlags.view = views.Read(shadows->pages->flags);
+        shared.virtualShadowTable.view = views.Read(shadows->pages->table);
+        shared.virtualShadowRecords.view = views.Read(shadows->pages->records);
+    }
+
     if (auto made = views.Status(); !made) {
         return made;
     }
 
     PolytePatchSplitConstants constants{};
+    constants.polytePatchSplitShadow = shader::ShaderUint4{
+        culled.windowStart, shadows != nullptr ? shadows->rowPages : 0u, 0u, 0u};
+    const PostShaderPass& split = shadows != nullptr ? shaders_.shadowSplit : shaders_.split;
     const uint32 rows = static_cast<uint32>(polyte_patch_split::RowCountOf(clusters));
     const auto add = [&](const PostShaderPass& pass, const PolytePatchSplitParameters& values,
                          uint32 step, ComputeGroupCount groups, TraceScopeName& name,
@@ -303,8 +332,7 @@ Result<void> PolytePatchSplitGpu::AddSplits(const SceneGpuFrame& frame,
         PolytePatchSplitParameters values = shared;
         values.polytePatchArguments.view = current.read;
         values.polytePatchNextArguments.view = levels[(level + 1) % 2].write;
-        status = add(shaders_.split, values, level, ComputeGroupCount{},
-                     polyte_patch_split::SplitPassName,
+        status = add(split, values, level, ComputeGroupCount{}, polyte_patch_split::SplitPassName,
                      engine_compute::IndirectGroups{current.buffer,
                                                     uint64{level} * LevelWords * sizeof(uint32)});
     }

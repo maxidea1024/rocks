@@ -17,8 +17,8 @@
 #include <RendererShaders/PolyteShaderTypes.h>
 
 #include "PolyteBinDraws.h"
+#include "PolyteComputeDraws.h"
 #include "RadiaLightingPasses.h"
-#include "RayMaterialDispatch.h"
 
 // 표면을 미는 머티리얼을 compute로 visibility buffer에 그리는 pass다(Docs/Design/Polyte 13.4절, UE
 // NaniteCullRaster.cpp의 소프트웨어 래스터 bin과 patch 래스터).
@@ -29,70 +29,128 @@ namespace polyte_material_compute {
 TraceScopeName ClustersPassName("Renderer.PolyteMaterialCompute.Clusters");
 TraceScopeName PatchesPassName("Renderer.PolyteMaterialCompute.Patches");
 
-// bin 하나의 dispatch다(그래프 arena).
-struct Dispatch {
-    RayMaterialDispatch material;
-    uint64 argumentOffset = 0;
-};
-
-struct Record {
-    Span<const Dispatch> dispatches;
-    SharedConstantBindings bindings;
-    const PolyteMaterialComputeParameters* polyte = nullptr;
-    GraphBuffer arguments;
-};
-
-// 묶지 못한 bin은 건너뛰고 pass마다 한 번 알린다.
-void Execute(GraphPassContext& pass, const Record& record) noexcept {
-    bool reported = false;
-    for (const Dispatch& dispatch : record.dispatches) {
-        const char* failed = BindRayMaterial(pass, record.bindings, dispatch.material);
-        if (failed == nullptr &&
-            !pass.SetParameters(*dispatch.material.material->passMap, record.polyte)) {
-            failed = "Polyte resources";
-        }
-
-        if (failed == nullptr) {
-            pass.Commands().DispatchIndirect(pass.Buffer(record.arguments),
-                                             dispatch.argumentOffset);
-        } else if (!reported) {
-            reported = true;
-            Log::Error(LogRenderer,
-                       "Polyte material compute raster could not bind its {What}; the displaced "
-                       "surface is missing this frame",
-                       failed);
-        }
-    }
-}
-
 } // namespace polyte_material_compute
 
 const char* RendererGpu::PreparePolyteComputePasses(const RenderMaterial& found,
                                                     uint32 textureCount,
                                                     MaterialGpu& target) noexcept {
-    const struct {
-        const shader::ShaderTypeName& type;
-        MaterialPassShaders& out;
-    } passes[] = {{PolyteMaterialRasterClusterComputeType, target.polyteClusterCompute},
-                  {PolyteMaterialRasterPatchComputeType, target.polytePatchCompute}};
-    for (const auto& pass : passes) {
+    // 묶음이 갖춰졌는지는 MaterialHasPolytePasses가 이미 보았다. 장치나 형식이 wave 32를 고정하지
+    // 못하면 하드웨어로 그린다(PolyteViewGpu와 PolyteListGpu가 같은 것을 보고 고른다).
+    const auto open = [&](const shader::ShaderTypeName& type,
+                          const shader::ShaderParameterLayout& layout, MaterialPassShaders& out,
+                          bool& ready) noexcept {
+        ready = false;
         auto entry =
-            project_->FindMaterialEntry(found.bundleId, pass.type.hash, PolyteVertexInputName.hash);
-        // 장치나 형식이 wave 32를 고정하지 못하면 하드웨어로 그린다(PolyteViewGpu가 같은 것을
-        // 보고 고른다). 묶음이 갖춰졌는지는 MaterialHasPolytePasses가 이미 보았다.
+            project_->FindMaterialEntry(found.bundleId, type.hash, PolyteVertexInputName.hash);
         if (!entry || !project_->EntryFeaturesSupported(entry.Value())) {
-            return nullptr;
+            return true;
         }
 
-        if (!OpenMaterialComputePass(
-                *project_, entry.Value(), {}, textureCount, pass.out,
-                &shader::ShaderParameterLayoutOf<PolyteMaterialComputeParameters>())) {
-            return "Polyte compute binding maps could not be built";
-        }
+        ready = OpenMaterialComputePass(*project_, entry.Value(), {}, textureCount, out, &layout)
+                    .IsOk();
+        return ready;
+    };
+
+    const shader::ShaderParameterLayout& screen =
+        shader::ShaderParameterLayoutOf<PolyteMaterialComputeParameters>();
+    const shader::ShaderParameterLayout& shadow =
+        shader::ShaderParameterLayoutOf<PolyteShadowMaterialComputeParameters>();
+    bool ready[4] = {};
+    const bool opened =
+        open(PolyteMaterialRasterClusterComputeType, screen, target.polyteClusterCompute,
+             ready[0]) &&
+        open(PolyteMaterialRasterPatchComputeType, screen, target.polytePatchCompute, ready[1]) &&
+        open(PolyteShadowMaterialClusterComputeType, shadow, target.polyteShadowClusterCompute,
+             ready[2]) &&
+        open(PolyteShadowMaterialPatchComputeType, shadow, target.polyteShadowPatchCompute,
+             ready[3]);
+    if (!opened) {
+        return "Polyte compute binding maps could not be built";
     }
 
-    target.hasPolyteCompute = true;
+    target.hasPolyteCompute = ready[0] && ready[1];
+    target.hasPolyteShadowCompute = ready[2] && ready[3];
     return nullptr;
+}
+
+Result<void> RendererGpu::RecordPolyteComputeBins(
+    const SceneGpuFrame& frame, const PolyteComputeBins& list, GraphPassAccesses& accesses,
+    ImportedTextures& importedTextures, Span<const polyte_bins::ComputeDraw>& out) noexcept {
+    RenderGraph& graph = frame.graph;
+    auto draws = graph.Arena().TryNewArray<polyte_bins::ComputeDraw>(list.bins.Size());
+    if (!draws) {
+        return Result<void>::Failure(draws.Error());
+    }
+
+    const bool patches = list.stage == PolyteMaterialRasterStage::Patches;
+    DeclareRayMaterialResources(*list.parameters, accesses);
+    DeclaredTextures declared(*allocator_);
+    usize count = 0;
+    for (const PolyteShadingBin& bin : list.bins) {
+        const uint32 column = list.isVirtualShadow ? list.binColumns[bin.number] : bin.number;
+        if (column == 0 || !IsPolyteDisplaced(bin.key.material)) {
+            continue;
+        }
+
+        // 준비 실패는 PrepareMaterial이 revision마다 한 번 알린다.
+        MaterialGpu* const material = PrepareMaterial(frame.device, bin.key.material);
+        auto bound = Result<const MaterialDraw*>::Failure(ErrorCode::NotFound);
+        ComputePipelineRequest request;
+        graphics::PipelineHandle pipeline;
+        if (material != nullptr && material->polyte.Get() != nullptr) {
+            const MaterialGpu& passes = *material->polyte;
+            const MaterialPassShaders& shaders =
+                list.isVirtualShadow
+                    ? (patches ? passes.polyteShadowPatchCompute
+                               : passes.polyteShadowClusterCompute)
+                    : (patches ? passes.polytePatchCompute : passes.polyteClusterCompute);
+            const bool ready =
+                list.isVirtualShadow ? passes.hasPolyteShadowCompute : passes.hasPolyteCompute;
+            request.set = shaders.computeSet;
+            request.computeEntry = shaders.computeEntry;
+            auto made = ready ? frame.cache.FindOrCreate(request)
+                              : Result<graphics::PipelineHandle>::Failure(ErrorCode::Unsupported);
+            bound = made ? RecordMaterialDraw(frame.device, frame.handles, graph, *material,
+                                              shaders, accesses, importedTextures, declared)
+                         : Result<const MaterialDraw*>::Failure(made.Error());
+            if (!bound && !material->recordFailureReported) {
+                material->recordFailureReported = true;
+                Log::Error(LogRenderer,
+                           "Render material {Index}:{Generation} could not be drawn by Polyte "
+                           "compute raster ({Error}); its displaced surfaces are missing",
+                           bin.key.material.slot.index, bin.key.material.slot.generation,
+                           ErrorCodeName(bound.Error()));
+            }
+
+            if (made) {
+                pipeline = made.Value();
+            }
+        }
+
+        if (!bound) {
+            if (list.undrawnBins != nullptr) {
+                if (auto pushed = list.undrawnBins->TryPushBack(bin.number); !pushed) {
+                    return pushed;
+                }
+            }
+
+            continue;
+        }
+
+        // cluster 목록의 compute 줄은 하드웨어의 줄들 뒤이고, patch의 줄은 번호 그대로다.
+        const uint32 row = patches ? column : list.clusters->computeRows + column;
+        polyte_bins::ComputeDraw& draw = draws.Value()[count++];
+        draw.material.pipeline = pipeline;
+        draw.material.material = bound.Value();
+        draw.material.parameters = list.parameters;
+        draw.material.draw.texCoordCount = RenderMeshMaxTexCoords;
+        draw.material.draw.vertexInputRecord = column;
+        draw.material.draw.instanceListOffset = row;
+        draw.argumentOffset = PolyteShadingGpu::ArgumentOffset(row);
+    }
+
+    out = Span<const polyte_bins::ComputeDraw>(draws.Value().Data(), count);
+    return Result<void>::Success();
 }
 
 Result<void> RendererGpu::AddPolyteMaterialCompute(const SceneGpuFrame& frame,
@@ -107,66 +165,24 @@ Result<void> RendererGpu::AddPolyteMaterialCompute(const SceneGpuFrame& frame,
     }
 
     RenderGraph& graph = frame.graph;
-    auto dispatches =
-        graph.Arena().TryNewArray<polyte_material_compute::Dispatch>(inputs.bins.Size());
     auto* polyte = graph.AllocateParameters<PolyteMaterialComputeParameters>();
-    if (!dispatches || polyte == nullptr) {
+    if (polyte == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     GraphPassAccesses accesses(graph);
-    DeclareRayMaterialResources(*inputs.parameters, accesses);
-    DeclaredTextures declared(*allocator_);
-    usize count = 0;
-    for (const PolyteShadingBin& bin : inputs.bins) {
-        if (!IsPolyteDisplaced(bin.key.material)) {
-            continue;
-        }
-
-        // 준비 실패는 PrepareMaterial이 revision마다 한 번 알린다.
-        MaterialGpu* const material = PrepareMaterial(frame.device, bin.key.material);
-        if (material == nullptr || material->polyte.Get() == nullptr) {
-            continue;
-        }
-
-        const MaterialGpu& passes = *material->polyte;
-        const MaterialPassShaders& shaders =
-            patches ? passes.polytePatchCompute : passes.polyteClusterCompute;
-        ComputePipelineRequest request;
-        request.set = shaders.computeSet;
-        request.computeEntry = shaders.computeEntry;
-        auto pipeline = passes.hasPolyteCompute
-                            ? frame.cache.FindOrCreate(request)
-                            : Result<graphics::PipelineHandle>::Failure(ErrorCode::Unsupported);
-        auto bound = pipeline ? RecordMaterialDraw(frame.device, frame.handles, graph, *material,
-                                                   shaders, accesses, importedTextures, declared)
-                              : Result<const MaterialDraw*>::Failure(pipeline.Error());
-        if (!bound) {
-            if (!material->recordFailureReported) {
-                material->recordFailureReported = true;
-                Log::Error(LogRenderer,
-                           "Render material {Index}:{Generation} could not be drawn by Polyte "
-                           "compute raster ({Error}); its displaced surfaces are missing",
-                           bin.key.material.slot.index, bin.key.material.slot.generation,
-                           ErrorCodeName(bound.Error()));
-            }
-
-            continue;
-        }
-
-        // cluster 목록의 compute 줄은 bin 줄들의 뒤이고, patch의 줄은 bin 번호 그대로다.
-        const uint32 row = patches ? bin.number : clusters.computeRows + bin.number;
-        polyte_material_compute::Dispatch& dispatch = dispatches.Value()[count++];
-        dispatch.material.pipeline = pipeline.Value();
-        dispatch.material.material = bound.Value();
-        dispatch.material.parameters = inputs.parameters;
-        dispatch.material.draw.texCoordCount = RenderMeshMaxTexCoords;
-        dispatch.material.draw.vertexInputRecord = bin.number;
-        dispatch.material.draw.instanceListOffset = row;
-        dispatch.argumentOffset = PolyteShadingGpu::ArgumentOffset(row);
+    PolyteComputeBins list;
+    list.stage = stage;
+    list.bins = inputs.bins;
+    list.clusters = &clusters;
+    list.parameters = inputs.parameters;
+    Span<const polyte_bins::ComputeDraw> draws;
+    if (auto recorded = RecordPolyteComputeBins(frame, list, accesses, importedTextures, draws);
+        !recorded) {
+        return recorded;
     }
 
-    if (count == 0) {
+    if (draws.IsEmpty()) {
         return Result<void>::Success();
     }
 
@@ -199,15 +215,13 @@ Result<void> RendererGpu::AddPolyteMaterialCompute(const SceneGpuFrame& frame,
 
     const GraphBuffer arguments = patches ? clusters.patches.rowArguments : clusters.arguments;
     accesses.Buffer(arguments, graphics::ResourceAccess::IndirectArgs);
-    polyte_material_compute::Record record{
-        Span<const polyte_material_compute::Dispatch>(dispatches.Value().Data(), count),
-        *inputs.bindings, polyte, arguments};
-    auto added = graph.AddPass(patches ? polyte_material_compute::PatchesPassName
-                                       : polyte_material_compute::ClustersPassName,
-                               GraphPassKind::Compute, GraphPassFlags::None, accesses,
-                               [record](GraphPassContext& pass) noexcept {
-                                   polyte_material_compute::Execute(pass, record);
-                               });
+    const polyte_bins::ComputePassRecord<PolyteMaterialComputeParameters> record{
+        draws, *inputs.bindings, polyte, arguments, "material"};
+    auto added = graph.AddPass(
+        patches ? polyte_material_compute::PatchesPassName
+                : polyte_material_compute::ClustersPassName,
+        GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept { (void)polyte_bins::Execute(pass, record); });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 

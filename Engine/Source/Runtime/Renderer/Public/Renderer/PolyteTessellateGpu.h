@@ -33,6 +33,8 @@ struct PolyteTessellateInputs {
     bool isShadow = false;
     // 변 하나의 토막 수에 곱하는 값이다(PolyteDicingQuality::Scale). 목록이 넘치면 1보다 작다.
     float dicingQuality = 1.0f;
+    // 가상 그림자에 그릴 목록이면 culling에 준 것이다. PolytePatchSplitGpu만 본다.
+    const PolyteVirtualShadowInputs* virtualShadows = nullptr;
 };
 
 // 변위 표면의 삼각형을 화면 크기에 맞게 나눠 줄마다의 작은 삼각형 목록을 만든다(Docs/Design/Polyte

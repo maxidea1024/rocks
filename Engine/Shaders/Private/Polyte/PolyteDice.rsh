@@ -3,7 +3,8 @@
 // 수를 얻도록, 둘 다 WPO와 변위를 더하기 전의 자리를 같은 식으로 구한다.
 //
 // polyteScene, polyteSkin, polyteAttachments, polyteInstanceCustomData, polytePages, polyteViews, polyteDisplacement를
-// 선언하거나 같은 버퍼로 정의하고 include한다.
+// 선언하거나 같은 버퍼로 정의하고 include한다. 가상 그림자에 그리면 POLYTE_VIRTUAL_SHADOWS를 1로 정의한다: 줄을 모든 view가 함께
+// 쓰므로 변위 값을 view에 맞춘다.
 //
 // 사용 예:
 //   const PolyteDiceBase base = LoadPolyteDiceBase(draw, cluster, displacementRow);
@@ -23,6 +24,10 @@
 #include "/Engine/Shared/PolyteCullLayout.h"
 #include "/Engine/Shared/PolyteMaterialRasterLayout.h"
 
+#ifndef POLYTE_VIRTUAL_SHADOWS
+#define POLYTE_VIRTUAL_SHADOWS 0
+#endif
+
 // 변위가 사라진 거리의 변은 이만큼만 나눈다(UE LowTessMultiple).
 static const float PolyteFarDiceScale = 0.25;
 // float에서 정수로 바꿔도 넘치지 않는 가장 큰 factor다.
@@ -39,18 +44,37 @@ struct PolyteDiceBase {
     float farDepth;
 };
 
+// view의 카메라에서 잰 자리를 clip 좌표로 옮기는 행렬이다.
+float4x4 LoadPolyteViewClip(uint view) {
+    const uint clip = view * PolyteViewFloat4Count + PolyteViewClip;
+    return float4x4(polyteViews[clip], polyteViews[clip + 1u], polyteViews[clip + 2u], polyteViews[clip + 3u]);
+}
+
+// view에 맞춘 변위 값이다. displacementRow는 polyteDisplacement의 줄이다.
+PolyteDisplacementUse LoadPolyteViewDisplacement(uint view, uint displacementRow) {
+    PolyteDisplacementUse use = LoadPolyteDisplacement(displacementRow);
+#if POLYTE_VIRTUAL_SHADOWS
+    const uint base = view * PolyteViewFloat4Count;
+    const float4x4 toClip = LoadPolyteViewClip(view);
+    const float3 up = float3(toClip[0].y, toClip[1].y, toClip[2].y);
+    const uint flags = (uint)polyteViews[base + PolyteViewForward].w;
+    const float nearDepth = (flags & PolyteViewOrtho) != 0u ? 1.0 : polyteViews[base + PolyteViewCameraHigh].w;
+    use = PolyteDisplacementInView(use, 0.5 * length(up) * polyteViews[base + PolyteViewSizes].y, nearDepth);
+#endif
+    return use;
+}
+
 // displacementRow는 polyteDisplacement의 줄이다.
 PolyteDiceBase LoadPolyteDiceBase(PolyteDrawCluster draw, PolyteCluster cluster, uint displacementRow) {
     const uint view = draw.view * PolyteViewFloat4Count;
-    const float4x4 toClip = float4x4(polyteViews[view + PolyteViewClip], polyteViews[view + PolyteViewClip + 1u],
-                                     polyteViews[view + PolyteViewClip + 2u], polyteViews[view + PolyteViewClip + 3u]);
+    const float4x4 toClip = LoadPolyteViewClip(draw.view);
     PolyteDiceBase base;
     base.transform = MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
                                          polyteViews[view + PolyteViewCameraHigh].xyz,
                                          polyteViews[view + PolyteViewCameraLow].xyz, toClip);
     base.deform = LoadPolyteDeform(draw.row, false);
     base.pose = LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
-    base.use = LoadPolyteDisplacement(displacementRow);
+    base.use = LoadPolyteViewDisplacement(draw.view, displacementRow);
     base.scale =
         PolyteLargestScale(base.transform.column0.xyz, base.transform.column1.xyz, base.transform.column2.xyz);
     base.farDepth = base.use.displacement.fadeEnd * base.scale;

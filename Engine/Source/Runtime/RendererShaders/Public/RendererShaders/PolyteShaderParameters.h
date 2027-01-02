@@ -207,6 +207,27 @@ struct alignas(16) PolyteMaterialComputeParameters {
         polyteVisibility;
 };
 
+// 같은 셰이더 둘이 가상 그림자의 풀에 그릴 때의 자원이다(13.4.3절). visibility buffer 대신 맵
+// 자료와 페이지 표(Shared/VirtualShadowPageLayout.h)를 읽고 깊이의 풀에 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteShadowMaterialComputeResources")
+struct alignas(16) PolyteShadowMaterialComputeParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
+    // 창의 자리도 이 버퍼에 있다(PolyteCullOutput::windowStart).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polytePatchTable;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePatchSplitRead;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polytePatchSplit;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
+    GraphTextureUavParameter<shader::ShaderRWTexture2DArray<uint32, shader::ShaderImageR32ui>>
+        virtualShadowDepths;
+};
+
 // compute로 그릴 변위 patch를 나누고 줄마다 모으는 셰이더들의 자원이다(13.4.7절). 셰이더마다
 // 저마다 일부만 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "PolytePatchSplitResources")
@@ -241,12 +262,21 @@ struct alignas(16) PolytePatchSplitParameters {
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
     // Main에서 가려진 patch를 넣는 Post의 polytePatchSplit이다. 다른 단계는 적지 않는다.
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polytePatchOccluded;
+    // 가상 그림자에 그릴 patch만 본다: 셰이딩 bin 번호를 칸 번호로 바꾸는 표와, culling이 읽는 것과
+    // 같은 페이지 자료다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowFlags;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowRecords;
 };
 
-// 그 상수다(16 byte — 뜻은 Polyte/PolytePatchSplit.rsf).
+// 그 상수다(32 byte — 뜻은 Polyte/PolytePatchSplit.rsf).
 ROCKS_SHADER_PARAMETERS(Name = "PolytePatchSplit", RootConstants)
 struct alignas(16) PolytePatchSplitConstants {
     shader::ShaderUint4 polytePatchSplitSizes;
+    // 가상 그림자에 그릴 때만 본다.
+    shader::ShaderUint4 polytePatchSplitShadow;
 };
 
 // 머티리얼 셰이더가 목록의 cluster를 대상에 바로 그리는 자원이다(깊이만 그리는 view — 5.8절).

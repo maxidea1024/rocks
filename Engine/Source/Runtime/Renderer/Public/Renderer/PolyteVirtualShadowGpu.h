@@ -117,13 +117,22 @@ private:
     Result<void> AddBatch(const SceneGpuFrame& frame, const PolyteSettings& settings,
                           const PolyteVirtualShadowDrawInputs& inputs, const PolyteListInputs& list,
                           bool last) noexcept;
-    // software면 compute가 채우는 pass도 넣는다.
+    // software면 compute가 채우는 pass도 넣는다. list는 lists를 만든 입력이다.
     Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteVirtualShadowDrawInputs& inputs,
-                           const PolyteListOutput& lists, bool software) noexcept;
+                           const PolyteListInputs& list, const PolyteListOutput& lists,
+                           bool software) noexcept;
     // 고른 것 가운데 삼각형이 작은 cluster를 compute로 채운다(12.4절).
     Result<void> AddSoftware(const SceneGpuFrame& frame,
                              const PolyteVirtualShadowDrawInputs& inputs,
                              const PolyteListOutput& lists) noexcept;
+    // 변위 표면을 compute로 그린다(Docs/Design/Polyte 13.4.3절). compute 줄이 없으면 무동작이다.
+    Result<void> AddDisplaced(const SceneGpuFrame& frame,
+                              const PolyteVirtualShadowDrawInputs& inputs,
+                              const PolyteListInputs& list, const PolyteListOutput& lists) noexcept;
+    Result<void> AddMaterialCompute(const SceneGpuFrame& frame,
+                                    const PolyteVirtualShadowDrawInputs& inputs,
+                                    const PolyteListOutput& lists,
+                                    PolyteMaterialRasterStage stage) noexcept;
     // 이 프레임의 ShadowDepth 상수다. 머티리얼 셰이더에 풀이 대상임과 창의 자리를 알린다.
     Result<const ConstantBlock*> PoolConstants(graphics::Device& device,
                                                uint32 windowStart) noexcept;

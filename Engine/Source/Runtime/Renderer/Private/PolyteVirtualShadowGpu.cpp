@@ -22,11 +22,13 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualShadowShaderTypes.h>
 #include <Shared/PolyteCullLayout.h>
+#include <Shared/PolyteMaterialRasterLayout.h>
 #include <Shared/PolyteVisibilityLayout.h>
 #include <Shared/VirtualShadowPageLayout.h>
 
 #include "EngineComputeDispatch.h"
 #include "PolyteBinDraws.h"
+#include "PolyteComputeDraws.h"
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 #include "RendererMaterialDraw.h"
@@ -42,6 +44,8 @@ polyte_bins::DrawKindScopes KindScopes{{TraceScopeName("Renderer.PolyteVirtualSh
                                         TraceScopeName("Renderer.PolyteVirtualShadows.Masked"),
                                         TraceScopeName("Renderer.PolyteVirtualShadows.Other")}};
 TraceScopeName SoftwarePassName("Renderer.PolyteVirtualShadowSoftware");
+TraceScopeName ClustersPassName("Renderer.PolyteVirtualShadowCompute.Clusters");
+TraceScopeName PatchesPassName("Renderer.PolyteVirtualShadowCompute.Patches");
 
 // 창 하나의 화소 수다.
 constexpr uint32 WindowTexels = virtual_shadow_layout::VirtualShadowSmallWindowPages *
@@ -89,7 +93,9 @@ Result<void> NoteOverflow(const SceneGpuFrame& frame, const VirtualShadowRedrawG
         {polyte_layout::PolyteStateVisible, capacity.visible},
         {polyte_layout::PolyteStateMaterialClusters, capacity.material},
         {polyte_layout::PolyteStatePatches, capacity.patches},
-        {polyte_layout::PolyteStateMicroTriangles, capacity.microTriangles}};
+        {polyte_layout::PolyteStateMicroTriangles, capacity.microTriangles},
+        {polyte_layout::PolyteStateQueuedPatches, polyte_layout::PolytePatchQueueCapacity},
+        {polyte_layout::PolyteStateFinishedPatches, polyte_layout::PolytePatchQueueCapacity}};
     return redraw.Note(frame, lists.culled.state, counts);
 }
 
@@ -408,7 +414,7 @@ Result<void> PolyteVirtualShadowGpu::AddBatch(const SceneGpuFrame& frame,
 
     // 끄면 모든 cluster가 하드웨어로 가므로 채울 것이 없다.
     const bool software = settings.computeRaster;
-    if (auto drawn = AddRaster(frame, inputs, main.Value(), software); !drawn) {
+    if (auto drawn = AddRaster(frame, inputs, list, main.Value(), software); !drawn) {
         return drawn;
     }
 
@@ -423,7 +429,7 @@ Result<void> PolyteVirtualShadowGpu::AddBatch(const SceneGpuFrame& frame,
             return Result<void>::Failure(post.Error());
         }
 
-        if (auto drawn = AddRaster(frame, inputs, post.Value(), software); !drawn) {
+        if (auto drawn = AddRaster(frame, inputs, list, post.Value(), software); !drawn) {
             return drawn;
         }
 
@@ -477,6 +483,7 @@ Result<void> PolyteVirtualShadowGpu::AddSoftware(const SceneGpuFrame& frame,
 
 Result<void> PolyteVirtualShadowGpu::AddRaster(const SceneGpuFrame& frame,
                                                const PolyteVirtualShadowDrawInputs& inputs,
+                                               const PolyteListInputs& list,
                                                const PolyteListOutput& lists,
                                                bool software) noexcept {
     using namespace polyte_virtual_shadow_gpu;
@@ -566,6 +573,100 @@ Result<void> PolyteVirtualShadowGpu::AddRaster(const SceneGpuFrame& frame,
     auto added =
         graph.AddPass(DrawPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
                       [record](GraphPassContext& pass) noexcept { Execute(pass, record); });
+    return added ? AddDisplaced(frame, inputs, list, lists) : Result<void>::Failure(added.Error());
+}
+
+Result<void> PolyteVirtualShadowGpu::AddDisplaced(const SceneGpuFrame& frame,
+                                                  const PolyteVirtualShadowDrawInputs& inputs,
+                                                  const PolyteListInputs& list,
+                                                  const PolyteListOutput& lists) noexcept {
+    if (lists.clusters.computeRows == 0 || lists.clusters.patches.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // cluster 래스터가 작은 삼각형을 그리며 큰 patch를 대기열에 넣는다.
+    auto added = AddMaterialCompute(frame, inputs, lists, PolyteMaterialRasterStage::Clusters);
+    if (added) {
+        added = lists_.AddPatchSplits(frame, list, lists);
+    }
+
+    if (added) {
+        added = AddMaterialCompute(frame, inputs, lists, PolyteMaterialRasterStage::Patches);
+    }
+
+    return added;
+}
+
+Result<void> PolyteVirtualShadowGpu::AddMaterialCompute(const SceneGpuFrame& frame,
+                                                        const PolyteVirtualShadowDrawInputs& inputs,
+                                                        const PolyteListOutput& lists,
+                                                        PolyteMaterialRasterStage stage) noexcept {
+    using namespace polyte_virtual_shadow_gpu;
+    RenderGraph& graph = frame.graph;
+    GraphPassAccesses accesses(graph);
+    const auto draws = inputs.materials->RecordComputeDraws(frame, stage, lists, accesses);
+    if (!draws) {
+        return Result<void>::Failure(draws.Error());
+    }
+
+    if (draws.Value().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const bool patches = stage == PolyteMaterialRasterStage::Patches;
+    const PolytePatchSplitOutput& split = lists.clusters.patches;
+    auto* parameters = graph.AllocateParameters<PolyteShadowMaterialComputeParameters>();
+    const auto depths = PoolView(graph, inputs);
+    const auto constants = PoolConstants(frame.device, lists.culled.windowStart);
+    if (parameters == nullptr || !depths || !constants) {
+        return Result<void>::Failure(!depths      ? depths.Error()
+                                     : !constants ? constants.Error()
+                                                  : ErrorCode::OutOfMemory);
+    }
+
+    radia_lighting::GraphViews views(graph);
+    parameters->polytePages.view = inputs.meshes->pages;
+    parameters->polyteAttachments.view = lists.culled.attachments;
+    parameters->polyteVisibleRead.view = views.Read(lists.culled.visible);
+    parameters->polyteSections.view = inputs.sections;
+    parameters->polyteViews.view = lists.culled.views;
+    parameters->polyteDisplacement.view = split.displacement;
+    parameters->polytePatchTable.view = split.patchTable;
+    parameters->virtualShadowMaps.view = inputs.pages->maps;
+    parameters->virtualShadowTable.view = views.Read(inputs.pages->table);
+    parameters->virtualShadowDepths.view = depths.Value();
+    if (patches) {
+        parameters->polytePatchSplitRead.view = views.Read(split.patches);
+    } else {
+        parameters->polyteBinStateRead.view = views.Read(lists.clusters.bins);
+        parameters->polytePatchSplit.view = views.Write(split.patches);
+    }
+
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
+    if (auto collected = CollectGraphPassAccesses(
+            accesses, GraphPassKind::Compute,
+            shader::ShaderParameterLayoutOf<PolyteShadowMaterialComputeParameters>(), parameters,
+            nullptr);
+        !collected) {
+        return collected;
+    }
+
+    const GraphBuffer arguments = patches ? split.rowArguments : lists.clusters.arguments;
+    accesses.Buffer(arguments, graphics::ResourceAccess::IndirectArgs);
+    polyte_bins::ComputePassRecord<PolyteShadowMaterialComputeParameters> record{
+        draws.Value(), *inputs.bindings, parameters, arguments, "virtual shadow"};
+    if (auto bound = record.bindings.Bind("ShadowDepth", constants.Value()); !bound) {
+        return Result<void>::Failure(bound.Error());
+    }
+
+    auto added = graph.AddPass(
+        patches ? PatchesPassName : ClustersPassName, GraphPassKind::Compute, GraphPassFlags::None,
+        accesses, [record, failures = inputs.failures](GraphPassContext& pass) noexcept {
+            platform::AtomicFetchAdd(failures, polyte_bins::Execute(pass, record));
+        });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 

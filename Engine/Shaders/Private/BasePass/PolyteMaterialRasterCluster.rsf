@@ -5,7 +5,9 @@
 // 2. 삼각형마다 factor 셋을 구한다.
 // 3. 가장 큰 factor가 8 이하면 작은 삼각형을 스레드에 고르게 나눠 바로 그린다. 작은 삼각형 하나가 새 꼭짓점 하나만 계산하고
 //    나머지 둘은 앞의 31개가 계산한 것을 읽는다.
-// 4. 나머지는 한 단계 나눠 patch 대기열에 넣는다.
+// 4. 나머지는 한 단계 나눠 patch 대기열에 넣는다. 가상 그림자는 삼각형을 통째로 넣는다.
+//
+// 가상 그림자의 풀에 그리는 타입(PolyteShadowMaterialCluster.rsf)도 이 파일이다.
 //
 // 줄 번호는 compute 줄(목록의 뒤쪽 절반)의 번호다(목록의 배치는 Shared/PolyteMaterialRasterLayout.h).
 #include "/Engine/Private/BasePass/PolyteMaterialRasterCompute.rsh"
@@ -54,8 +56,6 @@ static uint LostTriangles = 0u;
 struct ClusterDiceTask {
     MeshPassPolyteDomain domain;
     PolytePatchPattern pattern;
-    float4x4 toClip;
-    float2 size;
     // 보이는 목록의 자리와 삼각형의 번호다.
     uint visible;
     uint number;
@@ -67,8 +67,6 @@ struct ClusterDiceTask {
         ClusterDiceTask child;
         child.domain = domain;
         child.pattern = FindPolyteImmediatePattern(polytePatchTable, tri.counts);
-        child.toClip = toClip;
-        child.size = size;
         child.visible = visible;
         child.number = tri.number;
         child.flipped = flipped;
@@ -87,7 +85,7 @@ struct ClusterDiceTask {
         if (isActive) {
             const float3 weights =
                 PolytePatchWeights(PolytePatternPlace(polytePatchTable, pattern, PolyteWholePatch(), item));
-            DicedPoints[own % DicedPointCount] = PolyteRasterPoint(domain, weights, toClip, size);
+            DicedPoints[own % DicedPointCount] = PolyteRasterPoint(domain, weights);
         }
 
         GroupMemoryBarrierWithGroupSync();
@@ -95,10 +93,10 @@ struct ClusterDiceTask {
             const uint2 others = own - (item - PolyteImmediateCorners(polytePatchTable, pattern, item));
             const float3 corners[3] = {DicedPoints[own % DicedPointCount], DicedPoints[others.x % DicedPointCount],
                                        DicedPoints[others.y % DicedPointCount]};
-            const PolyteDicedTriangle tri = SetupPolyteDicedTriangle(corners, size, flipped, twoSided);
+            const PolyteDicedTriangle tri = SetupPolyteDicedTriangle(corners, PolyteRaster.drawnSize, flipped, twoSided);
             LostTriangles += tri.losesPixels ? 1u : 0u;
             if (tri.isDrawn) {
-                FillPolyteTriangle(tri.screen, PolyteSurfaceCode(visible, number));
+                FillPolyteTriangle(tri.screen, PolyteRasterWord(visible, number));
             }
         }
 
@@ -106,6 +104,7 @@ struct ClusterDiceTask {
     }
 };
 
+#if !POLYTE_VIRTUAL_SHADOWS
 // 삼각형 하나를 나눈 patch들을 대기열에 넣는다.
 struct ClusterSplitTask {
     PolytePatchPattern pattern;
@@ -135,6 +134,7 @@ struct ClusterSplitTask {
         PushPolytePatches(isPushed, uint4(PolyteSurfaceCode(visible, number), corners));
     }
 };
+#endif
 
 ROCKS_WAVE_SIZE_32
 [numthreads(32, 1, 1)]
@@ -158,6 +158,8 @@ void PolyteMaterialRasterClusterCompute(uint3 groupId : SV_GroupID) {
     // 묶음의 삼각형은 모두 한 섹션이다.
     const uint section = LoadPolyteSection(polytePages, cluster, firstTriangle);
     const PolyteDiceBase base = LoadPolyteDiceBase(draw, cluster, MeshDraw.vertexInputRecord);
+    BeginPolyteRaster(draw, visible);
+    CachePolyteRasterPages(lane);
     const bool hasTriangle = lane < triangleCount;
     const uint3 corners =
         hasTriangle ? LoadPolyteTriangle(polytePages, cluster, firstTriangle + lane) : uint3(0u, 0u, 0u);
@@ -165,8 +167,6 @@ void PolyteMaterialRasterClusterCompute(uint3 groupId : SV_GroupID) {
 
     ClusterDiceTask dice = (ClusterDiceTask)0;
     dice.domain = OpenMeshPassPolyteDomain(LoadGpuSceneInstance(draw.row), draw.row, section, base.use);
-    dice.toClip = base.transform.toClip;
-    dice.size = PolyteRasterSize(draw);
     dice.visible = visible;
     dice.flipped = IsMeshPassPolyteFlipped(draw);
     dice.twoSided = IsPolyteRasterTwoSided(draw, section);
@@ -201,7 +201,12 @@ void PolyteMaterialRasterClusterCompute(uint3 groupId : SV_GroupID) {
     DistributeWork(dice, diced);
     AddPolytePatchCount(PolytePatchSplitImmediate, diced);
     AddPolytePatchCount(PolytePatchSplitDropped, LostTriangles);
+#if POLYTE_VIRTUAL_SHADOWS
+    // 나누기가 창과 HZB로 먼저 거른다.
+    PushPolytePatches(split != 0u, uint4(PolyteSurfaceCode(visible, firstTriangle + lane), PolyteWholePatch()));
+#else
     ClusterSplitTask splits = (ClusterSplitTask)0;
     splits.visible = visible;
     DistributeWork(splits, split);
+#endif
 }

@@ -36,8 +36,16 @@ public:
     // 없으면 NotFound.
     Result<void> Open(ShaderSet& shaders) noexcept;
 
+    // 가상 그림자에 그릴 patch도 나눌 수 있게 한다. Open 뒤에 부른다. Open이 열지 않았으면
+    // 무동작이고 성공이다. 오류: 할당 실패, 집합에 셰이더가 없으면 NotFound.
+    Result<void> OpenVirtualShadows(ShaderSet& shaders) noexcept;
+
     bool IsOpen() const noexcept {
         return shaders_.list.map != nullptr;
+    }
+
+    bool HasVirtualShadows() const noexcept {
+        return shaders_.shadowSplit.map != nullptr;
     }
 
     // 버퍼를 만들고 카운터와 줄 상태를 지우고 줄마다의 변위 값을 올린다. 고른 cluster나 변위 칸이
@@ -51,8 +59,9 @@ public:
     // 대기열의 patch를 모두 나누고 줄마다 모은다. 화면 밖이나 hzb에 가려진 것은 버린다. hzb는
     // Main이 이전 프레임의, Post가 현재의 furthest 피라미드이고, 가림을 보지 않으면 null이다.
     // Main에서 가려진 것은 patches.occluded에 미룬다. patches는 Begin이나 ForPost가 준 것이다.
-    // 대기열이 넘치거나 여섯 번 나눠도 큰 patch는 빠지고, 그 수가 culling의 카운터에 남는다. 오류:
-    // Begin과 같다.
+    // 대기열이 넘치거나 여섯 번 나눠도 큰 patch는 빠지고, 그 수가 culling의 카운터에 남는다.
+    // inputs.virtualShadows가 있으면 화면 대신 창의 그릴 페이지와 겹치는지를 보고, hzb는 막는
+    // 물체의 HZB다(VirtualShadowPageBuffers::hzb). 오류: Begin과 같다.
     Result<void> AddSplits(const SceneGpuFrame& frame, const PolyteTessellateInputs& inputs,
                            const PolytePatchSplitOutput& patches,
                            GraphTextureView hzb) const noexcept;
@@ -61,6 +70,8 @@ private:
     struct Shaders {
         PostShaderPass arguments;
         PostShaderPass split;
+        // split의 가상 그림자 판이다.
+        PostShaderPass shadowSplit;
         PostShaderPass count;
         PostShaderPass rows;
         PostShaderPass list;

@@ -25,6 +25,7 @@
 #include "/Engine/Private/Polyte/PolyteHzbView.rsh"
 #include "/Engine/Private/Polyte/PolyteSkin.rsh"
 #if POLYTE_VIRTUAL_SHADOWS
+#include "/Engine/Private/Polyte/PolyteShadowView.rsh"
 #include "/Engine/Private/Polyte/PolyteWindow.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowOcclusion.rsh"
 #endif
@@ -142,24 +143,6 @@ void PadPolyteBox(uint row, HzbObject object, PolyteCullBend bend, inout float3 
     extent += HzbLocalPad(HzbAxisScale(object),
                           polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x);
 }
-
-#if POLYTE_VIRTUAL_SHADOWS
-// view가 그리는 맵과 mip이다.
-struct PolyteShadowView {
-    uint map;
-    uint mip;
-    VirtualShadowPageMap data;
-};
-
-PolyteShadowView LoadPolyteShadowView(uint view) {
-    const uint word = (uint)polyteViews[view * PolyteViewFloat4Count + PolyteViewPreviousCameraLow].w;
-    PolyteShadowView result;
-    result.map = word / PolyteViewMapScale;
-    result.mip = word % PolyteViewMapScale;
-    result.data = LoadVirtualShadowMap(result.map);
-    return result;
-}
-#endif
 
 #if POLYTE_VIRTUAL_SHADOWS
 // 가려져 버린 것을 센다. counter는 PolyteStateHidden*다.

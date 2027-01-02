@@ -10,6 +10,10 @@
 //
 // root 상수 PolytePatchSplit: polytePatchSplitSizes = (단계나 만들 인자의 종류, 줄 수, PolyteCullAll·Main·Post, 0)이다. 줄
 // 번호는 셰이딩 bin 번호다.
+//
+// POLYTE_VIRTUAL_SHADOWS면 가상 그림자의 view를 나눈다. 화면 대신 그릴 페이지와의 겹침을, 장면의 HZB 대신 페이지마다의 HZB를
+// 본다(UE NaniteSplit.usf의 VIRTUAL_TEXTURE_TARGET). 줄 번호는 칸(polyteBinRemap)이고, polytePatchSplitShadow = (창이 시작하는
+// word, 풀의 가로 페이지 수, 0, 0)이다.
 #include "/Engine/Generated/RendererShaders/PolytePatchSplitConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolytePatchSplitParameters.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
@@ -19,6 +23,11 @@
 #include "/Engine/Private/Polyte/PolytePatchBox.rsh"
 #include "/Engine/Private/Polyte/PolytePatchTable.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
+#if POLYTE_VIRTUAL_SHADOWS
+#include "/Engine/Private/Polyte/PolyteShadowView.rsh"
+#include "/Engine/Private/Polyte/PolyteWindow.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowOcclusion.rsh"
+#endif
 #include "/Engine/Shared/PolyteMaterialRasterLayout.h"
 #include "/Engine/Shared/PolyteShadingLayout.h"
 
@@ -172,10 +181,41 @@ struct PolyteSplitTask {
 struct PolytePatchPlace {
     bool isInView;
     bool isOccluded;
+    // 가려졌지만 지난 HZB로 본 답이다. Post가 다시 본다.
+    bool isDeferred;
 };
 
+#if POLYTE_VIRTUAL_SHADOWS
+// box를 창의 그릴 페이지와, 페이지마다의 HZB에 견준다. visible은 보이는 목록의 자리다.
+PolytePatchPlace FindPolytePatchPlace(PolyteDrawCluster draw, uint visible, PolytePatchBox box) {
+    const uint viewFlags = (uint)polyteViews[draw.view * PolyteViewFloat4Count + PolyteViewForward].w;
+    const HzbBox projected = HzbProjectBox(LoadPolyteObject(draw.row, false),
+                                           LoadPolyteCamera(draw.view, viewFlags, false), box.center, box.extent);
+    const PolyteShadowView shadow = LoadPolyteShadowView(draw.view);
+    // 한도 없는 WPO도 바탕 자리의 상자로 거른다(13.4.6절).
+    const VirtualShadowOverlap overlap = FindVirtualShadowBoxOverlap(draw.flags & ~PolyteAlwaysVisible, shadow.map,
+                                                                     shadow.data, shadow.mip, projected);
+    // 같은 cluster의 다른 창은 그 항목이 그린다.
+    const VirtualShadowWindow window = DecodePolyteWindow(
+        polyteVisibleRead.Load2((PolytePatchSplit.polytePatchSplitShadow.x + visible * PolyteWindowWords) * 4u));
+    const uint4 pages =
+        uint4(max(overlap.pages.xy, window.page), min(overlap.pages.zw, window.page + window.pages - 1u));
+    const uint phase = PolytePatchSplit.polytePatchSplitSizes.z;
+    PolytePatchPlace place = (PolytePatchPlace)0;
+    place.isInView = overlap.visible && all(pages.xy <= pages.zw);
+    if (place.isInView && phase != PolyteCullAll) {
+        const uint answer =
+            FindVirtualShadowOcclusion(polyteHzb, draw.flags, shadow.map, shadow.data, shadow.mip, projected, pages,
+                                       phase == PolyteCullPost, PolytePatchSplit.polytePatchSplitShadow.y);
+        place.isOccluded = answer != VirtualShadowSeen;
+        place.isDeferred = answer == VirtualShadowDeferred;
+    }
+
+    return place;
+}
+#else
 // box를 화면과, 단계에 맞는 프레임의 HZB에 견준다(UE FBoxCull::FrustumHZB).
-PolytePatchPlace FindPolytePatchPlace(PolyteDrawCluster draw, PolytePatchBox box) {
+PolytePatchPlace FindPolytePatchPlace(PolyteDrawCluster draw, uint visible, PolytePatchBox box) {
     const uint view = draw.view * PolyteViewFloat4Count;
     const uint viewFlags = (uint)polyteViews[view + PolyteViewForward].w;
     const HzbCamera camera = LoadPolyteCamera(draw.view, viewFlags, false);
@@ -183,9 +223,8 @@ PolytePatchPlace FindPolytePatchPlace(PolyteDrawCluster draw, PolytePatchBox box
     const HzbBox projected = HzbProjectBox(object, camera, box.center, box.extent);
     const HzbRect rect = HzbRectOf(projected, camera.viewSize);
     const uint phase = PolytePatchSplit.polytePatchSplitSizes.z;
-    PolytePatchPlace place;
+    PolytePatchPlace place = (PolytePatchPlace)0;
     place.isInView = projected.between && !projected.outside && rect.coversPixel;
-    place.isOccluded = false;
     // 가림 시험을 빼는 물체(Renderer 53.5절)는 cluster처럼 늘 보인다.
     if (place.isInView && (draw.flags & PolyteAlwaysVisible) == 0u) {
         if (phase == PolyteCullPost) {
@@ -198,11 +237,13 @@ PolytePatchPlace FindPolytePatchPlace(PolyteDrawCluster draw, PolytePatchBox box
             place.isOccluded = previous.between && !previous.crossesNear &&
                                !HzbRectVisible(polyteHzb, HzbRectOf(previous, previousCamera.viewSize),
                                                previousCamera.hzbSize, previousCamera.hzbMips);
+            place.isDeferred = place.isOccluded;
         }
     }
 
     return place;
 }
+#endif
 
 // 가려진 patch를 Post의 대기열에 넣는다. 자리가 없으면 버린다.
 void DeferPolytePatches(bool isDeferred, uint4 patchWords) {
@@ -238,16 +279,23 @@ void PolytePatchSplitCompute(uint3 groupId : SV_GroupID) {
     uint code = 0u;
     bool isUnfinished = false;
     bool isOccluded = false;
+    bool isDeferred = false;
     uint4 words = uint4(0u, 0u, 0u, 0u);
     if (place < end) {
         words = polytePatchSplit.Load4((PolytePatchQueueStart + place * PolyteQueuedPatchWords) * 4u);
-        const PolyteDrawCluster draw = LoadPolyteDrawCluster((words.x >> PolyteVisibilityTriangleBits) - 1u);
+        const uint visible = (words.x >> PolyteVisibilityTriangleBits) - 1u;
+        const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
         const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
         const PolyteAttributeLayout attributes = LoadPolyteAttributeLayout(polytePages, draw.place);
         const uint triangleIndex = words.x & PolyteVisibilityTriangleMask;
-        const uint row =
+        const uint bin =
             PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, triangleIndex)) >>
             PolyteSectionBinShift;
+#if POLYTE_VIRTUAL_SHADOWS
+        const uint row = polyteBinRemap[bin];
+#else
+        const uint row = bin;
+#endif
         const PolyteDiceBase base = LoadPolyteDiceBase(draw, cluster, row);
         const uint3 corners = LoadPolyteTriangle(polytePages, cluster, triangleIndex);
         float3 locals[3];
@@ -281,8 +329,9 @@ void PolytePatchSplitCompute(uint3 groupId : SV_GroupID) {
             MakePolytePatchBox(places, normals, min(min(inner, outer), 0.0), max(max(inner, outer), 0.0));
         box.extent += HzbLocalPad(HzbAxisScale(LoadPolyteObject(draw.row, false)),
                                   polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].x);
-        const PolytePatchPlace found = FindPolytePatchPlace(draw, box);
+        const PolytePatchPlace found = FindPolytePatchPlace(draw, visible, box);
         isOccluded = found.isOccluded;
+        isDeferred = found.isDeferred;
         if (found.isInView && !found.isOccluded) {
             const uint3 factors = PolyteDiceFactors(base, positions);
             isFinished = PolyteLargestFactor(factors) <= PolytePatchTableFactor;
@@ -299,9 +348,8 @@ void PolytePatchSplitCompute(uint3 groupId : SV_GroupID) {
         }
     }
 
-    const bool isMain = PolytePatchSplit.polytePatchSplitSizes.z == PolyteCullMain;
-    DeferPolytePatches(isOccluded && isMain, words);
-    AddPolytePatchCount(PolytePatchSplitHidden, isOccluded && !isMain ? 1u : 0u);
+    DeferPolytePatches(isDeferred, words);
+    AddPolytePatchCount(PolytePatchSplitHidden, isOccluded && !isDeferred ? 1u : 0u);
     const uint at = TakePolytePatchPlace(PolytePatchSplitPatches, isFinished);
     if (isFinished && at < PolytePatchQueueCapacity) {
         polytePatchSplit.Store2((PolyteFinishedPatchStart + at * PolyteFinishedPatchWords) * 4u, uint2(place, code));

@@ -1,0 +1,4 @@
+// 변위 섹션의 삼각형 묶음을 가상 그림자의 풀에 그린다(머티리얼 셰이더 타입 PolyteShadowMaterialClusterCompute —
+// Docs/Design/Polyte 13.7절). 화면과 같은 셰이더를 쓴다(UE NaniteRasterizer.usf의 VIRTUAL_TEXTURE_TARGET).
+#define POLYTE_VIRTUAL_SHADOWS 1
+#include "/Engine/Private/BasePass/PolyteMaterialRasterCluster.rsf"

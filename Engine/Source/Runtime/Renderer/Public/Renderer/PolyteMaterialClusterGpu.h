@@ -37,8 +37,9 @@ struct PolyteMaterialClusterInputs {
     // columns와 함께 쓴다. voxel을 가진 메시가 있다(10.6.5절). view의 마지막 칸이 voxel이고
     // columns는 그 칸을 넣은 수다(2 이상). everyBin이면 voxel도 자기 bin의 칸에 든다.
     bool voxels = false;
-    // columns가 0일 때만 쓴다. 변위 섹션을 삼각형 묶음으로 나눠 뒤쪽 줄(binLimit + bin)에 넣는다
-    // (13.7.1절). 그 줄의 인자는 그리기가 아니라 dispatch다.
+    // 변위 섹션을 삼각형 묶음으로 나눠 뒤쪽 줄에 넣는다(13.7.1절): columns가 0이면 binLimit + bin,
+    // 아니면 columns + 칸이다. 그 줄의 인자는 그리기가 아니라 dispatch다. columns와 함께 쓰려면
+    // sharedRows여야 하고 everyBin이 아니어야 한다.
     bool computeDisplaced = false;
 };
 
@@ -90,6 +91,13 @@ struct PolytePatchSplitOutput {
     }
 };
 
+// 머티리얼 래스터의 단계다. Patches는 변위를 compute로 그릴 때만 있다(13.4절): Clusters가 작은
+// 삼각형을 그리며 큰 patch를 대기열에 넣고, 그것을 나눈 뒤 Patches가 그린다.
+enum class PolyteMaterialRasterStage : uint8 {
+    Clusters,
+    Patches,
+};
+
 // 줄(메인 view는 bin)마다의 cluster 목록이다. 만든 그래프에서만 쓴다. 배치는
 // Shared/PolyteShadingLayout.h의 bin 상태이고, 줄 하나를 더 둔 뒤에 목록이 이어진다.
 struct PolyteMaterialClusterOutput {
@@ -99,7 +107,8 @@ struct PolyteMaterialClusterOutput {
     // 변위 섹션은 cluster 목록에 들지 않고 여기에 든다. 변위 머티리얼이 없거나 compute로 그리면
     // 비었다.
     PolyteTessellationOutput displaced;
-    // compute로 그리는 변위 섹션의 첫 줄이다(bin b는 이 번호 + b). 0이면 compute로 그리지 않는다.
+    // compute로 그리는 변위 섹션의 첫 줄이다. 여기에 bin 번호(칸을 나누면 칸 번호)를 더한다. 0이면
+    // compute로 그리지 않는다.
     uint32 computeRows = 0;
     PolytePatchSplitOutput patches;
 

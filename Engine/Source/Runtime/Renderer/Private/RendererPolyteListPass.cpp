@@ -320,6 +320,11 @@ RendererGpu::RecordPolyteListBins(const SceneGpuFrame& frame, const PolyteListBi
     usize count = 0;
     for (const PolyteShadingBin& bin : list.bins) {
         const uint32 column = list.binColumns[bin.number];
+        // 나눈 삼각형이 없는 목록의 변위는 compute가 그린다(RecordPolyteComputeBins).
+        if (list.lists->clusters.computeRows != 0 && IsPolyteDisplaced(bin.key.material)) {
+            continue;
+        }
+
         MaterialGpu* const material =
             column != 0 ? PrepareMaterial(frame.device, bin.key.material) : nullptr;
         polyte_bins::Draw& draw = draws.Value()[count];

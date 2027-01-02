@@ -3,11 +3,34 @@
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowPagesGpu.h>
 
 namespace rocks::render {
 
+namespace {
+
+// 칸을 나누는 입력이다. lists의 culled, 칸 수, 칸 표, 간접 인자는 채워져 있고, 결과보다 오래 산다.
+PolyteMaterialClusterInputs ClusterInputsOf(const PolyteListInputs& inputs,
+                                            const PolyteListOutput& lists) noexcept {
+    PolyteMaterialClusterInputs list;
+    list.culled = &lists.culled;
+    list.meshes = inputs.meshes;
+    list.sections = inputs.sections;
+    list.rasterArguments = lists.rasterArguments;
+    list.columns = lists.columns;
+    list.viewCount = static_cast<uint32>(inputs.views.Size());
+    list.binRemap = lists.binRemap;
+    list.everyBin = inputs.everyBin;
+    list.sharedRows = inputs.virtualShadows != nullptr;
+    list.voxels = lists.culled.hasVoxels;
+    return list;
+}
+
+} // namespace
+
 PolyteListGpu::PolyteListGpu(Allocator& allocator) noexcept
-    : culling_(allocator), clusters_(allocator), tessellation_(allocator), allocator_(&allocator) {
+    : culling_(allocator), clusters_(allocator), tessellation_(allocator),
+      patchSplitter_(allocator), allocator_(&allocator) {
     culling_.Dicing().KeepLowered();
 }
 
@@ -31,6 +54,18 @@ Result<void> PolyteListGpu::Open(ShaderSet& shaders) noexcept {
 
     open_ = true;
     return Result<void>::Success();
+}
+
+Result<void> PolyteListGpu::OpenVirtualShadows(ShaderSet& shaders) noexcept {
+    if (auto opened = culling_.OpenVirtualShadows(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = patchSplitter_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    return patchSplitter_.OpenVirtualShadows(shaders);
 }
 
 void PolyteListGpu::BeginFrame(const SceneGpuFrame& frame,
@@ -114,7 +149,7 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     }
 
     out.binRemap = remap.Value();
-    if (auto added = AddColumns(frame, settings, inputs, out); !added) {
+    if (auto added = AddColumns(frame, settings, inputs, nullptr, out); !added) {
         return Out::Failure(added.Error());
     }
 
@@ -149,7 +184,7 @@ Result<PolyteListOutput> PolyteListGpu::AddPostLists(const SceneGpuFrame& frame,
 
     out.culled = main.culled;
     out.binRemap = main.binRemap;
-    if (auto added = AddColumns(frame, settings, inputs, out); !added) {
+    if (auto added = AddColumns(frame, settings, inputs, &main, out); !added) {
         return Out::Failure(added.Error());
     }
 
@@ -163,8 +198,28 @@ Result<PolyteListOutput> PolyteListGpu::AddPostLists(const SceneGpuFrame& frame,
     return Out::Success(out);
 }
 
+Result<void> PolyteListGpu::AddPatchSplits(const SceneGpuFrame& frame,
+                                           const PolyteListInputs& inputs,
+                                           const PolyteListOutput& lists) const noexcept {
+    if (lists.IsEmpty() || lists.clusters.patches.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (inputs.virtualShadows == nullptr || inputs.virtualShadows->pages == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const PolyteTessellateInputs split{
+        ClusterInputsOf(inputs, lists), inputs.views, inputs.displaced, inputs.isShadow, 1.0f,
+        inputs.virtualShadows};
+    // 가림을 보지 않는 목록은 모두 그린다.
+    const GraphTextureView hzb =
+        lists.culled.needsPost ? inputs.virtualShadows->pages->hzb : GraphTextureView();
+    return patchSplitter_.AddSplits(frame, split, lists.clusters.patches, hzb);
+}
+
 Result<void> PolyteListGpu::AddColumns(const SceneGpuFrame& frame, const PolyteSettings& settings,
-                                       const PolyteListInputs& inputs,
+                                       const PolyteListInputs& inputs, const PolyteListOutput* main,
                                        PolyteListOutput& out) noexcept {
     // 색을 쓰는 pass는 칸을 더하지 않고 같은 셰이더가 삼각형과 voxel을 가른다(5.8.4절).
     out.hasVoxelColumn = out.culled.hasVoxels && !inputs.everyBin;
@@ -175,24 +230,34 @@ Result<void> PolyteListGpu::AddColumns(const SceneGpuFrame& frame, const PolyteS
     }
 
     out.rasterArguments = arguments.Value();
-    PolyteMaterialClusterInputs list;
-    list.culled = &out.culled;
-    list.meshes = inputs.meshes;
-    list.sections = inputs.sections;
-    list.rasterArguments = arguments.Value();
-    list.columns = out.columns;
-    list.viewCount = static_cast<uint32>(inputs.views.Size());
-    list.binRemap = out.binRemap;
-    list.everyBin = inputs.everyBin;
-    list.sharedRows = inputs.virtualShadows != nullptr;
-    list.voxels = out.culled.hasVoxels;
+    PolyteMaterialClusterInputs list = ClusterInputsOf(inputs, out);
+    // 가상 그림자의 변위는 compute로 그린다(13.1절). 장치가 못 하거나 끈 설정이면 나눠서 하드웨어로
+    // 그린다.
+    list.computeDisplaced = inputs.virtualShadows != nullptr && !inputs.displaced.IsEmpty() &&
+                            settings.computeRaster && patchSplitter_.HasVirtualShadows();
     const auto clusters = clusters_.AddClusters(frame, list);
     if (!clusters) {
         return Result<void>::Failure(clusters.Error());
     }
 
     out.clusters = clusters.Value();
-    if (!inputs.displaced.IsEmpty()) {
+    if (list.computeDisplaced) {
+        // Main의 Begin이 비었으면 Post에도 그릴 것이 없다.
+        if (main != nullptr) {
+            out.clusters.patches = main->clusters.patches.ForPost();
+            return Result<void>::Success();
+        }
+
+        const auto patches = patchSplitter_.Begin(
+            frame, settings,
+            PolyteTessellateInputs{list, inputs.views, inputs.displaced, inputs.isShadow, 1.0f,
+                                   inputs.virtualShadows});
+        if (!patches) {
+            return Result<void>::Failure(patches.Error());
+        }
+
+        out.clusters.patches = patches.Value();
+    } else if (!inputs.displaced.IsEmpty()) {
         const auto displaced = tessellation_.AddTessellation(
             frame, settings,
             PolyteTessellateInputs{list, inputs.views, inputs.displaced, inputs.isShadow,

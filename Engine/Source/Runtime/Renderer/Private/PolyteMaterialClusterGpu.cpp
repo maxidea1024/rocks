@@ -31,17 +31,18 @@ TraceScopeName ListPassName("Renderer.PolyteMaterialClusterList");
 
 // 셰이더가 받는 칸 수와 플래그다. 메인 view는 칸이 0이다.
 uint32 ColumnWordOf(const PolyteMaterialClusterInputs& inputs) noexcept {
+    const uint32 compute = inputs.computeDisplaced ? layout::PolyteListComputeRows : 0u;
     return inputs.columns == 0
-               ? (inputs.computeDisplaced ? layout::PolyteListComputeRows : 0u)
-               : inputs.columns | (inputs.everyBin ? layout::PolyteListEveryBin : 0u) |
+               ? compute
+               : inputs.columns | compute | (inputs.everyBin ? layout::PolyteListEveryBin : 0u) |
                      (inputs.voxels ? layout::PolyteListVoxels : 0u) |
                      (inputs.sharedRows ? layout::PolyteListSharedRows : 0u);
 }
 
-uint64 RowCountOf(const PolyteMaterialClusterInputs& inputs) noexcept {
+// 하드웨어로 그리는 줄의 수다. compute 줄이 있으면 같은 수가 그 뒤에 이어진다.
+uint64 DrawRowCountOf(const PolyteMaterialClusterInputs& inputs) noexcept {
     const uint64 viewRows = inputs.sharedRows ? 1 : inputs.viewCount;
-    return inputs.columns != 0 ? viewRows * inputs.columns
-                               : uint64{inputs.binLimit} * (inputs.computeDisplaced ? 2u : 1u);
+    return inputs.columns != 0 ? viewRows * inputs.columns : inputs.binLimit;
 }
 
 // 메인 view의 셰이더도 이름을 묶으므로 빈 표를 준다.
@@ -93,7 +94,8 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
     }
 
     const PolyteCullOutput& culled = *inputs.culled;
-    const uint64 rowCount = polyte_material_cluster::RowCountOf(inputs);
+    const uint64 drawRowCount = polyte_material_cluster::DrawRowCountOf(inputs);
+    const uint64 rowCount = drawRowCount * (inputs.computeDisplaced ? 2u : 1u);
     if (culled.IsEmpty() || rowCount == 0) {
         return Out::Success(PolyteMaterialClusterOutput{});
     }
@@ -101,7 +103,8 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
     if (inputs.meshes == nullptr || inputs.sections.IsNull() || inputs.rasterArguments.IsNull() ||
         (inputs.columns != 0 && inputs.binRemap.IsNull()) ||
         inputs.columns >= polyte_layout::PolyteListComputeRows ||
-        (inputs.columns != 0 && inputs.computeDisplaced) ||
+        (inputs.columns != 0 && inputs.computeDisplaced &&
+         (!inputs.sharedRows || inputs.everyBin)) ||
         (inputs.columns == 0 && inputs.sharedRows) ||
         (inputs.columns == 1 && inputs.voxels && !inputs.everyBin) ||
         rowCount >= NumericLimits<uint32>::Max() / polyte_layout::PolyteBinArgumentWords) {
@@ -196,7 +199,7 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
     PolyteMaterialClusterOutput out;
     out.bins = bins.Value();
     out.arguments = arguments.Value();
-    out.computeRows = inputs.computeDisplaced ? inputs.binLimit : 0u;
+    out.computeRows = inputs.computeDisplaced ? static_cast<uint32>(drawRowCount) : 0u;
     return Out::Success(out);
 }
 

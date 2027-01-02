@@ -38,13 +38,6 @@ inline constexpr char PolyteSectionsLabel[] = "PolyteSections";
 
 struct PolyteViewOutput;
 
-// 머티리얼 래스터의 단계다. Patches는 변위를 compute로 그릴 때만 있다(13.4절): Clusters가 작은
-// 삼각형을 그리며 큰 patch를 대기열에 넣고, 그것을 나눈 뒤 Patches가 그린다.
-enum class PolyteMaterialRasterStage : uint8 {
-    Clusters,
-    Patches,
-};
-
 // 머티리얼이 깊이를 정하는 섹션을 그리는 함수다(5.7절). 머티리얼을 아는 쪽이 준다. AddMain과
 // AddPost가 bin마다의 cluster 목록(과 변위 섹션의 작은 삼각형)을 만든 뒤 단계마다 한 번씩 부른다.
 struct PolyteMaterialRasterHook {

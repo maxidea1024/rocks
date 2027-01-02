@@ -59,6 +59,10 @@ ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowVoxelPixelType, "PolyteVirtualShadowVo
 ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowRasterComputeType, "PolyteVirtualShadowRasterCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialVertexType, "PolyteShadowMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialPixelType, "PolyteShadowMaterialPixel");
+// 표면을 미는 머티리얼을 그 풀에 compute로 그리는 둘이다(13.4.3절).
+ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialClusterComputeType,
+                       "PolyteShadowMaterialClusterCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialPatchComputeType, "PolyteShadowMaterialPatchCompute");
 // custom depth, 집기, 선택 깊이의 고정 기능 칸과 머티리얼 칸이다(5.8.3절).
 ROCKS_SHADER_TYPE_NAME(PolyteViewDepthVertexType, "PolyteViewDepthVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteViewDepthPixelType, "PolyteViewDepthPixel");

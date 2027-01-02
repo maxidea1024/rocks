@@ -793,6 +793,46 @@ constexpr shader::ShaderTypeDesc PolyteShadowMaterialVertexDesc = MakePolyteShad
 constexpr shader::ShaderTypeDesc PolyteShadowMaterialPixelDesc = MakePolyteShadowMaterial(
     PolyteShadowMaterialPixelType, "PolyteShadowMaterialPixel", shader::ShaderStagePixel);
 
+// 표면을 미는 머티리얼을 가상 그림자의 풀에 compute로 그리는 타입이다(Docs/Design/Polyte 13.4.3절).
+// 화면에 그리는 둘과 같은 셰이더 파일이고 진입 함수의 이름도 같다.
+constexpr shader::ShaderParameterLayout PolyteShadowMaterialComputeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteShadowMaterialComputeParameters>()};
+
+bool PolyteShadowMaterialComputeShouldCompile(Span<const uint8> traitsBytes,
+                                              shader::VertexInputTypeId vertexInputType,
+                                              uint32 permutationId,
+                                              const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    return polyte::FormatHasVirtualShadows(format) &&
+           PolyteShadowMaterialShouldCompile(traitsBytes, vertexInputType, permutationId, format) &&
+           ReadTraits(traitsBytes, traits) &&
+           MaterialTraitsForVertexInput(traits, vertexInputType).usesDisplacement;
+}
+
+constexpr shader::ShaderTypeDesc MakePolyteShadowMaterialCompute(shader::ShaderTypeName name,
+                                                                 const char* path,
+                                                                 StringView entry) noexcept {
+    shader::ShaderTypeDesc desc = MakePolyteMaterialCompute(
+        name, path, entry, shader::ShaderFeatureWaveOperations | shader::ShaderFeatureWaveSize32);
+    desc.materialShouldCompile = &PolyteShadowMaterialComputeShouldCompile;
+    desc.parameterLayouts = PolyteShadowMaterialComputeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PolyteShadowMaterialClusterComputeDesc =
+    MakePolyteShadowMaterialCompute(PolyteShadowMaterialClusterComputeType,
+                                    "/Engine/Private/BasePass/PolyteShadowMaterialCluster.rsf",
+                                    "PolyteMaterialRasterClusterCompute");
+constexpr shader::ShaderTypeDesc PolyteShadowMaterialPatchComputeDesc =
+    MakePolyteShadowMaterialCompute(PolyteShadowMaterialPatchComputeType,
+                                    "/Engine/Private/BasePass/PolyteShadowMaterialPatch.rsf",
+                                    "PolyteMaterialRasterPatchCompute");
+
 // 정점 입력 Polyte의 custom depth, 집기, 선택 깊이 타입이다(Docs/Design/Polyte 5.8.3절). 머티리얼
 // 래스터가 필요한 머티리얼이면 넷 모두 있다.
 constexpr shader::ShaderParameterLayout PolyteViewDepthMaterialLayouts[] = {
@@ -4096,6 +4136,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &PolyteMaterialRasterPatchComputeDesc,
     &PolyteShadowMaterialVertexDesc,
     &PolyteShadowMaterialPixelDesc,
+    &PolyteShadowMaterialClusterComputeDesc,
+    &PolyteShadowMaterialPatchComputeDesc,
     &PolyteViewDepthMaterialVertexDesc,
     &PolyteViewDepthMaterialPixelDesc,
     &PolyteHitProxyMaterialPixelDesc,
@@ -4714,6 +4756,8 @@ bool IsPolyteOnlyMaterialType(const shader::ShaderTypeDesc& type) noexcept {
            type.nameHash == PolyteMaterialRasterPatchComputeType.hash ||
            type.nameHash == PolyteShadowMaterialVertexType.hash ||
            type.nameHash == PolyteShadowMaterialPixelType.hash ||
+           type.nameHash == PolyteShadowMaterialClusterComputeType.hash ||
+           type.nameHash == PolyteShadowMaterialPatchComputeType.hash ||
            type.nameHash == PolyteViewDepthMaterialVertexType.hash ||
            type.nameHash == PolyteViewDepthMaterialPixelType.hash ||
            type.nameHash == PolyteHitProxyMaterialPixelType.hash ||
@@ -5461,7 +5505,10 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
            (!traits.usesDisplacement ||
             !shader::ShaderTypeAvailableInFormat(PolyteMaterialRasterClusterComputeDesc, facts) ||
             (found(PolyteMaterialRasterClusterComputeDesc) &&
-             found(PolyteMaterialRasterPatchComputeDesc))) &&
+             found(PolyteMaterialRasterPatchComputeDesc) &&
+             (!polyte::FormatHasVirtualShadows(facts) ||
+              (found(PolyteShadowMaterialClusterComputeDesc) &&
+               found(PolyteShadowMaterialPatchComputeDesc))))) &&
            (!PolyteMaterialVelocityNeeded(traits) ||
             (found(VelocityMaterialVertexDesc) && found(VelocityMaterialPixelDesc))) &&
            (!PolyteMaterialShadowNeeded(traits) ||

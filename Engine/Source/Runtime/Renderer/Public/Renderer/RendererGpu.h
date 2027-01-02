@@ -195,6 +195,7 @@ class GraphPassAccesses;
 class RenderTerrainTable;
 struct MorphFrameData;
 namespace polyte_bins {
+struct ComputeDraw;
 struct Draw;
 struct TilePassInputs;
 } // namespace polyte_bins
@@ -2640,7 +2641,8 @@ private:
               velocity(allocator), shadow(allocator), wireframe(allocator),
               lightmapDensity(allocator), hitProxy(allocator), editorSelection(allocator),
               polyteCustomDepth(allocator), polyteClusterCompute(allocator),
-              polytePatchCompute(allocator), voxel(allocator), radia(allocator),
+              polytePatchCompute(allocator), polyteShadowClusterCompute(allocator),
+              polyteShadowPatchCompute(allocator), voxel(allocator), radia(allocator),
               frontLayer(allocator), terrainGrass(allocator), surfaceTrace(allocator),
               targetDraw(allocator), rayDeform(allocator), rayOpacity(allocator),
               rayHitSurface(allocator), rayDecalSurface(allocator), translucent(allocator),
@@ -2736,6 +2738,10 @@ private:
         MaterialPassShaders polyteClusterCompute;
         MaterialPassShaders polytePatchCompute;
         bool hasPolyteCompute = false;
+        // 같은 머티리얼을 가상 그림자의 풀에 그리는 둘이다(13.4.3절).
+        MaterialPassShaders polyteShadowClusterCompute;
+        MaterialPassShaders polyteShadowPatchCompute;
+        bool hasPolyteShadowCompute = false;
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
         MaterialPassShaders voxel;
         bool hasVoxel = false;
@@ -2961,7 +2967,8 @@ private:
         UniquePtr<MaterialGpu> polyte;
     };
 
-    // 그 가운데 compute로 그리는 둘을 연다. 실패 원인 또는 nullptr이다.
+    // 그 가운데 compute로 그리는 것(화면의 둘, 가상 그림자의 둘)을 연다. 실패 원인 또는
+    // nullptr이다.
     const char* PreparePolyteComputePasses(const RenderMaterial& found, uint32 textureCount,
                                            MaterialGpu& target) noexcept;
     // Polyte 정점 입력의 pass(MaterialGpu::polyte)를 target에 연다. 실패 원인 또는 nullptr이다.
@@ -3931,6 +3938,26 @@ private:
                                          const PolyteMaterialClusterOutput& clusters,
                                          GraphPassAccesses& accesses,
                                          ImportedTextures& importedTextures) noexcept;
+    // 표면을 미는 머티리얼을 compute로 그릴 bin들이다.
+    struct PolyteComputeBins {
+        PolyteMaterialRasterStage stage = PolyteMaterialRasterStage::Clusters;
+        Span<const PolyteShadingBin> bins;
+        const PolyteMaterialClusterOutput* clusters = nullptr;
+        const MeshPassParameters* parameters = nullptr;
+        // 가상 그림자의 풀에 그린다. 줄이 bin 번호가 아니라 binColumns의 칸이고, 칸 0인 bin은
+        // 그리지 않는다.
+        bool isVirtualShadow = false;
+        Span<const uint32> binColumns;
+        // PolyteListBins의 같은 이름과 같다.
+        Array<uint32>* undrawnBins = nullptr;
+    };
+
+    // 장면 자원과 머티리얼 텍스처의 읽기를 accesses에 선언한다. 갖추지 못한 머티리얼은 뺀다. out은
+    // 그래프 arena의 것이다. 오류: 할당 실패.
+    Result<void> RecordPolyteComputeBins(const SceneGpuFrame& frame, const PolyteComputeBins& list,
+                                         GraphPassAccesses& accesses,
+                                         ImportedTextures& importedTextures,
+                                         Span<const polyte_bins::ComputeDraw>& out) noexcept;
     // 표면을 미는 머티리얼을 compute로 그린다(13.4절). clusters에 compute 줄이 없으면 무동작이다.
     // 오류: 할당·그래프 기록 실패.
     Result<void> AddPolyteMaterialCompute(const SceneGpuFrame& frame,

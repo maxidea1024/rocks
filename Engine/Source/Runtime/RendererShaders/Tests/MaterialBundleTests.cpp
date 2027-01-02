@@ -141,7 +141,9 @@ struct BundleSet {
                                type.hash == render::UiMaterialPixelType.hash ||
                                type.hash == render::RuntimeVirtualTexturePixelType.hash;
             const bool compute = type.hash == render::PolyteMaterialRasterClusterComputeType.hash ||
-                                 type.hash == render::PolyteMaterialRasterPatchComputeType.hash;
+                                 type.hash == render::PolyteMaterialRasterPatchComputeType.hash ||
+                                 type.hash == render::PolyteShadowMaterialClusterComputeType.hash ||
+                                 type.hash == render::PolyteShadowMaterialPatchComputeType.hash;
             const uint32 stage = compute ? shader::ShaderStageCompute
                                  : pixel ? shader::ShaderStagePixel
                                          : shader::ShaderStageVertex;
@@ -445,7 +447,8 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     CHECK(!render::MaterialHasPolytePasses(*raster.set, Bundle, offset));
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
 
-    // 표면을 미는 머티리얼은 wave 32를 고정하는 형식에서만 compute 둘도 있어야 한다(13.4절).
+    // 표면을 미는 머티리얼은 wave 32를 고정하는 형식에서만 compute 넷도 있어야 한다: 화면의 둘과
+    // 가상 그림자의 둘이다(13.4절).
     Array<shader::ShaderTypeName> withCompute(Allocator_());
     for (const shader::ShaderTypeName& type : withVelocity) {
         REQUIRE(withCompute.TryPushBack(type));
@@ -453,16 +456,22 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
 
     REQUIRE(withCompute.TryPushBack(render::PolyteMaterialRasterClusterComputeType));
     REQUIRE(withCompute.TryPushBack(render::PolyteMaterialRasterPatchComputeType));
+    const usize screenCount = withCompute.Size();
+    REQUIRE(withCompute.TryPushBack(render::PolyteShadowMaterialClusterComputeType));
+    REQUIRE(withCompute.TryPushBack(render::PolyteShadowMaterialPatchComputeType));
     const uint32 waves = shader::ShaderFeaturePixelStorage | shader::ShaderFeatureCompute |
                          shader::ShaderFeatureWaveOperations | shader::ShaderFeatureWaveSize32;
     BundleSet compute(withCompute.View(), deferred, 5, waves, polyte);
-    BundleSet patchesMissing(withCompute.View().Slice(0, withCompute.Size() - 1), deferred, 5,
-                             waves, polyte);
-    REQUIRE(compute.ready && patchesMissing.ready);
+    BundleSet patchesMissing(withCompute.View().Slice(0, screenCount - 1), deferred, 5, waves,
+                             polyte);
+    BundleSet shadowPatchesMissing(withCompute.View().Slice(0, withCompute.Size() - 1), deferred, 5,
+                                   waves, polyte);
+    REQUIRE(compute.ready && patchesMissing.ready && shadowPatchesMissing.ready);
     material::MaterialShaderTraitsFixed displaced = UnlitTraits();
     displaced.usesDisplacement = true;
     CHECK(render::MaterialHasPolytePasses(*compute.set, Bundle, displaced));
     CHECK(!render::MaterialHasPolytePasses(*patchesMissing.set, Bundle, displaced));
+    CHECK(!render::MaterialHasPolytePasses(*shadowPatchesMissing.set, Bundle, displaced));
     CHECK(render::MaterialHasPolytePasses(*patchesMissing.set, Bundle, offset));
     CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, displaced));
 }

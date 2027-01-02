@@ -34,7 +34,7 @@ struct PolyteDicedTriangle {
     bool losesPixels;
 };
 
-// size는 대상의 픽셀 크기다.
+// size는 왼쪽 위부터 그릴 수 있는 픽셀 크기다.
 PolyteDicedTriangle SetupPolyteDicedTriangle(float3 corners[3], float2 size, bool flipped, bool twoSided) {
     PolyteDicedTriangle result = (PolyteDicedTriangle)0;
     const float shallowest = max(corners[0].z, max(corners[1].z, corners[2].z));

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
@@ -9,8 +10,10 @@ namespace rocks::render {
 
 struct PolyteListOutput;
 struct SceneGpuFrame;
+enum class PolyteMaterialRasterStage : uint8;
 
 namespace polyte_bins {
+struct ComputeDraw;
 struct Draw;
 } // namespace polyte_bins
 
@@ -31,6 +34,14 @@ public:
     virtual Result<Span<const polyte_bins::Draw>>
     RecordDraws(const SceneGpuFrame& frame, const graphics::PipelineDesc& state,
                 const PolyteListOutput& lists, GraphPassAccesses& accesses) noexcept = 0;
+
+    // 표면을 미는 머티리얼을 compute로 그리는 pass마다 한 번 부른다(Docs/Design/Polyte 13.4.3절).
+    // lists.clusters.computeRows가 0이 아닐 때만이고, 그때 RecordDraws는 그 머티리얼을 주지 않는다.
+    // 장면 자원과 머티리얼 텍스처의 읽기를 accesses에 선언하고, 그래프 arena에 둔 dispatch를 준다.
+    // 오류: 할당·그래프 오류.
+    virtual Result<Span<const polyte_bins::ComputeDraw>>
+    RecordComputeDraws(const SceneGpuFrame& frame, PolyteMaterialRasterStage stage,
+                       const PolyteListOutput& lists, GraphPassAccesses& accesses) noexcept = 0;
 
 protected:
     ~PolyteVirtualShadowMaterials() = default;

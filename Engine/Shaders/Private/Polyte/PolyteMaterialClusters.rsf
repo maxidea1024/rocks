@@ -102,15 +102,16 @@ uint PolyteFirstComputeList() {
     return PolyteMaterialClusters.polyteMaterialClusterSizes.x / 2u;
 }
 
-// 섹션 구간이 드는 compute 줄이다.
+// 섹션 구간이 드는 compute 줄이다. 칸을 나누는 view도 모두 줄을 함께 쓸 때만 있다(가상 그림자).
 uint PolyteRangeComputeList(PolyteAddedCluster added, uint range) {
     uint list = PolyteNoList;
     if (PolyteListHas(PolyteListComputeRows) && added.cluster.brickCount == 0u) {
         const uint state =
             PolyteSectionState(added.row, added.flags, LoadPolyteRangeSection(polytePages, added.cluster, range));
         const uint bin = state >> PolyteSectionBinShift;
+        const uint row = PolyteListColumns() != 0u ? polyteBinRemap[bin] : bin;
         const bool drawn = (state & (PolyteSectionDisplaced | PolyteSectionHidden)) == PolyteSectionDisplaced;
-        list = drawn && bin != 0u ? PolyteFirstComputeList() + bin : PolyteNoList;
+        list = drawn && row != 0u ? PolyteFirstComputeList() + row : PolyteNoList;
     }
 
     return list;

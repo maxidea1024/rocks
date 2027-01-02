@@ -206,7 +206,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 그림자의 상태를 화면에 보이는 CS(VirtualShadows 13.6절)가 더해졌다.
     // 표면을 미는 머티리얼을 compute로 그리는 CS 둘(머티리얼)과 patch를 나누고 모으는 CS 다섯
     // (Polyte 13.4절)이 더해졌다.
-    REQUIRE(types.Size() == 603);
+    // 같은 머티리얼을 가상 그림자에 compute로 그리는 CS 둘(Polyte 13.4.3절)이 더해졌다.
+    REQUIRE(types.Size() == 605);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -1861,9 +1862,13 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
                 const bool compute =
                     type->nameHash == render::PolyteMaterialRasterClusterComputeType.hash ||
                     type->nameHash == render::PolyteMaterialRasterPatchComputeType.hash;
+                const bool shadowCompute =
+                    type->nameHash == render::PolyteShadowMaterialClusterComputeType.hash ||
+                    type->nameHash == render::PolyteShadowMaterialPatchComputeType.hash;
                 const StringView resources =
                     raster           ? StringView("PolyteMaterialRasterResources")
                     : compute        ? StringView("PolyteMaterialComputeResources")
+                    : shadowCompute  ? StringView("PolyteShadowMaterialComputeResources")
                     : shadow || view ? StringView("PolyteClusterListResources")
                                      : StringView("PolyteSurfaceResources");
                 usize found = 0;
@@ -1875,7 +1880,7 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
             }
         }
 
-        CHECK(compiled == (supported ? 18u : 0u));
+        CHECK(compiled == (supported ? 20u : 0u));
         facts.renderPaths = shader::ShaderRenderPathForwardPlus;
         CHECK(!polyte.shouldCompile(*FindType("GBufferPixel"), 0, facts));
     }
@@ -1894,22 +1899,28 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
         usize velocity = 0;
         usize shadow = 0;
         usize compute = 0;
+        usize shadowCompute = 0;
     };
 
-    const Case cases[] = {
-        {},
-        {.wpo = true, .raster = 2, .velocity = 2, .shadow = 2},
-        {.pdo = true, .raster = 2, .velocity = 2},
-        {.mask = true, .raster = 2, .shadow = 2},
-        {.responsive = true, .velocity = 2},
-        {.motionOffset = true, .velocity = 2},
-        {.displacement = true, .raster = 2, .velocity = 2, .shadow = 2, .compute = 2},
-        {.mask = true,
-         .displacement = true,
-         .raster = 2,
-         .velocity = 2,
-         .shadow = 2,
-         .compute = 2}};
+    const Case cases[] = {{},
+                          {.wpo = true, .raster = 2, .velocity = 2, .shadow = 2},
+                          {.pdo = true, .raster = 2, .velocity = 2},
+                          {.mask = true, .raster = 2, .shadow = 2},
+                          {.responsive = true, .velocity = 2},
+                          {.motionOffset = true, .velocity = 2},
+                          {.displacement = true,
+                           .raster = 2,
+                           .velocity = 2,
+                           .shadow = 2,
+                           .compute = 2,
+                           .shadowCompute = 2},
+                          {.mask = true,
+                           .displacement = true,
+                           .raster = 2,
+                           .velocity = 2,
+                           .shadow = 2,
+                           .compute = 2,
+                           .shadowCompute = 2}};
     for (const bool engineDefault : {false, true}) {
         for (const Case& value : cases) {
             MaterialShaderTraits traits(manager_test::TestAllocator());
@@ -1936,6 +1947,7 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
                 usize shadow = 0;
                 usize viewDepth = 0;
                 usize compute = 0;
+                usize shadowCompute = 0;
                 for (const shader::ShaderLibraryCombination& plan : plans) {
                     if (plan.vertexInputType != render::PolyteVertexInputName.hash) {
                         continue;
@@ -1950,6 +1962,11 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
                                        type == render::PolyteMaterialRasterPatchComputeType.hash
                                    ? 1u
                                    : 0u;
+                    shadowCompute +=
+                        type == render::PolyteShadowMaterialClusterComputeType.hash ||
+                                type == render::PolyteShadowMaterialPatchComputeType.hash
+                            ? 1u
+                            : 0u;
                     velocity += type == render::VelocityMaterialVertexType.hash ||
                                         type == render::VelocityMaterialPixelType.hash
                                     ? 1u
@@ -1970,6 +1987,7 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
                 CHECK(raster == (deferred ? value.raster : 0u));
                 // 표면을 미는 머티리얼만 compute로도 그린다(13.4절).
                 CHECK(compute == (deferred ? value.compute : 0u));
+                CHECK(shadowCompute == (deferred ? value.shadowCompute : 0u));
                 // 엔진 기본 머티리얼은 velocity를 늘 컴파일한다(Polyte 6.2.5절).
                 CHECK(velocity == (deferred ? (engineDefault ? 2u : value.velocity) : 0u));
                 CHECK(shadow == (deferred ? value.shadow : 0u));

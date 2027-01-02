@@ -19,6 +19,7 @@
 #include <RendererShaders/VirtualShadowShaderTypes.h>
 
 #include "PolyteBinDraws.h"
+#include "PolyteComputeDraws.h"
 
 // 가상 그림자의 셰이더를 열고 Polyte 물체를 그린다(Docs/Design/VirtualShadows 8장). 보통 메시와
 // 화면의 차례는 RendererGpu.cpp의 장면 pass가 한다.
@@ -29,8 +30,10 @@ namespace rocks::render {
 class RendererGpu::VirtualShadowMaterials final : public PolyteVirtualShadowMaterials {
 public:
     VirtualShadowMaterials(RendererGpu& renderer, Span<const PolyteShadingBin> bins,
-                           PolyteListPlan& plan, ImportedTextures& importedTextures) noexcept
-        : renderer_(renderer), bins_(bins), plan_(plan), importedTextures_(importedTextures) {
+                           PolyteListPlan& plan, const MeshPassParameters& parameters,
+                           ImportedTextures& importedTextures) noexcept
+        : renderer_(renderer), bins_(bins), plan_(plan), parameters_(parameters),
+          importedTextures_(importedTextures) {
     }
 
     Result<Span<const polyte_bins::Draw>>
@@ -50,10 +53,33 @@ public:
         return Out::Success(draws);
     }
 
+    Result<Span<const polyte_bins::ComputeDraw>>
+    RecordComputeDraws(const SceneGpuFrame& frame, PolyteMaterialRasterStage stage,
+                       const PolyteListOutput& lists,
+                       GraphPassAccesses& accesses) noexcept override {
+        using Out = Result<Span<const polyte_bins::ComputeDraw>>;
+        const PolyteComputeBins list{stage,
+                                     bins_,
+                                     &lists.clusters,
+                                     &parameters_,
+                                     true,
+                                     plan_.binColumns.View(),
+                                     &plan_.undrawnBins};
+        Span<const polyte_bins::ComputeDraw> draws;
+        if (auto recorded =
+                renderer_.RecordPolyteComputeBins(frame, list, accesses, importedTextures_, draws);
+            !recorded) {
+            return Out::Failure(recorded.Error());
+        }
+
+        return Out::Success(draws);
+    }
+
 private:
     RendererGpu& renderer_;
     Span<const PolyteShadingBin> bins_;
     PolyteListPlan& plan_;
+    const MeshPassParameters& parameters_;
     ImportedTextures& importedTextures_;
 };
 
@@ -113,7 +139,8 @@ Result<void> RendererGpu::AddVirtualShadowPolyte(const SceneGpuFrame& frame,
         }
     }
 
-    VirtualShadowMaterials recorder(*this, view.polyteBins.View(), plan, importedTextures);
+    VirtualShadowMaterials recorder(*this, view.polyteBins.View(), plan, parameters,
+                                    importedTextures);
     PolyteVirtualShadowDrawInputs inputs;
     inputs.meshes = polyte_.Binding();
     inputs.scene = scene.instances;

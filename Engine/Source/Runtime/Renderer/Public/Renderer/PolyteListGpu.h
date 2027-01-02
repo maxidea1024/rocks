@@ -10,6 +10,7 @@
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/PolyteCullGpu.h>
 #include <Renderer/PolyteMaterialClusterGpu.h>
+#include <Renderer/PolytePatchSplitGpu.h>
 #include <Renderer/PolyteRasterArgsGpu.h>
 #include <Renderer/PolyteSettings.h>
 #include <Renderer/PolyteTessellateGpu.h>
@@ -98,9 +99,7 @@ public:
 
     // 가상 그림자의 목록도 만들 수 있게 한다. Open 뒤에 부른다. 오류는
     // PolyteCullGpu::OpenVirtualShadows와 같다.
-    Result<void> OpenVirtualShadows(ShaderSet& shaders) noexcept {
-        return culling_.OpenVirtualShadows(shaders);
-    }
+    Result<void> OpenVirtualShadows(ShaderSet& shaders) noexcept;
 
     bool IsOpen() const noexcept {
         return open_;
@@ -132,6 +131,18 @@ public:
                                           const PolyteListOutput& main,
                                           GraphTextureView currentHzb) noexcept;
 
+    // compute로 그리는 변위의 큰 patch를 나누고 칸마다 모은다(13.4절). lists는 AddLists나
+    // AddPostLists의 결과이고 inputs는 그때와 같다. clusters.computeRows가 0이 아니면, 그 줄들을
+    // 그려 대기열을 채운 뒤에 부른다. 나눌 것이 없으면 무동작이다. 오류:
+    // PolytePatchSplitGpu::AddSplits와 같다.
+    //
+    // 사용 예:
+    //   ... 칸마다 commands.DispatchIndirect(clusters.arguments, computeRows + 칸) ...
+    //   auto added = lists.AddPatchSplits(frame, inputs, out);
+    //   ... 칸마다 commands.DispatchIndirect(clusters.patches.rowArguments, 칸) ...
+    Result<void> AddPatchSplits(const SceneGpuFrame& frame, const PolyteListInputs& inputs,
+                                const PolyteListOutput& lists) const noexcept;
+
     // 같은 입력의 결과가 달라질 수 있을 때마다 커진다: 목록의 용량이 늘었거나 허용 오차, 변위
     // 설정이 바뀌었다. 결과를 여러 프레임 쓰는 쪽(그림자 캐시)이 저장하고 비교한다.
     uint64 Revision() const noexcept {
@@ -151,13 +162,17 @@ public:
 
 private:
     // 이번 단계가 고른 cluster를 칸마다의 목록으로 나눈다. out의 culled와 binRemap은 채워져 있다.
+    // main은 Post일 때의 AddLists 결과다.
     Result<void> AddColumns(const SceneGpuFrame& frame, const PolyteSettings& settings,
-                            const PolyteListInputs& inputs, PolyteListOutput& out) noexcept;
+                            const PolyteListInputs& inputs, const PolyteListOutput* main,
+                            PolyteListOutput& out) noexcept;
 
     PolyteCullGpu culling_;
     PolyteRasterArgsGpu arguments_;
     PolyteMaterialClusterGpu clusters_;
     PolyteTessellateGpu tessellation_;
+    // 가상 그림자의 변위를 compute로 그릴 때만 쓴다(13.4.3절).
+    PolytePatchSplitGpu patchSplitter_;
     Allocator* allocator_;
     uint64 frame_ = NumericLimits<uint64>::Max();
     uint64 revision_ = 1;
