@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NetPartialReferences.h"
+#include <NetReplication/NetPartialReferences.h>
 #include "NetPlacedNames.h"
 
 namespace rocks::net {

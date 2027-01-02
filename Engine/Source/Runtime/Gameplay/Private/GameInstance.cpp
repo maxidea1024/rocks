@@ -19,6 +19,7 @@
 #include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameState.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <Gameplay/NetStepSubsystem.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
@@ -1648,7 +1649,8 @@ Result<void> CheckOfferedDependencies(const Array<typename Catalog::Type>& list,
 }
 
 // services의 세 Subsystem 목록을 채운다(40장 ERD135): 설정 목록, moduleSubsystems면 그 뒤에 모듈
-// catalog, World 목록 끝에 GameplayWorldSubsystem(19.5절 — 이미 있으면 더하지 않는다).
+// catalog, World 목록 끝에 NetStepSubsystem과 GameplayWorldSubsystem(19.5절 — 이미 있으면 더하지
+// 않는다).
 Result<void> BuildSubsystemLists(Engine& engine, const GameInstanceConfig& config,
                                  detail::GameInstanceServices& services) noexcept {
     const WorldSubsystemCatalog* worlds = nullptr;
@@ -1695,8 +1697,16 @@ Result<void> BuildSubsystemLists(Engine& engine, const GameInstanceConfig& confi
 
     const usize offeredWorldEnd = services.worldSubsystems.Size();
     bool hasGameplay = false;
+    bool hasNetStep = false;
     for (const WorldSubsystemType& type : services.worldSubsystems) {
         hasGameplay = hasGameplay || type.key == SubsystemKeyOf<GameplayWorldSubsystem>();
+        hasNetStep = hasNetStep || type.key == SubsystemKeyOf<NetStepSubsystem>();
+    }
+
+    if (!hasNetStep) {
+        if (auto pushed = services.worldSubsystems.TryPushBack(NetStepSubsystem::Type()); !pushed) {
+            return pushed;
+        }
     }
 
     if (!hasGameplay) {

@@ -312,4 +312,45 @@ TEST(NetApplyContext_SuppressionHoldsNotificationsBack) {
     REQUIRE(fixture.registry.Shutdown(fixture.access));
 }
 
+// 막기로 한 통지만 막는다. 받은 값의 통지와 나머지 필드의 것은 그대로 난다.
+TEST(ObjectRegistry_TheNotifyFilterMutesOnlyWhatItNames) {
+    struct Filter final : public NotifyFilter {
+        bool IsMuted(ObjectHandle object, const Guid& field) const noexcept override {
+            return object == target && field == muted;
+        }
+
+        ObjectHandle target;
+        Guid muted;
+    };
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto subscribed = fixture.registry.TrySubscribeAll(
+        fixture.access, fixture.widget,
+        FieldChangeDelegate::CreateLambda([&fixture](ObjectHandle object, Guid field) noexcept {
+            fixture.Record(object, field);
+        }));
+    REQUIRE(subscribed);
+    Filter filter;
+    filter.target = fixture.widget;
+    filter.muted = fixture.label;
+    const auto notify = [&fixture](Guid field) noexcept {
+        CHECK(fixture.registry.Notify(fixture.access, fixture.widget, NotifyTarget{field}));
+    };
+    fixture.registry.SetNotifyFilter(fixture.access, &filter);
+    notify(fixture.label);
+    CHECK(fixture.seenCount == 0);
+    notify(fixture.count);
+    CHECK(fixture.seenCount == 1);
+    CHECK(fixture.registry.NotifyReplicated(fixture.access, fixture.widget, fixture.label,
+                                            NetApplyContext{.kind = NetApplyKind::Update,
+                                                            .object = fixture.widget,
+                                                            .field = fixture.label}));
+    CHECK(fixture.seenCount == 2);
+    fixture.registry.SetNotifyFilter(fixture.access, nullptr);
+    notify(fixture.label);
+    CHECK(fixture.seenCount == 3);
+    fixture.root.Reset();
+    REQUIRE(fixture.registry.Shutdown(fixture.access));
+}
+
 } // namespace net_apply_context_tests_file

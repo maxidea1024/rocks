@@ -1529,6 +1529,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::LargePredictedActor::bytes",
+      "id": "a76709c4af3b414c9f31d1b3a00edcef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::LevelSavingComponent::notices",
       "id": "f0357f968fbd481196f1b2314f70f1cc",
       "aliases": [],
@@ -1657,6 +1664,20 @@
       "kind": "field",
       "name": "rocks::world_fixture::PlacedWire::target",
       "id": "3d15bc1f7187478981e2b972531caa47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PredictedActor::charge",
+      "id": "e25b5685c2664854b0762f6e0a0d60e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PredictedActor::place",
+      "id": "80b6678b0f934b589515f053e3f68512",
       "aliases": [],
       "retired": false
     },
@@ -3974,6 +3995,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::LargePredictedActor",
+      "id": "bcc2758e75814c19824233008867d175",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::LateRootActor",
       "id": "f353125c5cf74d22bab99384aa286201",
       "aliases": [],
@@ -4144,6 +4172,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::PlainLevelScript",
       "id": "3a9daa67484541368f2e173ece08e63e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PredictedActor",
+      "id": "4d83642a97fb47d7abb2f7e2b63b1af6",
       "aliases": [],
       "retired": false
     },

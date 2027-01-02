@@ -139,7 +139,11 @@ internal static class MetaProbeIdentity
     // 복제 지정자 시험(MetaTests.NetSpecifiers — GameNetworking 6.16절)의 필드다. f0…는 필드 수 상한(256)을 넘기는 원본이 쓴다.
     private static readonly string[] NetFields =
         ["probe::Leaf::low", "probe::Leaf::plain", "probe::Value::zeta", "probe::Value::local", "probe::Value::jump", "probe::Value::aim",
-            "probe::Value::open", "probe::Value::gold", .. Enumerable.Range(0, 257).Select(index => $"probe::Value::f{index}")];
+            "probe::Value::open", "probe::Value::gold", "probe::Press::number", "probe::Press::pitch", "probe::Move::move", "probe::Move::sprint",
+            "probe::Move::jump", "probe::Move::fire", "probe::Move::target", "probe::Move::name", "probe::Move::steps", "probe::Move::deep", "probe::Move::other",
+            "probe::Swim::dive", "probe::Deep::name", "probe::Other::held", .. Enumerable.Range(0, 257).Select(index => $"probe::Value::f{index}")];
+
+    private static readonly string[] NetTypes = ["probe::Press", "probe::Move", "probe::Swim", "probe::Deep"];
 
     // RPC 시험(MetaTests.Rpc)의 함수다. 함께 쓰는 Value::Plain은 EditorButtonFunctions가 등록한다(같은 이름은 한 번만).
     private static readonly string[] RpcFunctions = ["probe::Value::Aim", "probe::Value::Blink", "probe::Value::Boom", "probe::Child::Extra"];
@@ -173,7 +177,7 @@ internal static class MetaProbeIdentity
                 "probe::AtomicLeaf", "probe::A", "probe::B", "probe::RefBase", "probe::Range", "probe::Hidden", "probe::Child",
                 "probe::Range::Inner", "probe::ModeBinding", "probe::KeeperBinding", "probe::Tone", "probe::Hollow", "probe::Cell",
                 "probe::ViaAliasTemplate", "probe::ViaMemberTypedef", "probe::ViaDecltype", "probe::TwoTags", "probe::Tool" }
-                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes).Concat(OverrideTypes).Concat(CheatTypes).Concat(BindUsageTypes))
+                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes).Concat(OverrideTypes).Concat(CheatTypes).Concat(BindUsageTypes).Concat(NetTypes))
             {
                 manifest.Register("type", name);
             }

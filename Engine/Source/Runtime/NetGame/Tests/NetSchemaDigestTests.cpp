@@ -7,6 +7,7 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <NetReplication/NetSchemaTable.h>
+#include <ReflectionTestFixtures/NetInputFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
 #include <World/Component.generated.h>
@@ -217,6 +218,39 @@ TEST(NetSchemaDigest_NamesTheTypesThatChanged) {
     REQUIRE(before.Types().Size() > 8);
     rest.AppendFormat(" and {} more", before.Types().Size() - 8);
     CHECK(all.text.View().EndsWith(rest.View()));
+}
+
+// 입력 struct도 두 쪽이 같아야 한다. 복제하는 클래스의 번호에는 끼지 않는다.
+TEST(NetSchemaDigest_CoversTheInputs) {
+    using reflection_fixture::InputMove;
+    Build build;
+    TypeRegistry& types = build.server.types;
+    build.server.typeSet.Hold(GeneratedType<reflection_fixture::ReplicatedStance>::Register(types));
+    build.server.typeSet.Hold(GeneratedType<InputMove>::Register(types));
+    NetReplicatedTypes found;
+    REQUIRE(found.TryBuild(types));
+    REQUIRE(found.Table().Inputs().Size() == 1);
+    CHECK(found.Table().FindInput(TypeIdOf<InputMove>()));
+    CHECK(!found.Contains(TypeIdOf<InputMove>()));
+
+    NetSchemaDigest digest;
+    REQUIRE(digest.TryBuild(build.server.world->Objects()));
+    CHECK(!(digest.Hash() == build.digest.Hash()));
+    CHECK(digest.Types().Size() == found.Table().Count() + 1);
+    for (usize index = 1; index < digest.Types().Size(); ++index) {
+        CHECK(GuidLess(digest.Types()[index - 1].type, digest.Types()[index].type));
+    }
+
+    CHECK(Changes(build.digest, digest, types).text.View() == StringView("added InputMove"));
+}
+
+// 담을 수 없는 입력이 하나라도 있으면 World를 열지 않는다.
+TEST(NetSchemaDigest_RefusesAnInputThatIsTooLarge) {
+    Build build;
+    build.server.typeSet.Hold(
+        GeneratedType<reflection_fixture::InputTooLarge>::Register(build.server.types));
+    NetReplicatedTypes found;
+    CHECK(found.TryBuild(build.server.types).Error() == ErrorCode::CapacityExceeded);
 }
 
 // 거절당한 상대에게 보내는 목록에는 ID의 앞 8 byte만 든다. 겹치면 엉뚱한 타입을 가리킬 수 있다.
