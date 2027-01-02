@@ -454,6 +454,7 @@ UE 근거는 `ED/SkeletonEditor/Public/BoneProxy.h`, `SK/BoneProxy.cpp`, `SK/Bon
    - 여럿이면 같은 값(차이 1e-4 이하)은 그 값, 다르면 빈 칸이다. 가상 본은 값만 보인다. 고른 것이 모두 가상 본이면 Bone 행이 꺼진다. 지금 그리는 메시에 없거나 지금 LOD가 평가하지 않는 본이 있으면 Bone 행은 빈 값이고 꺼진다. 메시에 없는 본이 있으면 Reference도 빈 값이다. 로드 전도 같다.
    - 되돌리기 화살표는 그 성분의 offset이 항등이 아닐 때 있다. UE는 지금 값과 기준 자세의 값을 견주므로 애니메이션이 재생 중이면 눌러도 사라지지 않는 화살표가 남는다. 펼침 행의 화살표는 세 성분을 모두 되돌린다. 실행 취소 글은 "Reset to Default"다.
    - 행과 펼침 행을 복사하고 붙일 수 있다. 글은 `TransformRowText`의 것이고, 펼침 행은 `Location=`·`Rotation=`·`Scale=`로 시작하는 세 줄이다. 여럿을 골랐으면 첫 본의 값을 복사하고 고칠 수 있는 모든 본에 붙인다. 실행 취소 글은 "Paste Transform"이다. 글이 맞지 않으면 아무것도 바꾸지 않고 Warning을 남긴다.
+   - 행의 셈(`TransformRowNumbers`, `SharedRowNumbers`), 글(`BoneTransformText`), 공간 단추(`TransformSpaceButton`)는 SkeletonView에 있다. IK Rig의 세부 창(IkRig 6.11절)도 쓴다.
 4. **값 고치기.** 한 성분을 정하면 고른 본마다 지금 보이는 변환(local이나 world)에서 그 성분만 바꾼 변환을 만들고, 그 변환이 되는 offset을 셈한다. 바꾼 행(Location·Rotation·Scale)의 offset만 바뀐다. 부모와 자식을 함께 골랐으면 부모부터 고치고, 자식의 world 값은 고친 부모 위에서 셈한다. 그래서 함께 고른 본이 모두 친 값이 된다. UE는 앞 프레임의 자세로 저마다 셈해 자식이 부모만큼 더 움직인다.
    - 비율 잠금은 본마다 새 값 / 옛 값을 나머지 축에 곱한다. 옛 값이 1e-4 이하이면 나머지 축은 그대로다. 끄는 동안의 비율은 끌기 시작 때의 값이 기준이다.
    - 부모나 재생 중인 배율이 0인 축으로는 옮기거나 키우지 못한다.

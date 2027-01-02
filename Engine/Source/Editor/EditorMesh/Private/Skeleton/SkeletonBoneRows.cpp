@@ -6,7 +6,6 @@
 
 #include "../EditorMeshLog.h"
 #include "BoneOffsetMath.h"
-#include "BoneTransformText.h"
 #include "SkeletonBonePose.h"
 #include "SkeletonState.h"
 
@@ -14,6 +13,7 @@
 #include <Core/Move.h>
 #include <Core/Text/NameText.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/BoneTransformText.h>
 #include <SkeletonView/SkeletonSelection.h>
 
 namespace rocks::editor {

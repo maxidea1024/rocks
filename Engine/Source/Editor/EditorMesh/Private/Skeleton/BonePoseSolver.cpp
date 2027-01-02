@@ -13,8 +13,6 @@ namespace bone_pose_solver_file {
 
 namespace {
 
-// 이 차이까지는 여러 본의 값을 같은 값으로 보인다(UE FMath::IsNearlyEqual의 KINDA_SMALL_NUMBER).
-constexpr double SharedTolerance = 1.0e-4;
 // 비율을 잴 수 있는 가장 작은 배율이다(ui::TransformScaleRatioEpsilon과 같다).
 constexpr double RatioEpsilon = 1.0e-4;
 // 메시 공간의 float 자리에서 되짚은 값이 기준 자세와 이만큼만 다르면 기준 자세의 값이다. 기준
@@ -27,10 +25,6 @@ constexpr double PlaceRounding = 5.0e-7;
 
 Vec3d ToVector(const TransformRowNumbers& numbers) noexcept {
     return Vec3d(numbers.components[0], numbers.components[1], numbers.components[2]);
-}
-
-TransformRowNumbers ToNumbers(const Vec3d& vector) noexcept {
-    return {.components = {vector.x, vector.y, vector.z}};
 }
 
 Transform Combine(const Transform& first, const Transform& second) noexcept {
@@ -83,49 +77,6 @@ bool IsNearReference(const Transform& local, const Transform& reference,
 } // namespace bone_pose_solver_file
 
 using namespace bone_pose_solver_file;
-
-TransformRowNumbers ReadTransformRow(const Transform& transform, ui::TransformRow row) noexcept {
-    switch (row) {
-    case ui::TransformRow::Location:
-        return ToNumbers(transform.translation);
-    case ui::TransformRow::Rotation: {
-        const auto rotation = Rotator<double>::TryFromQuaternion(transform.rotation);
-        return rotation ? TransformRowNumbers{.components = {rotation.Value().roll,
-                                                             rotation.Value().pitch,
-                                                             rotation.Value().yaw}}
-                        : TransformRowNumbers{};
-    }
-    case ui::TransformRow::Scale:
-        return ToNumbers(transform.scale);
-    case ui::TransformRow::Count:
-        break;
-    }
-
-    return {};
-}
-
-void SharedRowNumbers::Add(const TransformRowNumbers& numbers, ui::TransformRow row) noexcept {
-    for (uint32 index = 0; index < ui::TransformComponentCount; ++index) {
-        const double value = numbers.components[index];
-        if (!any_) {
-            components_[index] = value;
-            continue;
-        }
-
-        if (!components_[index].HasValue()) {
-            continue;
-        }
-
-        const double gap = value - components_[index].Value();
-        const double difference =
-            row == ui::TransformRow::Rotation ? Rotator<double>::NormalizeAxis(gap) : gap;
-        if (math::Abs(difference) > SharedTolerance) {
-            components_[index].Reset();
-        }
-    }
-
-    any_ = true;
-}
 
 Result<void> BonePoseSolver::Build(const SkeletonPose& pose,
                                    Span<const PreviewBoneOffset> offsets) noexcept {

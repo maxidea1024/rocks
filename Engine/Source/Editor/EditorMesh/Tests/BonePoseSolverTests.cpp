@@ -4,7 +4,6 @@
 
 #include "../Private/Skeleton/BoneOffsetMath.h"
 #include "../Private/Skeleton/BonePoseSolver.h"
-#include "../Private/Skeleton/BoneTransformText.h"
 #include "BonePoseTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -13,6 +12,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
+#include <SkeletonView/BoneTransformText.h>
 #include <TestSupport/Test.h>
 
 // 본에 더한 자세의 셈 시험이다(Docs/Design/MeshEditor 17.13절 3·4): 부모의 배율·회전·거울, 배율 0,

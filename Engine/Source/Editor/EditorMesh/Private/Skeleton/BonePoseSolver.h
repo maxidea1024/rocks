@@ -7,6 +7,8 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <SkeletonView/SharedRowNumbers.h>
+#include <SkeletonView/TransformRowNumbers.h>
 #include <ToolElements/Inputs/TransformRow.h>
 #include <WorldIntegration/Components/PreviewBoneOffset.h>
 
@@ -26,27 +28,6 @@ struct BonePoseEdit {
     bool unlessShared = false;
     // 비어 있는 성분은 그대로 둔다.
     Optional<double> components[ui::TransformComponentCount]{};
-};
-
-// 변환 한 행의 세 성분이다. 회전은 도(Roll, Pitch, Yaw)다.
-struct TransformRowNumbers {
-    double components[ui::TransformComponentCount]{};
-};
-
-TransformRowNumbers ReadTransformRow(const Transform& transform, ui::TransformRow row) noexcept;
-
-// 여러 본의 같은 행을 함께 보일 값이다. 서로 다른 성분은 비어 있다. 첫 본부터 차례로 Add한다.
-class SharedRowNumbers final {
-public:
-    void Add(const TransformRowNumbers& numbers, ui::TransformRow row) noexcept;
-
-    const Optional<double> (&Components() const noexcept)[ui::TransformComponentCount] {
-        return components_;
-    }
-
-private:
-    Optional<double> components_[ui::TransformComponentCount]{};
-    bool any_ = false;
 };
 
 // 본에 더한 자세(offset)와 보이는 값 사이를 셈한다(Docs/Design/MeshEditor 17.13절 3·4). 컴포넌트가

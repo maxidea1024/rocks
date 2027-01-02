@@ -15,20 +15,21 @@ public sealed class SkeletonView : EngineModuleRules
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
     // MetaSchema, ObjectRuntime: the generated reflection of the user settings. Animation: the bones, sockets and blend profiles of the model.
-    // UiCore, UiFramework, Localization: the texts over the viewport, the commands, the Bones menu and the skeleton tree.
+    // UiCore, UiFramework, Localization: the texts over the viewport, the commands, the Bones menu and the skeleton tree. ToolElements: the rows of a
+    // transform whose numbers the bone details of the editors show, and the filter button of the skeleton tree.
     protected override string[] PublicDependencies =>
     [
-        "Core", "MetaSchema", "ObjectRuntime", "Animation", "UiCore", "UiFramework", "Localization"
+        "Core", "MetaSchema", "ObjectRuntime", "Animation", "UiCore", "UiFramework", "Localization",
+        "ToolElements"
     ];
 
     // ModuleLoader, Config: the module entry that registers the user settings. EditorFramework, RenderData: the scene view elements the lines go
     // to. EditorViewport: where a joint is on the screen. WorldIntegration, AnimationRuntime: the component and the skeleton the pose is read
     // from. Input, PlatformWindow: the default key of the Show Bones command and the clipboard of the size field.
-    // ToolElements: the filter button of the skeleton tree. AssetDatabase, AnimationGraph, Mesh, PhysicsAssets: the assets related to the asset of
-    // a window (Docs/Design/MeshEditor section 20.3 MX9i1).
+    // AssetDatabase, AnimationGraph, Mesh, PhysicsAssets: the assets related to the asset of a window (Docs/Design/MeshEditor section 20.3 MX9i1).
     protected override string[] PrivateDependencies =>
     [
-        "ModuleLoader", "Config", "EditorFramework", "EditorViewport", "Input", "PlatformWindow", "RenderData", "ToolElements", "WorldIntegration",
+        "ModuleLoader", "Config", "EditorFramework", "EditorViewport", "Input", "PlatformWindow", "RenderData", "WorldIntegration",
         "AnimationRuntime", "AssetDatabase", "AnimationGraph", "Mesh", "PhysicsAssets"
     ];
 }

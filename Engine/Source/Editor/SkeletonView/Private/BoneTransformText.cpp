@@ -1,4 +1,4 @@
-#include "BoneTransformText.h"
+#include <SkeletonView/BoneTransformText.h>
 
 #include <ToolElements/Inputs/TransformRowText.h>
 

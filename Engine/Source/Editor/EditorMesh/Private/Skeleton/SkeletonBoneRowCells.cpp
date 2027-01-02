@@ -12,15 +12,13 @@
 #include <Core/Move.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/TransformSpaceButton.h>
 #include <ToolElements/Inputs/TransformRowValue.h>
-#include <UiCore/VectorImageKey.h>
-#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
-#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::editor {
 
@@ -39,23 +37,6 @@ constexpr TextLiteral ShowReferenceToolTip =
     Loc("SkeletalMeshEditor.BoneDetails.ShowReferenceToolTip",
         "The reference transform of a bone (original)");
 
-// ui::TransformRow의 차례다(UE SAdvancedTransformInputBox의 도움말).
-constexpr TextLiteral SpaceToolTips[ui::TransformRowCount] = {
-    Loc("SkeletalMeshEditor.BoneDetails.LocationSpaceToolTip",
-        "Cycles the Transform Location coordinate system between world and local (relative) "
-        "space.\nShift clicking this button affects the whole transform."),
-    Loc("SkeletalMeshEditor.BoneDetails.RotationSpaceToolTip",
-        "Cycles the Transform Rotation coordinate system between world and local (relative) "
-        "space.\nShift clicking this button affects the whole transform."),
-    Loc("SkeletalMeshEditor.BoneDetails.ScaleSpaceToolTip",
-        "Cycles the Transform Scale coordinate system between world and local (relative) "
-        "space.\nShift clicking this button affects the whole transform."),
-};
-constexpr TextLiteral SpaceName = Loc("SkeletalMeshEditor.BoneDetails.Space", "Coordinate System");
-
-constexpr ui::VectorImageKey LocalIcon = ui::VectorImageKey::FromPath("Viewport/Local");
-constexpr ui::VectorImageKey WorldIcon = ui::VectorImageKey::FromPath("Viewport/World");
-constexpr Vec2 SpaceIconSize{16.0f, 16.0f};
 // 잠금 단추와 공간 단추 사이다.
 constexpr float ExtensionGap = 2.0f;
 
@@ -281,49 +262,19 @@ Result<void> SkeletonBoneRows::ShowCells() noexcept {
 
 SkeletonBoneRows::ElementResult SkeletonBoneRows::MakeSpaceButton(Allocator& allocator,
                                                                   ui::TransformRow row) noexcept {
-    const usize slot = static_cast<usize>(row);
-    auto button = SharedPtr<ui::Button>::TryMake(allocator, allocator);
-    auto image = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
     auto line = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
-    if (!button || !image || !line) {
-        return ElementResult::Failure(ErrorCode::OutOfMemory);
+    auto space = MakeTransformSpaceButton(
+        allocator, args_.shaper, row, IsWorld(row),
+        Delegate<void()>::CreateLambda([weak = WeakFromThis(), row]() noexcept {
+            if (const SharedPtr<SkeletonBoneRows> live = weak.Lock()) {
+                live->HandleSpace(row);
+            }
+        }));
+    if (!line || !space) {
+        return ElementResult::Failure(!line ? line.Error() : space.Error());
     }
 
-    image.Value()->SetDesiredSize(SpaceIconSize);
-    image.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    spaceIcons_[slot] = WeakPtr<ui::Frame>(image.Value());
-    auto ready = ShowSpaceIcon(row);
-    if (ready) {
-        ready = button.Value()->Construct(
-            {.content = image.Value(),
-             .horizontalAlignment = ui::StackAlignment::Center,
-             .verticalAlignment = ui::StackAlignment::Center,
-             .onClicked = Delegate<void()>::CreateLambda([weak = WeakFromThis(), row]() noexcept {
-                 if (const SharedPtr<SkeletonBoneRows> live = weak.Lock()) {
-                     live->HandleSpace(row);
-                 }
-             })});
-    }
-
-    if (ready) {
-        ready = button.Value()->SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
-    }
-
-    if (ready) {
-        ready =
-            button.Value()->SetAccessibility(Text(SpaceName), {}, ui::AccessibleBehavior::Custom,
-                                             ui::AccessibleBehavior::Auto, false);
-    }
-
-    if (ready) {
-        ready =
-            ui::SetTextToolTip(*button.Value(), allocator, args_.shaper, Text(SpaceToolTips[slot]));
-    }
-
-    if (ready) {
-        ready = line.Value()->SetSpacing(ExtensionGap);
-    }
-
+    auto ready = line.Value()->SetSpacing(ExtensionGap);
     // 격자는 값 칸을 먼저 만든다.
     const SharedPtr<ui::TransformRowValue> box = ValueBox(SkeletonBoneTransform::Bone, row);
     if (const SharedPtr<ui::CheckBox> lock = ready && box && row == ui::TransformRow::Scale
@@ -333,34 +284,28 @@ SkeletonBoneRows::ElementResult SkeletonBoneRows::MakeSpaceButton(Allocator& all
     }
 
     if (ready) {
-        ready = line.Value()->TryAddSlot(button.Value(), {.alignment = ui::StackAlignment::Center});
+        ready = line.Value()->TryAddSlot(space.Value().button,
+                                         {.alignment = ui::StackAlignment::Center});
     }
 
     if (!ready) {
         return ElementResult::Failure(ready.Error());
     }
 
-    spaceButtons_[slot] = WeakPtr<ui::Button>(button.Value());
+    const usize slot = static_cast<usize>(row);
+    spaceButtons_[slot] = WeakPtr<ui::Button>(space.Value().button);
+    spaceIcons_[slot] = WeakPtr<ui::Frame>(space.Value().icon);
     return ElementResult::Success(Move(line.Value()));
 }
 
 Result<void> SkeletonBoneRows::ShowSpaceIcon(ui::TransformRow row) noexcept {
     const SharedPtr<ui::Frame> icon = spaceIcons_[static_cast<usize>(row)].Lock();
-    return icon ? icon->SetStyleBrush(ui::StyleBrush::Svg(IsWorld(row) ? WorldIcon : LocalIcon,
-                                                          SpaceIconSize, ui::ThemeSlot::Foreground))
-                : Result<void>::Success();
+    return icon ? ShowTransformSpace(*icon, IsWorld(row)) : Result<void>::Success();
 }
 
 void SkeletonBoneRows::HandleSpace(ui::TransformRow row) noexcept {
     const SharedPtr<ui::Button> button = SpaceButton(row);
-    const ui::Application* const application = button ? ui::Application::Find(*button) : nullptr;
-    bool all = false;
-    if (application != nullptr) {
-        const uint32 user = button->ActivatingUser();
-        all = application->IsShiftDown(user) || application->IsControlDown(user) ||
-              application->IsAltDown(user);
-    }
-
+    const bool all = button && IsWholeTransformClick(*button);
     // 끄던 값은 앞의 공간에서 잰 것이다.
     DropDrag(Drag::None);
     const bool world = !IsWorld(row);
