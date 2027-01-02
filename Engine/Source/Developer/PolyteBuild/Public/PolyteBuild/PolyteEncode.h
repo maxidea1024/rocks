@@ -12,7 +12,7 @@ namespace rocks {
 
 // page와 표의 배치 판이다(Engine/Shaders/Shared/PolyteLayout.h의 PolyteLayoutVersion과 같다). 쿠킹
 // 캐시의 키에 넣는다.
-inline constexpr uint32 PolytePageLayoutVersion = 4;
+inline constexpr uint32 PolytePageLayoutVersion = 5;
 
 // positionPrecision이 이 값이면 메시의 촘촘함에서 고른다.
 inline constexpr int32 PolyteAutoPositionPrecision = NumericLimits<int32>::Min();

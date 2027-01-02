@@ -13,7 +13,7 @@ namespace rocks::polyte_layout {
 #define ROCKS_POLYTE_CONSTANT inline constexpr rocks::uint32
 #endif
 
-ROCKS_POLYTE_CONSTANT PolyteLayoutVersion = 4u;
+ROCKS_POLYTE_CONSTANT PolyteLayoutVersion = 5u;
 
 // ---- 한도 ----
 // 정점 번호와 삼각형 번호는 cluster 안에서 센다.
@@ -45,8 +45,8 @@ ROCKS_POLYTE_CONSTANT PolytePageClusterCount = 0u;
 ROCKS_POLYTE_CONSTANT PolytePageVersion = 1u;
 ROCKS_POLYTE_CONSTANT PolytePageHeaderWords = 4u;
 
-// ---- cluster 머리: uint4 여섯 ----
-ROCKS_POLYTE_CONSTANT PolyteClusterWords = 24u;
+// ---- cluster 머리: uint4 일곱 ----
+ROCKS_POLYTE_CONSTANT PolyteClusterWords = 28u;
 // page 처음부터 센 word 자리는 모두 15 bit다.
 ROCKS_POLYTE_CONSTANT PolyteOffsetMask = 32767u;
 // 0: 위치 자리(0) | 정점 수 − 1(15) | UV 채널 수(23) | tangent 있음(27) | voxel cluster(28) |
@@ -135,6 +135,19 @@ ROCKS_POLYTE_CONSTANT PolyteClusterErrorWord = 19u;
 // 20–22: 상자 반 크기, 23: 이 cluster를 자식으로 가진 묶음 번호다(표시용).
 ROCKS_POLYTE_CONSTANT PolyteClusterBoxExtent = 20u;
 ROCKS_POLYTE_CONSTANT PolyteClusterGroupWord = 23u;
+// 24–27: 삼각형 묶음이다(13.4.1절, voxel cluster는 0). 섹션 구간마다 묶음의 수(4 bit씩)를 적고, 그
+// 뒤에 구간의 차례로 묶음마다의 삼각형 수 − 1(5 bit씩)을 이어 적는다. 구간이 PolyteInlineSections
+// 이하면 여기에 바로 적고 묶음의 수는 늘 그만큼의 칸을 쓴다. 더 많으면 24에 같은 것을 적은 표의
+// 자리만 있고 묶음의 수는 구간만큼의 칸을 쓴다. 섹션 구간의 표(PolyteSectionTable)와는 따로다.
+ROCKS_POLYTE_CONSTANT PolyteClusterBatchWord = 24u;
+ROCKS_POLYTE_CONSTANT PolyteClusterBatchWords = 4u;
+ROCKS_POLYTE_CONSTANT PolyteBatchCountBits = 4u;
+ROCKS_POLYTE_CONSTANT PolyteBatchTriangleBits = 5u;
+// 묶음 하나의 삼각형과 서로 다른 정점의 상한이다. 셰이더의 그룹이 thread마다 하나씩 맡는다.
+ROCKS_POLYTE_CONSTANT PolyteBatchMaxTriangles = 32u;
+ROCKS_POLYTE_CONSTANT PolyteBatchMaxVertices = 32u;
+// 삼각형이 정점 셋씩을 새로 쓸 때 묶음 하나에 드는 수다. 이보다 적은 묶음은 구간의 마지막뿐이다.
+ROCKS_POLYTE_CONSTANT PolyteBatchMinFullTriangles = 10u;
 
 // ---- cluster 자료 ----
 // 삼각형: 가장 작은 정점 번호(0) | 다음 정점까지의 차이(8) | 그다음 정점까지의 차이(13)이고
@@ -250,8 +263,20 @@ ROCKS_POLYTE_CONSTANT PolyteNodeUint4Count = 16u;
 // half로 적은 무한대다. 뿌리 묶음의 부모 오차다.
 ROCKS_POLYTE_CONSTANT PolyteInfiniteError = 31744u;
 
-ROCKS_SHADER_STATIC_ASSERT(PolyteClusterWords == PolyteClusterGroupWord + 1u,
-                           "the group is the last cluster header word");
+ROCKS_SHADER_STATIC_ASSERT(PolyteClusterWords == PolyteClusterBatchWord + PolyteClusterBatchWords,
+                           "the batches are the last cluster header words");
+// 꽉 찬 묶음은 많아야 삼각형 수 ÷ 10개이고 구간마다 덜 찬 묶음이 하나씩 더 있을 수 있다.
+ROCKS_SHADER_STATIC_ASSERT(PolyteInlineSections* PolyteBatchCountBits +
+                                   (PolyteLayoutMaxTriangles / PolyteBatchMinFullTriangles +
+                                    PolyteInlineSections) *
+                                       PolyteBatchTriangleBits <=
+                               PolyteClusterBatchWords * 32u,
+                           "the batches of a few sections must fit in the cluster header");
+ROCKS_SHADER_STATIC_ASSERT(PolyteLayoutMaxTriangles / PolyteBatchMinFullTriangles + 1u <
+                               1u << PolyteBatchCountBits,
+                           "one section must be able to count its batches");
+ROCKS_SHADER_STATIC_ASSERT(PolyteBatchMaxTriangles == 1u << PolyteBatchTriangleBits,
+                           "a batch must be able to count its triangles");
 ROCKS_SHADER_STATIC_ASSERT(PolyteNodeWords ==
                                PolyteNodeChildInfo + PolyteNodeChildren * PolyteNodeChildInfoWords,
                            "the child info is the last part of a node");

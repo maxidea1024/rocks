@@ -10,6 +10,7 @@
 
 #include "PolyteBitWriter.h"
 #include "PolyteInfluenceCode.h"
+#include "PolyteTriangleBatches.h"
 #include "PolyteVoxelCode.h"
 
 namespace rocks::polyte_build {
@@ -75,6 +76,22 @@ uint32 ForSectionRanges(const PolyteClusterSet& set, const PolyteCluster& cluste
     }
 
     return ranges;
+}
+
+// 섹션 구간마다의 묶음 수와 묶음마다의 삼각형 수를 words에 적는다.
+void WriteBatches(const PolyteClusterSet& set, const PolyteCluster& cluster,
+                  const ClusterPiece& piece, uint32 countBits, Span<uint32> words) noexcept {
+    BitWriter counts(words);
+    BitWriter triangles(words, countBits);
+    (void)ForSectionRanges(
+        set, cluster, piece, [&](uint32, uint32, uint32 first, uint32 count) noexcept {
+            uint32 batches = 0;
+            ForTriangleBatches(piece.corners, first, count, [&](uint32 size) noexcept {
+                triangles.Put(size - 1, PolyteBatchTriangleBits);
+                ++batches;
+            });
+            counts.Put(batches, PolyteBatchCountBits);
+        });
 }
 
 // 조각의 정점이 쓰는 본과 영향의 모양을 잰다.
@@ -248,13 +265,23 @@ void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
     }
 
     bool wide = false;
-    out.sectionRanges =
-        ForSectionRanges(set, cluster, piece, [&](uint32, uint32 section, uint32, uint32) noexcept {
+    uint32 batches = 0;
+    out.sectionRanges = ForSectionRanges(
+        set, cluster, piece, [&](uint32, uint32 section, uint32 first, uint32 count) noexcept {
             wide = wide || section > PolyteInlineSectionMask;
+            if (!piece.voxels) {
+                ForTriangleBatches(piece.corners, first, count,
+                                   [&](uint32) noexcept { ++batches; });
+            }
         });
+    if (!piece.voxels && out.sectionRanges > PolyteInlineSections) {
+        out.batchWords = WordsForBits(uint64{out.sectionRanges} * PolyteBatchCountBits +
+                                      uint64{batches} * PolyteBatchTriangleBits);
+    }
+
     out.sectionTable = wide || out.sectionRanges > PolyteInlineSections;
     out.infoWords = set.format.texCoordChannels * PolyteUvInfoWords +
-                    (out.sectionTable ? out.sectionRanges : 0);
+                    (out.sectionTable ? out.sectionRanges : 0) + out.batchWords;
     out.triangleWords = WordsForBits(uint64{piece.triangleCount} * PolyteTriangleBits);
     out.attributeWords = WordsForBits(uint64{piece.vertexCount} * out.attributeBits);
     if (format.boneWeightBits != 0 && !piece.voxels) {
@@ -333,6 +360,16 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
             header[PolyteClusterSectionLengthWord] |=
                 range + 1 < PolyteInlineSections ? count << (range * PolyteInlineLengthShift) : 0u;
         });
+
+    if (code.batchWords != 0) {
+        const uint32 batchTable = table + (code.sectionTable ? code.sectionRanges : 0);
+        header[PolyteClusterBatchWord] = batchTable;
+        WriteBatches(set, cluster, piece, code.sectionRanges * PolyteBatchCountBits,
+                     page.Slice(batchTable, code.batchWords));
+    } else if (!piece.voxels) {
+        WriteBatches(set, cluster, piece, PolyteInlineSections * PolyteBatchCountBits,
+                     header.Slice(PolyteClusterBatchWord, PolyteClusterBatchWords));
+    }
 
     Vec3 center;
     Vec3 extent;

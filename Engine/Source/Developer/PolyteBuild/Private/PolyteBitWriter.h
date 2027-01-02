@@ -8,7 +8,8 @@ namespace rocks::polyte_build {
 
 class BitWriter {
 public:
-    explicit BitWriter(Span<uint32> words) noexcept : words_(words) {
+    // words의 bit번째 bit부터 적는다.
+    explicit BitWriter(Span<uint32> words, uint64 bit = 0) noexcept : words_(words), bit_(bit) {
     }
 
     // value의 아래 count(≤ 32) bit를 적는다. 그 위 bit는 0이어야 한다.

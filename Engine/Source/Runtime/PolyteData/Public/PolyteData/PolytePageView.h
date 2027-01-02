@@ -23,6 +23,13 @@ struct PolyteSectionRange {
     uint32 triangleCount = 0;
 };
 
+// 셰이더의 그룹 하나가 함께 그리는 삼각형이다. 한 섹션 구간 안에서 이어지고, 삼각형도 서로 다른
+// 정점도 32개 이하다.
+struct PolyteTriangleBatch {
+    uint32 firstTriangle = 0;
+    uint32 triangleCount = 0;
+};
+
 // voxel cluster의 brick 하나다. voxel 칸 번호는 x + 4·y + 16·z다.
 struct PolytePageBrick {
     // 채운 칸이다(0이 아니다).
@@ -121,9 +128,10 @@ class PolytePageView {
 public:
     // words를 검사하고 연다. 오류: 배치에 맞지 않으면 CorruptData다 — 크기나 자리가 page를 벗어남,
     // bit 수가 한도를 넘음, 정점 번호가 정점 수 이상, 창(앞서 쓴 가장 큰 번호에서 32칸)을 벗어난
-    // 정점, sectionCount 이상인 섹션, 이어지지 않는 섹션 구간, 유한하지 않은 상자나 구, boneCount
-    // 이상인 본, 합이 1이 아닌 가중치, 정점이 쓰는 본이 빠진 본 목록, 빈 brick, 채운 칸과 크기가
-    // 다른 brick, 이어지지 않는 voxel 번호, 양수가 아닌 voxel 크기.
+    // 정점, sectionCount 이상인 섹션, 이어지지 않는 섹션 구간, 구간을 다 덮지 않거나 정점이 32개를
+    // 넘는 삼각형 묶음, 유한하지 않은 상자나 구, boneCount 이상인 본, 합이 1이 아닌 가중치, 정점이
+    // 쓰는 본이 빠진 본 목록, 빈 brick, 채운 칸과 크기가 다른 brick, 이어지지 않는 voxel 번호,
+    // 양수가 아닌 voxel 크기.
     //
     // boneCount는 본이 움직이지 않는 메시면 0이다. 그때 영향이 있는 cluster는 틀린 것이다. 본이
     // 움직이는 메시면 cluster마다 영향이 있어야 한다. 조립 메시(assembly)만 예외다: 부품의
@@ -141,6 +149,12 @@ public:
 
     ROCKS_POLYTEDATA_API PolyteSectionRange SectionRange(uint32 cluster,
                                                          uint32 range) const noexcept;
+
+    // 섹션 구간의 묶음 수와 batch번째 묶음이다(batch는 BatchCount 미만). 구간의 삼각형을 차례대로
+    // 빠짐없이 나눈다. voxel cluster에는 묶음이 없다(0).
+    ROCKS_POLYTEDATA_API uint32 BatchCount(uint32 cluster, uint32 range) const noexcept;
+    ROCKS_POLYTEDATA_API PolyteTriangleBatch Batch(uint32 cluster, uint32 range,
+                                                   uint32 batch) const noexcept;
 
     // 삼각형의 정점 번호 셋이다. 도는 방향은 원본과 같다.
     ROCKS_POLYTEDATA_API void Triangle(const PolytePageCluster& cluster, uint32 triangle,
@@ -173,6 +187,9 @@ private:
     bool CheckCluster(uint32 index, uint32 sectionCount) const noexcept;
     bool CheckBricks(const PolytePageCluster& cluster) const noexcept;
     bool CheckTriangles(const PolytePageCluster& cluster) const noexcept;
+    bool CheckBatches(uint32 index, const PolytePageCluster& cluster) const noexcept;
+    // 삼각형 묶음을 적은 자리(word)다.
+    uint32 BatchPlace(uint32 cluster, uint32 rangeCount) const noexcept;
     bool CheckSkin(uint32 index, uint32 boneCount, bool assembly) const noexcept;
     uint32 Header(uint32 cluster, uint32 word) const noexcept;
     float HeaderFloat(uint32 cluster, uint32 word) const noexcept;

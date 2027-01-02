@@ -111,7 +111,17 @@ MR6에서 없어지는 것: `PolyteTessellateClusters`, `PolyteTessellateTriangl
 
 머티리얼 범위의 삼각형을 차례대로 담다가, 서로 다른 꼭짓점이 32개를 넘거나 삼각형이 32개가 되면 새 묶음을 시작한다(`BuildVertReuseBatches`). 그룹의 thread도 32개라 꼭짓점 하나와 삼각형 하나를 thread 하나가 맡는다.
 
-묶음마다의 삼각형 수는 메시를 쿠킹할 때 page에 적는다. 색인 창이 이미 32칸이라(3.2절) 꼭짓점이나 삼각형의 차례는 바뀌지 않는다. page 형식이 바뀌므로 `PolyteBuildVersion`을 올리고 **Polyte 메시를 다시 쿠킹한다**(13.9절).
+묶음마다의 삼각형 수는 메시를 쿠킹할 때 page에 적는다. 색인 창이 이미 32칸이라(3.2절) 꼭짓점이나 삼각형의 차례는 바뀌지 않는다.
+
+적는 모양은 UE의 `PackVertReuseBatchInfo`와 같다. 섹션 구간마다 묶음의 수(4비트)를 적고, 그 뒤에 묶음마다 삼각형 수 − 1(5비트)을 이어 적는다.
+
+- 구간이 셋 이하인 cluster는 머리의 word 24–27에 바로 적는다. 묶음의 수는 늘 세 칸을 쓴다. 꽉 찬 묶음에는 삼각형이 적어도 10개 드므로 많아야 15묶음, 87비트다.
+- 구간이 더 많으면 page 안 표에 적고 word 24가 그 자리를 가리킨다.
+- 섹션 번호가 커서 섹션 구간의 표를 쓰는 cluster도 구간이 셋 이하면 묶음은 머리에 적는다.
+
+page를 열 때 묶음이 구간을 빠짐없이 덮는지, 꼭짓점이 32개를 넘지 않는지 확인한다. C++에서는 `PolytePageView::BatchCount`와 `Batch`로 읽는다. 셰이더가 읽는 함수는 쓰는 곳이 생기는 MR2에서 더한다.
+
+머리가 96 byte에서 112 byte로 커져 page 형식이 바뀐다(`PolyteLayoutVersion` 5). voxel cluster 하나의 voxel 상한도 머리의 크기로 정하므로(10.4.3절) `PolyteBuildVersion`도 10으로 올린다. **Polyte 메시를 모두 다시 쿠킹한다**(13.9절).
 
 ### 13.4.2 그룹 하나가 하는 일
 
@@ -231,6 +241,27 @@ WPO만 쓰는 머티리얼은 culling이 고른 쪽(compute나 하드웨어)으�
 
 `render.polyte.compute_raster`를 끄면 모두 하드웨어로 간다. MR6에서 지울 때까지 그림을 견주는 데 쓴다.
 
+### 13.7.1 자료의 배치(MR2, 아직 구현하지 않음)
+
+상수는 `Shared/PolyteMaterialRasterLayout.h`에 있다.
+
+**목록.** `PolyteMaterialClusters`의 메인 view에서 줄을 N개에서 2N개로 늘리고, 줄 `N + bin`을 compute 쪽으로 쓴다. 항목은 word 둘이다(보이는 cluster의 자리, 첫 삼각형과 삼각형의 수). 수와 시작 자리를 word로 세면 지금의 시작과 넘침 계산을 그대로 쓴다. `PolyteMaterialClusterArgsCompute`는 줄이 N 이상이면 그리기 인자 대신 dispatch 인자를 적는다.
+
+**버퍼 `polytePatchSplit` 하나**에 카운터, 단계마다의 시작, 줄마다의 상태, 대기열(word 넷), 완성 patch(word 둘), 줄마다 모은 patch(word 둘)를 차례로 둔다. Vulkan의 raw 버퍼 수를 아끼기 위해서다. cluster 래스터는 pages, 보이는 목록, bin 상태, `polytePatchSplit`의 넷을, patch 래스터는 pages, 보이는 목록, `polytePatchSplit`의 셋을 묶는다.
+
+- 대기열과 완성 patch의 상한은 `65,535 × 32`(2,097,120)다. UE의 2M(2,097,152)은 그룹 수가 dispatch 한 축의 한도를 하나 넘는다.
+- 단계의 간접 인자는 버퍼 둘을 번갈아 쓴다. 한 단계가 자기 인자를 읽으면서 다음 단계의 인자를 적기 때문이다(UE `PatchSplit`). 다음 단계의 시작은 첫 thread가, 그룹의 수는 자식을 넣는 쪽이 적는다.
+
+**factor는 WPO를 더하기 전의 바탕 위치로 구한다.** UE의 cluster 셰이더는 WPO 뒤, `PatchSplit`은 WPO 전의 위치를 쓴다. 그러면 한 변을 나눠 갖는 두 삼각형이 서로 다른 셰이더에서 다른 factor를 얻을 수 있다. Rocks는 두 셰이더가 같은 함수를 쓴다. 이름 있는 차이다.
+
+**tangent를 담지 않은 cluster의 꼭짓점 하나.** 묶음은 꼭짓점을 하나씩 읽으므로 삼각형에서 tangent를 구할 수 없다. UE처럼 법선에서 바로 만든다(`GetNaniteFallbackTangent`, `NaniteAttributeDecode.ush`).
+
+**바로 그리는 작은 삼각형**은 thread 하나가 새 꼭짓점 하나를 계산해 groupshared 고리(64칸, 자리는 회차 × 32 + lane)에 적고, barrier 뒤에 나머지 둘을 읽는다. 카메라 뒤의 꼭짓점은 깊이에 큰 음수를 적어 표시한다.
+
+**pass의 차례**: `AddClusters` → 머티리얼 래스터(하드웨어, cluster compute) → `PatchSplit`(엔진 셰이더) → patch 나누기 → 머티리얼 래스터(patch compute). 그래서 `PolyteMaterialRasterHook`을 단계를 알려 주며 두 번 부른다.
+
+구현하기 전에 확인할 것: 한 pass 안의 dispatch 사이에 UAV barrier가 필요한지, `VertexInputVaryings`를 groupshared에 둘 수 있는지.
+
 ## 13.8 넘침
 
 바로 그리는 삼각형이 목록에서 빠지므로 대기열과 patch 목록에는 8보다 크게 나눌 것만 남는다. 상한은 UE처럼 200만 개씩으로 둔다.
@@ -252,7 +283,7 @@ MR1부터 MR5까지를 한 묶음으로 올려 재쿠킹을 한 번으로 줄인
 ## 13.10 시험
 
 - [ ] 표: 모든 조합의 넓이의 합, 도는 방향, 변 위의 점, 바로 그리기 표의 32개 창
-- [ ] 묶음: 삼각형이 한 번씩만 들고 꼭짓점이 32개를 넘지 않는다. 쿠킹하고 읽은 값이 같다
+- [x] 묶음: 삼각형이 한 번씩만 들고 꼭짓점이 32개를 넘지 않는다. 더 담을 수 있는데 끊긴 묶음이 없다. 틀린 수는 page를 열 때 거절한다
 - [ ] 일 나누기: 0이 섞인 수, 모두 0, 하나만 아주 큰 수에서 모든 일이 한 번씩 실행된다. d3d12와 vulkan에서 lane 번호가 그룹 안의 번호 순서와 같고 크기가 32다
 - [ ] 장면 PY: 변위, 변위+WPO, 변위+스킨, 변위+마스크, WPO를 compute를 켜고 끈 그림을 견준다. 표가 바뀌므로 화소가 모두 같지는 않다. 배경이 비치는 화소는 0이어야 한다
 - [ ] 화면을 덮는 바탕 삼각형: 세 변이 저마다 다른 면 밖이어도 그려진다
@@ -275,7 +306,7 @@ MR1부터 MR5까지를 한 묶음으로 올려 재쿠킹을 한 번으로 줄인
 | MR0 | 지금의 코드에서 13.1절을 다시 재고 factor의 분포를 센다 |
 | MR1a(끝) | 나누기 표와 도구, C++ 참조와 시험 |
 | MR1b(코드 끝) | 지금의 하드웨어 길도 표로 나눈다(PYD108). 장면에서 줄어든 삼각형과 시간은 MR0과 함께 잰다 |
-| MR1c | `WorkDistribution.rsh`, Vulkan의 wave 연산과 크기 32(코드 끝). page의 묶음과 C++ 참조, 시험(남음) |
+| MR1c | `WorkDistribution.rsh`, Vulkan의 wave 연산과 크기 32(코드 끝). page의 묶음과 C++ 참조, 시험(코드 끝, 13.4.1절) |
 | MR2 | 화면의 변위: cluster 래스터, patch 래스터, 마스크 |
 | MR3 | `PolyteTessellateSplit`: 여섯 단계, HZB, Post의 대기열 |
 | MR4 | 가상 그림자의 변위 |

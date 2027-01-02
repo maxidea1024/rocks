@@ -110,6 +110,46 @@ uint32 HighestSection(const PolyteDag& dag) noexcept {
     return highest;
 }
 
+// 삼각형 묶음이 섹션 구간을 빠짐없이 차례대로 덮고, 정점이 32개를 넘지 않고, 더 담을 수 있는데
+// 끊긴 묶음이 없는지 본다.
+void CheckBatches(const PolytePageView& view, uint32 index) {
+    const PolytePageCluster cluster = view.Cluster(index);
+    for (uint32 range = 0; range < cluster.sectionRangeCount; ++range) {
+        const PolyteSectionRange section = view.SectionRange(index, range);
+        const uint32 end = section.firstTriangle + section.triangleCount;
+        uint32 next = section.firstTriangle;
+        const uint32 count = view.BatchCount(index, range);
+        for (uint32 number = 0; number < count; ++number) {
+            const PolyteTriangleBatch batch = view.Batch(index, range, number);
+            REQUIRE(batch.firstTriangle == next && batch.triangleCount != 0);
+            REQUIRE(batch.triangleCount <= layout::PolyteBatchMaxTriangles);
+            next += batch.triangleCount;
+            REQUIRE(next <= end);
+            bool used[layout::PolyteLayoutMaxVertices] = {};
+            uint32 distinct = 0;
+            const auto add = [&](uint32 triangle) noexcept {
+                uint32 vertices[3] = {};
+                view.Triangle(cluster, triangle, vertices);
+                for (const uint32 vertex : vertices) {
+                    distinct += used[vertex] ? 0 : 1;
+                    used[vertex] = true;
+                }
+            };
+            for (uint32 step = 0; step < batch.triangleCount; ++step) {
+                add(batch.firstTriangle + step);
+            }
+
+            CHECK(distinct <= layout::PolyteBatchMaxVertices);
+            if (next < end && batch.triangleCount < layout::PolyteBatchMaxTriangles) {
+                add(next);
+                CHECK(distinct > layout::PolyteBatchMaxVertices);
+            }
+        }
+
+        CHECK(next == end);
+    }
+}
+
 // 모든 page를 풀어 원본과 삼각형 단위로 견준다. 묶음, 단계, 섹션, 정점 값이 모두 같아야 한다.
 void CheckRoundTrip(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator& allocator) {
     Array<uint64> source(allocator);
@@ -139,6 +179,7 @@ void CheckRoundTrip(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocat
         clusters += page.clusterCount;
         for (uint32 index = 0; index < page.clusterCount; ++index) {
             const PolytePageCluster cluster = view.Cluster(index);
+            CheckBatches(view, index);
             for (uint32 range = 0; range < cluster.sectionRangeCount; ++range) {
                 const PolyteSectionRange section = view.SectionRange(index, range);
                 for (uint32 step = 0; step < section.triangleCount; ++step) {
@@ -702,6 +743,55 @@ TEST(PolyteEncode_UsesTheSectionTable) {
     // 섹션 수가 모자라면 거절한다.
     auto refused = PolytePageView::Open(encoded.PageWords(encoded.pages[0]), 900 + 500 * 5);
     CHECK(!refused && refused.Error() == ErrorCode::CorruptData);
+}
+
+// 삼각형 묶음은 섹션 구간의 수만 보고 머리나 표에 적는다. 섹션 번호가 커서 섹션 표를 쓰는
+// cluster도 구간이 적으면 머리에 적는다.
+TEST(PolyteEncode_StoresTriangleBatches) {
+    SystemAllocator allocator;
+    for (uint32 shape = 0; shape < 3; ++shape) {
+        TestMesh mesh(allocator);
+        if (shape == 2) {
+            MakeSectionBox(mesh, 2);
+        } else {
+            MakeCards(mesh, 64);
+            REQUIRE(mesh.sections.TryResize(mesh.indices.Size() / 3));
+            for (uint16& section : mesh.sections) {
+                section = shape == 0 ? uint16{0} : uint16{2000};
+            }
+        }
+
+        PolyteDag dag(allocator);
+        REQUIRE(BuildPolyteDag(mesh.Input(), dag));
+        PolyteEncodedMesh encoded(allocator);
+        REQUIRE(EncodePolyteDag(dag, PolyteEncodeSettings{}, encoded));
+        CheckRoundTrip(dag, encoded, allocator);
+        const PolyteEncodedPage& page = encoded.pages[0];
+        Array<uint32> words(allocator);
+        REQUIRE(words.TryAppend(encoded.PageWords(page)));
+        auto opened = PolytePageView::Open(words.View(), 2001);
+        REQUIRE(opened);
+        const uint32 ranges = opened.Value().Cluster(0).sectionRangeCount;
+        const uint32 header = layout::PolytePageHeaderWords;
+        const bool table =
+            (words[header + layout::PolyteClusterSectionWord] & layout::PolyteSectionTable) != 0;
+        CHECK(ranges == (shape == 2 ? 6u : 1u) && table == (shape != 0));
+        // 카드는 정점 넷에 삼각형 둘이라 묶음 하나에 여덟 장이 든다.
+        CHECK(shape == 2 || opened.Value().Batch(0, 0, 0).triangleCount == 16);
+
+        // 첫 묶음의 삼각형 수를 하나 바꾸면 구간을 다 덮지 못하거나 넘친다.
+        const uint32 place = shape == 2 ? words[header + layout::PolyteClusterBatchWord]
+                                        : header + layout::PolyteClusterBatchWord;
+        const uint32 bit =
+            math::Max(ranges, layout::PolyteInlineSections) * layout::PolyteBatchCountBits;
+        words[place + bit / 32] ^= 1u << (bit % 32);
+        CHECK(!PolytePageView::Open(words.View(), 2001));
+        words[place + bit / 32] ^= 1u << (bit % 32);
+        CHECK(PolytePageView::Open(words.View(), 2001));
+        // 묶음이 없는 구간도 거절한다.
+        words[place] &= ~((1u << layout::PolyteBatchCountBits) - 1u);
+        CHECK(!PolytePageView::Open(words.View(), 2001));
+    }
 }
 
 TEST(PolyteEncode_KeepsMoreRootPages) {

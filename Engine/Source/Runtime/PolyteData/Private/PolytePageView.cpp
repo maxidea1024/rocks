@@ -204,6 +204,40 @@ PolyteSectionRange PolytePageView::SectionRange(uint32 cluster, uint32 range) co
     return result;
 }
 
+uint32 PolytePageView::BatchPlace(uint32 cluster, uint32 rangeCount) const noexcept {
+    return rangeCount > PolyteInlineSections
+               ? Header(cluster, PolyteClusterBatchWord) & PolyteOffsetMask
+               : PolytePageHeaderWords + cluster * PolyteClusterWords + PolyteClusterBatchWord;
+}
+
+uint32 PolytePageView::BatchCount(uint32 cluster, uint32 range) const noexcept {
+    if ((Header(cluster, PolyteClusterVertexWord) & PolyteVoxels) != 0) {
+        return 0;
+    }
+
+    return Bits(BatchPlace(cluster, Cluster(cluster).sectionRangeCount),
+                uint64{range} * PolyteBatchCountBits, PolyteBatchCountBits);
+}
+
+PolyteTriangleBatch PolytePageView::Batch(uint32 cluster, uint32 range,
+                                          uint32 batch) const noexcept {
+    const uint32 rangeCount = Cluster(cluster).sectionRangeCount;
+    const uint32 place = BatchPlace(cluster, rangeCount);
+    uint64 bit = uint64{math::Max(rangeCount, PolyteInlineSections)} * PolyteBatchCountBits;
+    for (uint32 before = 0; before < range; ++before) {
+        bit += uint64{BatchCount(cluster, before)} * PolyteBatchTriangleBits;
+    }
+
+    PolyteTriangleBatch result;
+    result.firstTriangle = SectionRange(cluster, range).firstTriangle;
+    for (uint32 index = 0; index <= batch; ++index, bit += PolyteBatchTriangleBits) {
+        result.firstTriangle += result.triangleCount;
+        result.triangleCount = Bits(place, bit, PolyteBatchTriangleBits) + 1;
+    }
+
+    return result;
+}
+
 void PolytePageView::Triangle(const PolytePageCluster& cluster, uint32 triangle,
                               uint32 (&vertices)[3]) const noexcept {
     const uint32 code =
@@ -409,6 +443,64 @@ bool PolytePageView::CheckTriangles(const PolytePageCluster& cluster) const noex
     return true;
 }
 
+bool PolytePageView::CheckBatches(uint32 index, const PolytePageCluster& cluster) const noexcept {
+    const bool table = cluster.sectionRangeCount > PolyteInlineSections;
+    const uint32 place = BatchPlace(index, cluster.sectionRangeCount);
+    uint64 bit =
+        uint64{math::Max(cluster.sectionRangeCount, PolyteInlineSections)} * PolyteBatchCountBits;
+    if (!Holds(place, bit)) {
+        return false;
+    }
+
+    uint32 batches = 0;
+    for (uint32 range = 0; range < cluster.sectionRangeCount; ++range) {
+        batches += Bits(place, uint64{range} * PolyteBatchCountBits, PolyteBatchCountBits);
+    }
+
+    const uint64 bits = bit + uint64{batches} * PolyteBatchTriangleBits;
+    if (table ? !Holds(place, bits) : bits > PolyteClusterBatchWords * 32) {
+        return false;
+    }
+
+    uint32 next = 0;
+    for (uint32 range = 0; range < cluster.sectionRangeCount; ++range) {
+        const PolyteSectionRange section = SectionRange(index, range);
+        const uint32 end = section.firstTriangle + section.triangleCount;
+        const uint32 count =
+            Bits(place, uint64{range} * PolyteBatchCountBits, PolyteBatchCountBits);
+        for (uint32 number = 0; number < count; ++number, bit += PolyteBatchTriangleBits) {
+            const uint32 last = next + Bits(place, bit, PolyteBatchTriangleBits) + 1;
+            if (last > end) {
+                return false;
+            }
+
+            uint64 used[PolyteLayoutMaxVertices / 64] = {};
+            for (; next < last; ++next) {
+                uint32 vertices[3] = {};
+                Triangle(cluster, next, vertices);
+                for (uint32 corner = 0; corner < 3; ++corner) {
+                    used[vertices[corner] / 64] |= uint64{1} << (vertices[corner] % 64);
+                }
+            }
+
+            uint32 distinct = 0;
+            for (const uint64 word : used) {
+                distinct += static_cast<uint32>(platform::PlatformMath::PopCount64(word));
+            }
+
+            if (distinct > PolyteBatchMaxVertices) {
+                return false;
+            }
+        }
+
+        if (next != end) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool PolytePageView::CheckBricks(const PolytePageCluster& cluster) const noexcept {
     using namespace polyte_page_view;
 
@@ -534,7 +626,8 @@ bool PolytePageView::CheckCluster(uint32 index, uint32 sectionCount) const noexc
         covered += found.triangleCount;
     }
 
-    return covered == (voxels ? cluster.brickCount : cluster.triangleCount);
+    return voxels ? covered == cluster.brickCount
+                  : covered == cluster.triangleCount && CheckBatches(index, cluster);
 }
 
 } // namespace rocks

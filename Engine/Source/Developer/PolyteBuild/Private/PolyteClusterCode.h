@@ -50,13 +50,16 @@ struct ClusterCode {
     uint32 sectionRanges = 0;
     // 섹션 구간을 머리에 적지 못해 표를 쓴다.
     bool sectionTable = false;
+    // 삼각형 묶음을 머리에 적지 못해 쓰는 표의 크기(word)다. 0이면 머리에 적는다.
+    uint32 batchWords = 0;
     // 정점(voxel cluster는 brick)마다의 영향 수(0이면 스킨 자료가 없다)와 본 번호·가중치의 bit
     // 수다.
     uint32 influences = 0;
     uint32 boneIndexBits = 0;
     uint32 boneWeightBits = 0;
     BoneSet bones;
-    // UV 범위와 섹션 표, 삼각형, 위치(voxel cluster는 brick), 속성, 스킨 자료의 크기(word)다.
+    // UV 범위와 섹션 표와 묶음 표, 삼각형, 위치(voxel cluster는 brick), 속성, 스킨 자료의
+    // 크기(word)다.
     uint32 infoWords = 0;
     uint32 triangleWords = 0;
     uint32 positionWords = 0;

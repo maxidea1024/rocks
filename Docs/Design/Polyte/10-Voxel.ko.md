@@ -128,7 +128,7 @@ cluster의 상자와 경계 구(`sphere`)는 채운 voxel 상자의 모서리로
 
 ### 10.4.1 cluster 머리
 
-24 word 그대로다. 달라지는 것만 적는다.
+삼각형 cluster와 같은 배치다. 달라지는 것만 적는다.
 
 | 자리 | voxel cluster에서 |
 |---|---|
@@ -142,6 +142,7 @@ cluster의 상자와 경계 구(`sphere`)는 채운 voxel 상자의 모서리로
 | word 4–6 | brick 칸의 최솟값(int, voxel 단위) |
 | word 7의 위치 bit 수와 정밀도 | 0 |
 | word 10, 11의 구간 | brick 번호와 brick 수 |
+| word 24–27의 삼각형 묶음 | 0. voxel에는 묶음이 없다 |
 
 ### 10.4.2 brick 자료
 
