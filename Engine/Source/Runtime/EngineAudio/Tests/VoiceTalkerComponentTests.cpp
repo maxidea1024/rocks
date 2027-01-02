@@ -238,9 +238,11 @@ TEST(EngineVoiceTalker_PlacesOnlyWhileEnabled) {
     CHECK(math::IsNearlyEqual(rig.Speak(Friend, 100, 12, 2), FrontLevel, Tolerance));
     (void)rig.Frames(130);
 
-    // 꺼진 채 정하고 파괴해도 남는 것이 없다.
+    // 끄면 자리를 내린다. 꺼진 채 정하고 파괴해도 남는 것이 없다.
     scene.SetEnabled(character, false);
     (void)rig.Frame();
+    CHECK(math::IsNearlyEqual(rig.Speak(Friend, 200, 12, 3), FlatLevel, Tolerance));
+    (void)rig.Frames(130);
     scene.SetTalker(character, Stranger);
     CHECK(scene.world->DestroyActor(character.actor));
     (void)rig.Frames(2);
@@ -392,6 +394,29 @@ TEST(EngineVoiceTalker_SilentSettingHidesUnplacedVoices) {
     (void)rig.Frames(130);
     (void)scene.Spawn(Near, Friend);
     CHECK(math::IsNearlyEqual(rig.Speak(Friend, 100, 12, 2), FrontLevel, Tolerance));
+    // 자리를 빌릴 AudioComponent가 없는 캐릭터도 자리가 없는 사람이다.
+    (void)rig.Frames(130);
+    (void)scene.Spawn(Near, Stranger, false);
+    CHECK(rig.Speak(Stranger, 0, 12, 1) == 0.0f);
+}
+
+// 끝 알림을 받은 쪽이 컴포넌트를 끄면 새 대상의 자리를 올리지 않는다.
+TEST(EngineVoiceTalker_ListenerMayDisableTheComponent) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    Scene scene(rig);
+    REQUIRE(scene.world != nullptr);
+    const Character character = scene.Spawn(Near, Friend);
+    CHECK(scene.world->With<VoiceTalkerComponent>(
+        character.voice, [&](VoiceTalkerComponent& voice) noexcept {
+            CHECK(voice.talkingEnded.TryAddLambda(
+                [&]() noexcept { scene.SetEnabled(character, false); }));
+        }));
+    CHECK(rig.Submit(Friend, 0, 1));
+    (void)rig.Frames(2);
+    scene.SetTalker(character, Stranger);
+    (void)rig.Frames(2);
+    CHECK(math::IsNearlyEqual(rig.Speak(Stranger, 0, 12, 1), FlatLevel, Tolerance));
 }
 
 TEST(EngineVoiceTalker_TagPicksTheAudioComponent) {
@@ -529,11 +554,24 @@ TEST(EngineVoiceTalker_UnheardTalkersDoNotUseTheDecodingLimit) {
     REQUIRE(rig.ready);
     Scene scene(rig);
     REQUIRE(scene.world != nullptr);
-    (void)scene.Spawn(Near, Friend);
+    const Character character = scene.Spawn(Near, Friend);
     float peak = 0.0f;
     for (uint16 frame = 0; frame < 12; ++frame) {
         CHECK(rig.Submit(Stranger, frame, 1));
         CHECK(rig.Submit(Friend, frame, 1));
+        peak = math::Max(peak, rig.Frames(2));
+    }
+
+    CHECK(math::IsNearlyEqual(peak, FrontLevel, Tolerance));
+    // 말하는 중에 자리를 잃은 사람도 푸는 자리를 내놓는다.
+    CHECK(scene.world->DestroyActor(character.actor));
+    (void)rig.Frames(2);
+    (void)rig.Submit(Friend, 12, 1);
+    (void)scene.Spawn(Near, Stranger);
+    peak = 0.0f;
+    for (uint16 frame = 13; frame < 25; ++frame) {
+        CHECK(rig.Submit(Friend, frame, 1));
+        CHECK(rig.Submit(Stranger, frame, 1));
         peak = math::Max(peak, rig.Frames(2));
     }
 
