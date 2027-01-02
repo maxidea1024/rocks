@@ -165,8 +165,7 @@ bool PolyteOffsetStops(uint row, uint view, HzbObject object, HzbCamera camera) 
 
 // 섹션의 변위가 사라지는 깊이다(PolyteSectionFlatDepthWord). 제자리에 있는 섹션은 늘 평평하므로 0보다 조금 크다. 평평하게 그릴
 // 수 없으면 0이다. offsetStops는 PolyteOffsetStops다.
-float PolyteSectionFlatDepth(uint start, uint section, bool isShadow, bool offsetStops) {
-    const uint state = polyteSections[start - 1u + section];
+float PolyteSectionFlatDepth(uint start, uint section, uint state, bool isShadow, bool offsetStops) {
     float depth = (state & PolyteSectionOffsets) == 0u || offsetStops ? 1.0e-20 : 0.0;
     if ((state & PolyteSectionDisplaced) != 0u) {
         depth = asfloat(
@@ -177,10 +176,17 @@ float PolyteSectionFlatDepth(uint start, uint section, bool isShadow, bool offse
     return depth;
 }
 
-// cluster의 모든 섹션이 제자리에 있는가다: 변위가 사라진 거리에 있고(9.4.2절) WPO가 꺼져 있다(5.7.4절). 변위의 거리는 나누는
+struct PolyteStillness {
+    // 변위와 거리로 꺼지는 WPO가 모두 사라졌다. 그것만으로 머티리얼 래스터에 간 섹션을 고정 기능이 그린다.
+    bool flat;
+    // 모든 섹션의 정점이 제자리에 있어 cluster의 상자를 믿어도 된다.
+    bool standsStill;
+};
+
+// cluster의 모든 섹션에서 변위가 사라진 거리에 있고(9.4.2절) WPO가 꺼져 있는가를 본다(5.7.4절). 변위의 거리는 나누는
 // 셰이더(PolyteTessellate.rsf)가 factor 1과 변위 0을 얻는 조건보다 좁다. box는 이번 pose의 상자다.
-bool IsPolyteClusterFlat(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera, PolyteCullBend bend,
-                         PolyteSkinnedBox box, float largestAxis) {
+PolyteStillness FindPolyteStillness(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera,
+                                    PolyteCullBend bend, PolyteSkinnedBox box, float largestAxis) {
     const uint row = item.row & PolyteRowMask;
     const uint base = row * GpuSceneInstanceFloat4Count;
     const uint start = (uint)polyteScene[base + GpuSceneWorldOffsetFloat4].w;
@@ -190,7 +196,9 @@ bool IsPolyteClusterFlat(PolyteItem item, PolyteView view, HzbObject object, Hzb
         offsetStops = PolyteOffsetStops(row, item.view, object, camera);
     }
 
-    bool flat = false;
+    PolyteStillness result;
+    result.flat = false;
+    result.standsStill = false;
     // 여유가 없는 행은 변위가 없다(9.5절). 최대 변위를 정하지 않은 WPO도 여유가 없으므로 따로 본다.
     [branch] if (findsFlat && (offsetStops || polyteScene[base + GpuSceneBoundsPadFloat4].x > 0.0)) {
         float3 center = box.center;
@@ -214,16 +222,24 @@ bool IsPolyteClusterFlat(PolyteItem item, PolyteView view, HzbObject object, Hzb
         // 반올림으로 나누는 쪽과 답이 갈리지 않을 만큼 더 멀어야 한다.
         const float reach = nearest * (1.0 - 1.0 / 1024.0);
         // voxel은 밀지 않으므로 지금의 길로 그린다(10.6.4절).
-        flat = cluster.brickCount == 0u;
+        bool flat = cluster.brickCount == 0u;
+        bool standsStill = flat;
         const uint ranges = flat ? PolyteSectionRangeCount(cluster) : 0u;
         [loop] for (uint range = 0u; range < ranges && flat; ++range) {
-            const float depth = PolyteSectionFlatDepth(start, LoadPolyteRangeSection(polytePages, cluster, range),
-                                                       isShadow, offsetStops);
+            const uint section = LoadPolyteRangeSection(polytePages, cluster, range);
+            const uint state = polyteSections[start - 1u + section];
+            const float depth = PolyteSectionFlatDepth(start, section, state, isShadow, offsetStops);
             flat = depth > 0.0 && reach > depth * pixels * largestAxis;
+            // 두 bit가 없이 머티리얼이 깊이를 정하는 섹션은 늘 평가하는 WPO나 마스크와 함께 쓰는 WPO로 아직 움직일 수 있다.
+            standsStill = standsStill && ((state & PolyteSectionMaterialRaster) == 0u ||
+                                          (state & (PolyteSectionOffsets | PolyteSectionDisplaced)) != 0u);
         }
+
+        result.flat = flat;
+        result.standsStill = flat && standsStill;
     }
 
-    return flat;
+    return result;
 }
 
 [numthreads(64, 1, 1)]
@@ -262,9 +278,10 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
         if (projected > threshold || leaf) {
             const PolyteSkinnedBox posed =
                 PolyteClusterBox(row, attachment, page, header, asfloat(center.xyz), extent);
-            const bool flat = IsPolyteClusterFlat(item, view, object, camera, bend, posed, largestAxis);
-            const PolyteBoxTest box =
-                TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent, flat);
+            const PolyteStillness stillness =
+                FindPolyteStillness(item, view, object, camera, bend, posed, largestAxis);
+            const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent,
+                                                    stillness.standsStill);
 #if POLYTE_VIRTUAL_SHADOWS
             // 가려진 것은 그리지 않으므로 다시 그릴 까닭도 없다. 보류한 것은 Post가 적는다.
             if (leaf && projected <= threshold && !box.occluded) {
@@ -279,7 +296,7 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
 
             if (box.visible && !box.occluded) {
                 const uint2 counts = polytePages.Load2(header + PolyteClusterVertexWord * 4u);
-                item.row |= flat ? PolyteDrawsFlat : 0u;
+                item.row |= stillness.flat ? PolyteDrawsFlat : 0u;
                 // 붙임이나 뼈나 곡선이 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
                 const float edge = largestAxis * bend.maxStretch *
                                    (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) * view.hardwareScale;

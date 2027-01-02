@@ -595,7 +595,11 @@ render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, uint32 phase,
     if (run.offsets != PolyteSceneOffsets::None) {
         // WPO가 시간에 비례하므로 구가 눈에 띄게 옮겨진다. 잘못 고른 cluster는 제자리에 남는다.
         constexpr float OffsetTime = 2.0f;
-        view.time += OffsetTime;
+        constexpr float AlwaysTime = 5.0f;
+        constexpr double AlwaysCameraSide = 280.0;
+        const bool always = run.offsets == PolyteSceneOffsets::Always;
+        view.time += always ? AlwaysTime : OffsetTime;
+        view.cameraLocation.y += always ? AlwaysCameraSide : 0.0;
     }
 
     view.realTime = view.time;
@@ -1332,6 +1336,7 @@ double PolyteSceneOffsetDistance(PolyteSceneOffsets offsets, uint32 object) noex
     case PolyteSceneOffsets::Mixed:
         return object == 0 ? Stops : Keeps;
     case PolyteSceneOffsets::Stopped:
+    case PolyteSceneOffsets::Always:
         return object == 0 ? Stops : 0.0;
     case PolyteSceneOffsets::None:
     case PolyteSceneOffsets::Moving:
@@ -1342,7 +1347,8 @@ double PolyteSceneOffsetDistance(PolyteSceneOffsets offsets, uint32 object) noex
 }
 
 bool PolyteSceneEvaluatesOffset(PolyteSceneOffsets offsets, uint32 object) noexcept {
-    return offsets != PolyteSceneOffsets::Stopped || object != 1;
+    return (offsets != PolyteSceneOffsets::Stopped && offsets != PolyteSceneOffsets::Always) ||
+           object != 1;
 }
 
 void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneImages& mixed,
