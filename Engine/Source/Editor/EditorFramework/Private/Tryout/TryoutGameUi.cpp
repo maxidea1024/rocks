@@ -3,7 +3,9 @@
 #include "../Rendering/ShellSceneConnection.h"
 #include "TryoutPlayerView.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <EditorFramework/Shell/TryoutViewports.h>
 #include <Engine/Engine.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
@@ -191,46 +193,63 @@ Result<void> TryoutGameUi::FitTexture(uint32 width, uint32 height) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> TryoutGameUi::FollowWorld(World* world) noexcept {
+    const ContextId context = world != nullptr ? world->Access().context : ContextId{};
+    if (world == world_ && context == worldContext_) {
+        return Result<void>::Success();
+    }
+
+    // 앞 World는 끝나며 스스로 떨어졌다. 달지 못했으면 다음 그리기에서 다시 단다.
+    auto* widgets = world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
+    if (widgets != nullptr) {
+        if (auto attached = widgets->AttachViewport(*viewport_); !attached) {
+            return attached;
+        }
+    }
+
+    world_ = world;
+    worldContext_ = context;
+    return Result<void>::Success();
+}
+
+Result<void> TryoutGameUi::SetPlayerView(ui::WorldWidgetSubsystem& widgets,
+                                         const PlayerCamera* camera, IntVec2 size) noexcept {
+    if (camera == nullptr) {
+        widgets.ClearPlayerView(0);
+        return Result<void>::Success();
+    }
+
+    const Result<PlayerSceneView> scene = MakeTryoutPlayerView(*camera, size);
+    ui::WorldWidgetPlayerView view;
+    if (scene) {
+        static_cast<PlayerSceneView&>(view) = scene.Value();
+    }
+
+    Result<void> set =
+        scene ? widgets.SetPlayerView(0, view) : Result<void>::Failure(scene.Error());
+    if (!set) {
+        widgets.ClearPlayerView(0);
+    }
+
+    return set;
+}
+
 Result<void> TryoutGameUi::PlaceWorldContent(World* world, const PlayerCamera* camera,
                                              IntVec2 size) noexcept {
     auto* widgets = world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
-    const ContextId context = world != nullptr ? world->Access().context : ContextId{};
     Result<void> first = Result<void>::Success();
     const auto note = [&first](const Result<void>& done) noexcept {
         if (first && !done) {
             first = Result<void>::Failure(done.Error());
         }
     };
-    if (world != world_ || !(context == worldContext_)) {
-        // 앞 World는 끝나며 스스로 떨어졌다. 달지 못했으면 다음 그리기에서 다시 단다.
-        const Result<void> attached =
-            widgets != nullptr ? widgets->AttachViewport(*viewport_) : Result<void>::Success();
-        note(attached);
-        if (attached) {
-            world_ = world;
-            worldContext_ = context;
-        }
-    }
-
+    note(FollowWorld(world));
     bool placed = false;
-    if (widgets != nullptr && camera != nullptr) {
-        const Result<PlayerSceneView> scene = MakeTryoutPlayerView(*camera, size);
-        ui::WorldWidgetPlayerView view;
-        if (scene) {
-            static_cast<PlayerSceneView&>(view) = scene.Value();
-        }
-
-        const Result<void> set =
-            scene ? widgets->SetPlayerView(0, view) : Result<void>::Failure(scene.Error());
-        placed = set.IsOk();
-        note(set);
-    }
-
     if (widgets != nullptr) {
-        if (!placed) {
-            widgets->ClearPlayerView(0);
-        }
-
+        widgets->ClearObserverView();
+        const Result<void> set = SetPlayerView(*widgets, camera, size);
+        placed = camera != nullptr && set.IsOk();
+        note(set);
         const Result<uint32> shown = widgets->PlaceScreenWidgets();
         note(shown ? Result<void>::Success() : Result<void>::Failure(shown.Error()));
     }
@@ -297,6 +316,42 @@ Result<void> TryoutGameUi::Record(GameInstanceClient& client, const PlayerCamera
     drawn_ = true;
     const ErrorCode error = content ? surfaces.Error() : content.Error();
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
+Result<void> TryoutGameUi::RecordEjected(GameInstanceClient& client, const PlayerCamera* camera,
+                                         IntVec2 size, const TryoutEjectedView& ejected,
+                                         ui::UiDrawBuffer& buffer) noexcept {
+    if (viewport_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    World* world = nullptr;
+    (void)client.WithInstance(
+        [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
+    SyncFont(world);
+    Result<void> followed = FollowWorld(world);
+    auto* widgets = world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
+    if (widgets == nullptr) {
+        return followed;
+    }
+
+    // 게임은 계속 돌며 플레이어의 시점으로 위젯을 가리킨다. 편집 카메라는 무엇이 보이는지에만 쓴다.
+    const Result<void> player =
+        size.x > 0 && size.y > 0 ? SetPlayerView(*widgets, camera, size) : Result<void>::Success();
+    ui::WorldWidgetPlayerView view;
+    view.viewProjection = ejected.viewProjection;
+    view.origin = ejected.location;
+    view.rectSize = Vec2(static_cast<float>(ejected.size.x), static_cast<float>(ejected.size.y));
+    const Result<void> observed = widgets->SetObserverView(view);
+    const Result<void> surfaces = DrawWorldWidgets(world, buffer);
+    for (const ErrorCode error :
+         {followed.Error(), player.Error(), observed.Error(), surfaces.Error()}) {
+        if (error != ErrorCode::None) {
+            return Result<void>::Failure(error);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor

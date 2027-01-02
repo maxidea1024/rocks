@@ -411,8 +411,8 @@ Result<void> TryoutPlayer::RunInSession(const Delegate<void(Engine&)>& run) noex
 
 void TryoutPlayer::DrawUi(ui::UiWindow& window, ui::UiDrawBuffer& buffer,
                           uint64 fontRevision) noexcept {
-    if (!screen_ || !session_ || screen_->View() == nullptr ||
-        ui::Application::Find(*screen_->View()) != &window.App()) {
+    const ui::Element* const scene = screen_ && session_ ? screen_->SceneElement() : nullptr;
+    if (scene == nullptr || ui::Application::Find(*scene) != &window.App()) {
         return;
     }
 

@@ -118,6 +118,7 @@ void WorldWidgetSubsystem::Deinitialize(World&) noexcept {
     entries_.Clear();
     designs_.Reset();
     views_.Clear();
+    observerView_.Reset();
     screenDrawer_ = nullptr;
     renderer_ = nullptr;
     laneRenderer_ = nullptr;
@@ -188,6 +189,19 @@ void WorldWidgetSubsystem::ClearPlayerView(uint32 playerId) noexcept {
             return;
         }
     }
+}
+
+Result<void> WorldWidgetSubsystem::SetObserverView(const WorldWidgetPlayerView& view) noexcept {
+    if (!view.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    observerView_ = view;
+    return Result<void>::Success();
+}
+
+void WorldWidgetSubsystem::ClearObserverView() noexcept {
+    observerView_.Reset();
 }
 
 const WorldWidgetPlayerView* WorldWidgetSubsystem::PlayerView(uint32 playerId) const noexcept {
@@ -887,7 +901,7 @@ bool WorldWidgetSubsystem::IsOnAnyScreen(const WorldWidgetComponent& component) 
         }
     }
 
-    return false;
+    return observerView_.HasValue() && observerView_->MightSee(component.Bounds());
 }
 
 bool WorldWidgetSubsystem::ShouldDraw(Entry& entry,

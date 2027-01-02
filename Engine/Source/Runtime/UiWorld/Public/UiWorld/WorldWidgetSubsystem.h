@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <UiWorld/ViewportWorldInput.h>
@@ -76,6 +77,12 @@ public:
     Result<void> SetPlayerView(uint32 playerId, const WorldWidgetPlayerView& view) noexcept;
     // 그 플레이어의 시점을 지운다. 그 플레이어의 화면 공간 위젯은 다음 PlaceScreenWidgets에 빠진다.
     void ClearPlayerView(uint32 playerId) noexcept;
+    // 플레이어가 아닌 카메라가 장면을 볼 때 그 시점이다(에디터가 조종을 놓은 화면). 월드 공간
+    // 위젯이 화면에 보이는지를 이 시점으로도 판단해 다시 그린다. 화면에 놓는 위젯과 상호작용은
+    // 플레이어의 시점만 쓴다. ClearObserverView까지 남는다. 오류: SetPlayerView의 InvalidArgument와
+    // 같다.
+    Result<void> SetObserverView(const WorldWidgetPlayerView& view) noexcept;
+    void ClearObserverView() noexcept;
     // 정해 둔 시점이다. 없으면 null이고, 다음 SetPlayerView·ClearPlayerView까지 유효하다.
     const WorldWidgetPlayerView* PlayerView(uint32 playerId) const noexcept;
 
@@ -257,6 +264,8 @@ private:
     UniquePtr<Designs> designs_;
     Array<UniquePtr<Entry>> entries_;
     Array<PlayerSlot> views_;
+    // 플레이어가 아닌 카메라의 시점이다.
+    Optional<WorldWidgetPlayerView> observerView_;
     PlayerScreenDrawer* screenDrawer_ = nullptr;
     GameViewportUi* viewport_ = nullptr;
     Array<PointerSlot> pointers_;

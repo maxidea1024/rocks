@@ -226,6 +226,15 @@ Result<void> TryoutGameScreen::EjectAt(const Optional<TryoutViewPoint>& point) n
     return args_.viewports->Eject(point);
 }
 
+const ui::Element* TryoutGameScreen::SceneElement() const noexcept {
+    if (!IsEjected()) {
+        return view_.Get();
+    }
+
+    const auto ejected = args_.viewports->EjectedView();
+    return ejected.HasValue() ? ejected->element : nullptr;
+}
+
 Optional<TryoutViewPoint> TryoutGameScreen::EjectedViewPoint() const noexcept {
     return IsEjected() ? args_.viewports->EjectedViewPoint() : Optional<TryoutViewPoint>();
 }
@@ -281,8 +290,17 @@ void TryoutGameScreen::DrawUi(GameInstanceClient& client, ui::UiDrawBuffer& buff
         return;
     }
 
-    const Result<void> drawn = ui_.Record(client, Camera(), view_->PixelSize(), buffer);
-    view_->SetGameUi(ui_.Texture());
+    Result<void> drawn = Result<void>::Success();
+    if (IsEjected()) {
+        // 놓은 화면은 게임 UI를 보이지 않는다. 장면에 든 월드 위젯만 이어 그린다.
+        if (const auto ejected = args_.viewports->EjectedView(); ejected.HasValue()) {
+            drawn = ui_.RecordEjected(client, Camera(), view_->PixelSize(), *ejected, buffer);
+        }
+    } else {
+        drawn = ui_.Record(client, Camera(), view_->PixelSize(), buffer);
+        view_->SetGameUi(ui_.Texture());
+    }
+
     const ErrorCode error = drawn ? ErrorCode::None : drawn.Error();
     if (error == reportedUiError_) {
         return;

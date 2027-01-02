@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
@@ -25,6 +27,17 @@ namespace rocks::editor {
 struct TryoutViewPoint {
     Vec3d location{};
     Rotator<double> rotation{};
+};
+
+// 조종을 놓은 편집 화면이 게임 World를 보는 시점이다.
+struct TryoutEjectedView {
+    // 장면을 보이는 요소다. 이 요소가 든 창의 배치 뒤에 월드 위젯을 그린다.
+    const ui::Element* element = nullptr;
+    // 월드 점(행 벡터)을 clip 자리로 옮긴다. 깊이는 담지 않아도 된다.
+    Mat4d viewProjection = Mat4d::Identity();
+    Vec3d location{};
+    // 물리 픽셀 크기다.
+    IntVec2 size{};
 };
 
 // Tryout 게임 화면을 보일 수 있는 자리다(Docs/Design/RocksStrata 53.2절 STD380 — UE
@@ -56,6 +69,12 @@ public:
     // 편집 화면의 카메라가 지금 보는 자리다(직교 보기면 회전은 0이다). 조종을 놓은 동안, 그리고
     // Simulate가 화면을 놓기 전에 부른다.
     virtual TryoutViewPoint EjectedViewPoint() const noexcept {
+        return {};
+    }
+
+    // 조종을 놓은 편집 화면의 시점이다. 놓은 동안 그 창을 그릴 때마다 부른다. 아직 크기가 없는 등
+    // 시점을 만들 수 없으면 비운다. 비어 있는 동안 게임의 월드 위젯 그림은 바뀌지 않는다.
+    virtual Optional<TryoutEjectedView> EjectedView() const noexcept {
         return {};
     }
 
@@ -130,6 +149,10 @@ public:
     // 조종을 놓은 화면이 지금 보는 자리다. 화면을 보이던 자리가 닫혔고 이을 자리가 없으면 그 자리가
     // 마지막에 보던 곳이다(54.5절 8). 놓지 않았으면 비어 있다.
     Optional<TryoutViewPoint> EjectedViewPoint() const noexcept;
+
+    // 조종을 놓은 화면의 시점이다(TryoutViewportSlot::EjectedView). 놓지 않았거나 보이는 자리가
+    // 없으면 비어 있다.
+    Optional<TryoutEjectedView> EjectedView() const noexcept;
 
     // 처음부터 놓은 화면으로 시작하면 보게 될 자리다(54.6절 Simulate — 지금 자리의 편집 카메라).
     // 자리가 없으면 비어 있다.

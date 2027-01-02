@@ -41,6 +41,7 @@
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportGrid.h>
+#include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportSnapCommands.h>
 #include <EditorViewport/EditorViewportViewCommands.h>
 #include <EditorViewport/EditorViewportWorldView.h>
@@ -656,6 +657,20 @@ TryoutViewPoint LevelViewportPanel::EjectedViewPoint() const noexcept {
     }
 
     return point;
+}
+
+Optional<TryoutEjectedView> LevelViewportPanel::EjectedView() const noexcept {
+    const EditorViewportCamera& camera = viewport_->Navigation().Camera();
+    const IntVec2 size = viewport_->PixelSize();
+    const auto projection = EditorViewportProjection::Make(camera, size);
+    if (!projection) {
+        return {};
+    }
+
+    return TryoutEjectedView{.element = viewport_.Get(),
+                             .viewProjection = projection->ViewProjection(),
+                             .location = projection->ViewLocation(),
+                             .size = size};
 }
 
 void LevelViewportPanel::RestoreEditView() noexcept {
