@@ -65,6 +65,9 @@ struct PortSystem {
     float conditionValue = 0.0f;
     int32 scriptSpawns = LoadArraySpawnCount;
     bool overrideSpawnGroup = false;
+    bool onlySpawnOnceOnSubticks = true;
+    // 0보다 크면 시스템 고정 틱 간격(초)이다.
+    float fixedTick = 0.0f;
 };
 
 // 채널 포트 시스템 패키지 byte다. 포트 기본 객체는 시스템 하위 객체이고 채널은 channelLow다(쿠킹이
@@ -114,11 +117,16 @@ Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system,
         ChannelReadPort& value = scene.At<ChannelReadPort>(port);
         value.readCurrentFrame = system.readCurrentFrame;
         value.overrideSpawnGroupToChannelIndex = system.overrideSpawnGroup;
+        value.onlySpawnOnceOnSubticks = system.onlySpawnOnceOnSubticks;
         if (system.channelLow != 0) {
             Need(value.channel.TryAssign(channel, StringView()).IsOk(), "read channel was not set");
         }
 
         Need(ports.TryPushBack(port).IsOk(), "read port was not kept");
+    }
+
+    if (system.fixedTick > 0.0f) {
+        scene.At<PlumeSystem>(scene.system).fixedTick = system.fixedTick;
     }
 
     scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& value) noexcept {
@@ -604,9 +612,9 @@ struct SpawnElement {
 // 게임 코드가 elements를 Cpu 가시성으로 MainLow에 쓴다.
 bool WriteElements(PlumeChannelSubsystem& channels,
                    std::initializer_list<SpawnElement> elements) noexcept {
-    auto writer = channels.BeginWrite(Id(MainLow), PlumeChannelAccessContext{},
-                                      static_cast<int32>(elements.size()),
-                                      PlumeChannelVisibility::Cpu);
+    auto writer =
+        channels.BeginWrite(Id(MainLow), PlumeChannelAccessContext{},
+                            static_cast<int32>(elements.size()), PlumeChannelVisibility::Cpu);
     if (!writer) {
         return false;
     }
@@ -816,6 +824,25 @@ TEST(PlumeChannelSpawn_DirectBadVariable) {
         SpawnFrom(Spawner(SystemCookChannelSpawn::DirectBadVar), {{1.0, 2}, {1.0, 5}});
     CHECK(rows.IsEmpty());
     CHECK(logs.CountContaining(LogLevel::Warning, "is not a supported variable") == 1);
+}
+
+// 고정 틱(60Hz 프레임에 240Hz — 한 프레임 네 번쯤, 누적 float 반올림으로 셋·다섯일 수 있다):
+// onlySpawnOnceOnSubticks(기본 참)면 마지막 번에만 만들어 고정 틱이 없을 때와 같고, 거짓이면 번마다
+// 같은 원소로 만든다(12.15.8절).
+TEST(PlumeChannelSpawn_FixedTickSubsteps) {
+    PortSystem system = Spawner(SystemCookChannelSpawn::Direct);
+    system.fixedTick = 1.0f / 240.0f;
+    const Array<SpawnRow> once = SpawnFrom(system, {{1.0, 2}, {1.0, 0}, {1.0, 5}});
+    CHECK(SameRows(once,
+                   {{2, 0, 5}, {2, 1, 5}, {2, 2, 5}, {2, 3, 5}, {0, 0, 2}, {0, 1, 2}, {2, 4, 5}}));
+    system.onlySpawnOnceOnSubticks = false;
+    const Array<SpawnRow> every = SpawnFrom(system, {{1.0, 2}, {1.0, 0}, {1.0, 5}});
+    REQUIRE(every.Size() % once.Size() == 0);
+    CHECK(every.Size() / once.Size() >= 3);
+    CHECK(every.Size() / once.Size() <= 5);
+    for (usize index = 0; index < every.Size(); ++index) {
+        CHECK(every[index] == once[index % once.Size()]);
+    }
 }
 
 // 스크립트 생성 실행의 GetNDCSpawnData는 −1 셋이다.
