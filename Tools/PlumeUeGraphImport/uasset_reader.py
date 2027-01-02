@@ -613,9 +613,12 @@ def resolve_links(package, exports):
                                 for link in pin["links"]]
 
 
-def read_exports(path):
-    """Exports of a package as plain JSON values (the same values the --json file holds)."""
+def read_exports(path, custom_versions=None):
+    """Exports of a package as plain JSON values (the same values the --json file holds). custom_versions, when
+    given, receives the package summary custom versions (GUID hex → version)."""
     package = Package(path)
+    if custom_versions is not None:
+        custom_versions.update(package.custom_versions)
     exports = package.read_all()
     resolve_links(package, exports)
     return json.loads(json.dumps(exports, ensure_ascii=False, default=str))

@@ -2364,6 +2364,283 @@ def test_sim_target_enum():
             and rocks == {0: "CPUSim", 1: "GPUComputeSim"}
             and [enums.value(sim_target, name) for name in ("CPUSim", "GPUComputeSim")] == [0, 1])
 
+CHANNEL_READ_DI_CLASS = "NiagaraDataInterfaceDataChannelRead"
+CHANNEL_WRITE_DI_CLASS = "NiagaraDataInterfaceDataChannelWrite"
+CHANNEL_READ_DI = f"/Script/Niagara.{CHANNEL_READ_DI_CLASS}"
+CHANNEL_WRITE_DI = f"/Script/Niagara.{CHANNEL_WRITE_DI_CLASS}"
+EMITTER_ID = "/Script/Niagara.NiagaraEmitterID"
+SPAWN_MODE = "/Script/Niagara.ENDIDataChannelSpawnMode"
+SPAWN_SCALE_MODE = "/Script/Niagara.ENDIDataChannelSpawnScaleMode"
+CONDITIONAL_OPERATOR = "/Script/Niagara.ENiagaraConditionalOperator"
+VECTOR = "/Script/CoreUObject.Vector"
+# UE 판 경계(NDCSpawnGroupOverrideDisabledByDefault — PUD603)와 그 앞 판이다.
+NDC_GROUP_VERSION = 86
+NDC_OLD_VERSION = 85
+# 읽기·쓰기 DI의 생략된 태그 기본값(12.15.13 — RH:81–136·WH:109–165)이다.
+CHANNEL_READ_DEFAULTS = {"autoLinkToSpawningChannel": True, "readCurrentFrame": False,
+                         "updateSourceDataEveryTick": True, "overrideSpawnGroupToChannelIndex": False,
+                         "onlySpawnOnceOnSubticks": True}
+CHANNEL_WRITE_DEFAULTS = {"allocationMode": "Static", "allocationCount": 0, "publishToGame": False,
+                          "publishToCpu": False, "publishToGpu": False, "updateDestinationDataEveryTick": True,
+                          "onlyWriteOnceOnSubticks": True}
+
+
+def channel_graph(props, cls, niagara_version=NDC_GROUP_VERSION, nodes=None):
+    """채널 DI Input 노드(와 nodes)의 변환 결과(12.15.13 PU11c1c). niagara_version None은 판을 모르는 경우다."""
+    ref = f"/Script/Niagara.{cls}"
+    nodes = [curve_input(INPUT, "Di", ref, "Channel"), *(nodes or [])]
+    graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
+             "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
+    spec = {"engine": ENGINE, "content": None, "ue_exports": [graph, *nodes, curve_di(INPUT, "Di", props, cls)],
+            "source": SOURCE, "path": PATH, "role": "Module", "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
+            "properties": {}, "header": [], "warnings": []}
+    if niagara_version is not None:
+        spec["niagara_version"] = niagara_version
+    text, _, _ = convert(spec)
+    return json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
+
+
+def channel_properties(props, cls, niagara_version=NDC_GROUP_VERSION):
+    entry = channel_graph(props, cls, niagara_version)["version"]["portDefaults"][0]
+    return entry["properties"] if entry["class"] == ue2plume.DATA_PORTS[cls] else None
+
+
+def channel_fails(props, text, cls, niagara_version=NDC_GROUP_VERSION, nodes=None):
+    try:
+        channel_graph(props, cls, niagara_version, nodes)
+    except ConvertError as error:
+        return text in str(error)
+    return False
+
+
+def test_channel_read_port_mapping():
+    # 읽기 DI(12.15.13 PU11c1c): bool 칸 다섯(기본값·값), 옛 판이면 생략된 spawn group 칸이 참(PUD603 — 판 85 참,
+    # 86 거짓, 판을 모르면 ConvertError, 태그가 있으면 판을 보지 않음), CompiledData·MergeId는 버리고 Channel 경로·
+    # AccessContext·모르는 칸·bool 아닌 값은 ConvertError다.
+    cls = CHANNEL_READ_DI_CLASS
+    flipped = {field: not value for field, value in CHANNEL_READ_DEFAULTS.items()}
+    tags = {"bAutoLinkToSpawningNDC": False, "bReadCurrentFrame": True, "bUpdateSourceDataEveryTick": False,
+            "bOverrideSpawnGroupToDataChannelIndex": True, "bOnlySpawnOnceOnSubticks": False}
+    old = dict(CHANNEL_READ_DEFAULTS, overrideSpawnGroupToChannelIndex=True)
+    checks = [
+        ue2plume.DATA_PORTS[cls] == "ChannelReadPort", cls not in ue2plume.BLOCKED_PORTS,
+        channel_properties({}, cls) == CHANNEL_READ_DEFAULTS,
+        channel_properties({}, cls, NDC_GROUP_VERSION + 1) == CHANNEL_READ_DEFAULTS,
+        channel_properties({}, cls, NDC_OLD_VERSION) == old,
+        channel_properties({}, cls, 0) == old,
+        channel_properties(tags, cls) == flipped,
+        channel_properties({"bOverrideSpawnGroupToDataChannelIndex": False}, cls, NDC_OLD_VERSION)
+        == CHANNEL_READ_DEFAULTS,
+        channel_properties({"bOverrideSpawnGroupToDataChannelIndex": False}, cls, None) == CHANNEL_READ_DEFAULTS,
+        channel_properties({"CompiledData": {"_struct": "NDIDataChannelCompiledData"}, "MergeId": "x",
+                            "Channel": {"ref": ""}}, cls) == CHANNEL_READ_DEFAULTS,
+        channel_fails({}, "the default depends on the package Niagara version", cls, None),
+        channel_fails({}, "Niagara version True is not an int", cls, True),
+        channel_fails({"Channel": {"ref": "/Game/NDC.NDC"}}, "data channel references cannot be carried", cls),
+        channel_fails({"Channel": "/Game/NDC.NDC"}, "data channel references cannot be carried", cls),
+        channel_fails({"AccessContext": {}}, "access context cannot be carried", cls),
+        channel_fails({"Other": 1}, "unknown NiagaraDataInterfaceDataChannelRead fields ['Other']", cls),
+    ]
+    checks.extend(channel_fails({tag: 1}, f"{tag}: 1 is not a bool", cls) for tag in tags)
+    return all(checks) and len(checks) == 16 + len(tags)
+
+
+def test_channel_write_port_mapping():
+    # 쓰기 DI(12.15.13 PU11c1c): 모드(Static·Dynamic)·할당 수(uint32)·bool 칸 다섯의 기본값과 값, CompiledData·
+    # MergeId는 버리고 Channel 경로·AccessContext·모르는 모드·uint32 아닌 수·bool 아닌 값·모르는 칸은 ConvertError다.
+    cls = CHANNEL_WRITE_DI_CLASS
+    tags = {"bPublishToGame": True, "bPublishToCPU": True, "bPublishToGPU": True,
+            "bUpdateDestinationDataEveryTick": False, "bOnlyWriteOnceOnSubticks": False}
+    written = {"allocationMode": "Dynamic", "allocationCount": 4294967295, "publishToGame": True,
+               "publishToCpu": True, "publishToGpu": True, "updateDestinationDataEveryTick": False,
+               "onlyWriteOnceOnSubticks": False}
+    checks = [
+        ue2plume.DATA_PORTS[cls] == "ChannelWritePort", cls not in ue2plume.BLOCKED_PORTS,
+        channel_properties({}, cls) == CHANNEL_WRITE_DEFAULTS,
+        # 쓰기 DI는 판을 보지 않는다(UE Serialize 옛 기본값이 없다).
+        channel_properties({}, cls, None) == CHANNEL_WRITE_DEFAULTS,
+        channel_properties({"AllocationMode": "ENiagaraDataChannelAllocationMode::Dynamic",
+                            "AllocationCount": 4294967295, **tags}, cls) == written,
+        channel_properties({"AllocationMode": "ENiagaraDataChannelAllocationMode::Static", "AllocationCount": 16},
+                           cls) == dict(CHANNEL_WRITE_DEFAULTS, allocationCount=16),
+        channel_properties({"CompiledData": {}, "MergeId": "x", "Channel": None}, cls) == CHANNEL_WRITE_DEFAULTS,
+        channel_fails({"AllocationMode": "ENiagaraDataChannelAllocationMode::Other"}, "has no Rocks value", cls),
+        channel_fails({"AllocationCount": -1}, "AllocationCount: -1 is not a uint32", cls),
+        channel_fails({"AllocationCount": 4294967296}, "is not a uint32", cls),
+        channel_fails({"AllocationCount": True}, "is not a uint32", cls),
+        channel_fails({"AllocationCount": 1.0}, "is not a uint32", cls),
+        channel_fails({"Channel": {"ref": "/Game/NDC.NDC"}}, "data channel references cannot be carried", cls),
+        channel_fails({"AccessContext": {}}, "access context cannot be carried", cls),
+        channel_fails({"Other": 1}, "unknown NiagaraDataInterfaceDataChannelWrite fields ['Other']", cls),
+    ]
+    checks.extend(channel_fails({tag: 0}, f"{tag}: 0 is not a bool", cls) for tag in tags)
+    return all(checks) and len(checks) == 15 + len(tags)
+
+
+def channel_call(function, version, cls=CHANNEL_READ_DI_CLASS, pins=(), specifiers=None):
+    """채널 포트 호출 노드: 멤버 핀 `DataChannel interface`(UE 철자 — PUD602)와 pins."""
+    member = pin("DataChannel interface", "in", f"/Script/Niagara.{cls}", links=[f"{INPUT}.Channel"])
+    items = [member, *pins]
+    for item in items:
+        item["persistent"] = ue2plume.ZERO_PERSISTENT
+    signature = {"Name": function}
+    if version:
+        signature["FunctionVersion"] = version
+    props = {"Signature": signature, "FunctionScript": {}, "FunctionDisplayName": "Call"}
+    if specifiers is not None:
+        props["FunctionSpecifiers"] = specifiers
+    return node("NiagaraNodeFunctionCall", "Call", items, props)
+
+
+def channel_call_value(call_node, cls=CHANNEL_READ_DI_CLASS):
+    return find(channel_graph({}, cls, nodes=[call_node]), "Call")
+
+
+def test_channel_port_calls():
+    # 채널 호출(12.15.13 PU11c1c): 함수 열의 이름·판·멤버 핀(PUD602)을 그대로 옮기고 생성 함수 핀 타입(Emitter ID·
+    # 모드·연산자)은 Plume 타입이다. 가변 핀은 다른 핀처럼 옮긴다. 판 0 SpawnConditional·틀린 판·모르는 함수는
+    # ConvertError다.
+    read_calls = {function: channel_call_value(channel_call(function, version))["properties"]["value"]
+                  for function, version in ue2plume.CHANNEL_READ_FUNCTIONS.items()}
+    write_calls = {function: channel_call_value(channel_call(function, version, CHANNEL_WRITE_DI_CLASS),
+                                                CHANNEL_WRITE_DI_CLASS)["properties"]["value"]
+                   for function, version in ue2plume.CHANNEL_WRITE_FUNCTIONS.items()}
+    spawn = channel_call("SpawnConditional", 1, pins=[
+        pin("Enable", "in", BOOL), pin("Emitter ID", "in", EMITTER_ID), pin("Mode", "in", SPAWN_MODE,
+                                                                             default="Accumulate"),
+        pin("Operator", "in", CONDITIONAL_OPERATOR, default="GreaterThanOrEqual"),
+        pin("Min Spawn Count", "in", INT), pin("Max Spawn Count", "in", INT), pin("Height", "in", FLOAT)])
+    spawn_node = channel_call_value(spawn)
+    inputs = {item["name"]: item["type"] for item in spawn_node["properties"]["value"]["inputs"]}
+    scale = channel_call_value(channel_call("ScaleSpawnCount", 0, pins=[pin("Mode", "in", SPAWN_SCALE_MODE,
+                                                                            default="Scale")]))
+    write = channel_call_value(channel_call("Write", 0, CHANNEL_WRITE_DI_CLASS, pins=[
+        pin("Emit", "in", BOOL), pin("Index", "in", INT), pin("Position", "in", VECTOR),
+        pin("Success", "out", BOOL)]), CHANNEL_WRITE_DI_CLASS)["properties"]["value"]
+    write_pins = [(item["name"], item["type"]) for item in write["inputs"] + write["outputs"]]
+    defaults = spawn_node["inputDefaults"]
+    checks = [
+        all(value["function"] == function and value["portType"] == "ChannelReadPort"
+            and value.get("functionVersion", 0) == ue2plume.CHANNEL_READ_FUNCTIONS[function]
+            and (value["inputs"][0]["name"], value["inputs"][0]["type"]) == ("DataChannel interface", "ChannelReadPort")
+            for function, value in read_calls.items()),
+        all(value["function"] == function and value["portType"] == "ChannelWritePort"
+            and "functionVersion" not in value
+            and (value["inputs"][0]["name"], value["inputs"][0]["type"]) == ("DataChannel interface", "ChannelWritePort")
+            for function, value in write_calls.items()),
+        len(read_calls) == 7 and len(write_calls) == 3,
+        read_calls["SpawnConditional"]["functionVersion"] == 1,
+        inputs["Emitter ID"] == "PlumeEmitterId", inputs["Mode"] == "PlumeChannelSpawnMode",
+        inputs["Operator"] == "PlumeConditionalOperator", inputs["Height"] == "float",
+        inputs["Min Spawn Count"] == "int",
+        base64.b64decode(defaults["Mode"]["value"]["value"]) == struct.pack("<i", 1),
+        base64.b64decode(defaults["Operator"]["value"]["value"]) == struct.pack("<i", 5),
+        # 빈 Emitter ID 핀은 UE 기본값 ID −1이다(첫 이미터가 아니다). 빈 bool·int 핀은 값을 두지 않는다(타입 0).
+        base64.b64decode(defaults["Emitter ID"]["value"]["value"]) == struct.pack("<i", -1),
+        set(defaults) == {"Mode", "Operator", "Emitter ID"},
+        base64.b64decode(scale["inputDefaults"]["Mode"]["value"]["value"]) == struct.pack("<i", 1),
+        {item["name"]: item["type"] for item in scale["properties"]["value"]["inputs"]}["Mode"]
+        == "PlumeChannelSpawnScaleMode",
+        write_pins == [("DataChannel interface", "ChannelWritePort"), ("Emit", "bool"), ("Index", "int"),
+                       ("Position", "vec3"), ("Success", "bool")],
+        channel_fails({}, "SpawnConditional version 0 has no Emitter ID pin", CHANNEL_READ_DI_CLASS,
+                      nodes=[channel_call("SpawnConditional", 0)]),
+        channel_fails({}, "DataChannelRead function SpawnConditional version 2 is not 1", CHANNEL_READ_DI_CLASS,
+                      nodes=[channel_call("SpawnConditional", 2)]),
+        channel_fails({}, "DataChannelRead function Num version 1 is not 0", CHANNEL_READ_DI_CLASS,
+                      nodes=[channel_call("Num", 1)]),
+        channel_fails({}, "unknown DataChannelRead function Write", CHANNEL_READ_DI_CLASS,
+                      nodes=[channel_call("Write", 0)]),
+        channel_fails({}, "unknown DataChannelWrite function Consume", CHANNEL_WRITE_DI_CLASS,
+                      nodes=[channel_call("Consume", 0, CHANNEL_WRITE_DI_CLASS)]),
+        channel_fails({}, "DataChannelWrite function Append version 1 is not 0", CHANNEL_WRITE_DI_CLASS,
+                      nodes=[channel_call("Append", 1, CHANNEL_WRITE_DI_CLASS)]),
+    ]
+    return all(checks) and len(checks) == 22
+
+
+def test_channel_var_type():
+    # specifier VarType(12.15.13): UE 타입 정의 글의 ClassStructOrEnum(따옴표·class 접두 꼴 모두)을 Plume 타입
+    # 이름으로 바꾼다. 호출 노드의 VarType만 바뀌고 VarName은 그대로다. 다른 꼴·/Script 밖·대응 없는 타입은
+    # ConvertError다.
+    mapping = ue2plume.CHANNEL_VAR_TYPES
+    plain = {name: ue2plume.channel_var_type(f'(ClassStructOrEnum="/Script/Niagara.{name}",UnderlyingType=0)', "w")
+             for name in mapping}
+    wrapped = ue2plume.channel_var_type(
+        "(ClassStructOrEnum=/Script/CoreUObject.ScriptStruct'/Script/CoreUObject.Vector',UnderlyingType=0,Flags=0)",
+        "w")
+    bare = ue2plume.channel_var_type("(ClassStructOrEnum=/Script/Niagara.NiagaraPosition)", "w")
+
+    def fails(value, text):
+        try:
+            ue2plume.channel_var_type(value, "w")
+        except ConvertError as error:
+            return text in str(error)
+        return False
+
+    direct = channel_call("SpawnDirect", 0, specifiers=[
+        ["VarName", "Count"], ["VarType", '(ClassStructOrEnum="/Script/Niagara.NiagaraInt32",UnderlyingType=0)']])
+    specifiers = channel_call_value(direct)["properties"]["value"]["specifiers"]
+    checks = [
+        plain == mapping, wrapped == "vec3", bare == "position",
+        specifiers == [{"key": "VarName", "value": "Count"}, {"key": "VarType", "value": "int"}],
+        fails("NiagaraInt32", "is not a Niagara type definition"),
+        fails('(UnderlyingType=0,ClassStructOrEnum="/Script/Niagara.NiagaraInt32")', "is not a Niagara type"),
+        fails("(ClassStructOrEnum=/Script/CoreUObject.ScriptStruct'/Script/Niagara.NiagaraInt32)",
+              "is not a Niagara type definition"),
+        fails('(ClassStructOrEnum="/Game/Types.NiagaraInt32")', "is not a data channel variable type"),
+        fails('(ClassStructOrEnum="/Script/Niagara.NiagaraMatrix")', "is not a data channel variable type"),
+        channel_fails({}, "is not a data channel variable type", CHANNEL_READ_DI_CLASS, nodes=[channel_call(
+            "ScaleSpawnCount", 0, specifiers=[["VarType", '(ClassStructOrEnum="/Script/Niagara.NiagaraID")']])]),
+    ]
+    return all(checks) and len(checks) == 10
+
+
+def test_channel_spawn_enums():
+    # 생성 함수 enum 셋(12.15.13): UE C++ enum 항목(숨은 Max 뺌)은 EnginePlume 테이블과 이름·값이 같고, 기본값 Max는
+    # "unknown enum default"다.
+    enums = Enums(None, ENGINE)
+    rocks = load_rocks_enums(ENGINE)
+    pairs = [(SPAWN_MODE, "PlumeChannelSpawnMode", ["Override", "Accumulate", "None"]),
+             (SPAWN_SCALE_MODE, "PlumeChannelSpawnScaleMode", ["Override", "Scale"]),
+             (CONDITIONAL_OPERATOR, "PlumeConditionalOperator",
+              ["Equals", "NotEqual", "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"])]
+    checks = []
+    for ref, rocks_name, names in pairs:
+        checks.append(ue2plume.rocks_type(ref) == rocks_name)
+        checks.append(rocks[rocks_name] == dict(enumerate(names)))
+        checks.append([enums.value(ref, name) for name in names] == list(range(len(names))))
+        try:
+            enums.value(ref, "Max")
+            checks.append(False)
+        except ConvertError as error:
+            checks.append("unknown enum default 'Max'" in str(error))
+    checks.append(ue2plume.rocks_type(EMITTER_ID) == "PlumeEmitterId")
+    return all(checks) and len(checks) == 4 * len(pairs) + 1
+
+
+def test_reader_custom_versions():
+    # 패키지 Niagara 판(PUD603): summary GUID는 UE FGuid 넷(A·B·C·D uint32)의 16진 글이고, UeScripts는 읽은 패키지의
+    # 판을 인라인 피호출 변환에 넘긴다. 판 태그가 없는 패키지와 시험이 넣은 패키지는 판을 모른다(None).
+    data = struct.pack("<IIII", 0xFCF57AFA, 0x50764283, 0xB9A9E658, 0xFFA02D32)
+    guid = uasset_reader.Reader(data, ["None"], 0, len(data)).guid()
+    versions_by_path = {"Old": {ue2plume.NIAGARA_CUSTOM_VERSION_GUID: NDC_OLD_VERSION}, "Bare": {}}
+    original = uasset_reader.read_exports
+
+    def fake_read_exports(path, custom_versions=None):
+        custom_versions.update(versions_by_path[Path(path).stem])
+        return []
+
+    uasset_reader.read_exports = fake_read_exports
+    try:
+        scripts = ue2plume.UeScripts("Content", {"Preloaded": []})
+        old, bare, preloaded = (scripts.niagara_version(name) for name in ("Old", "Bare", "Preloaded"))
+    finally:
+        uasset_reader.read_exports = original
+    return (guid == ue2plume.NIAGARA_CUSTOM_VERSION_GUID and old == NDC_OLD_VERSION and bare is None
+            and preloaded is None and ue2plume.NIAGARA_NDC_SPAWN_GROUP_OVERRIDE_DISABLED == NDC_GROUP_VERSION)
+
+
 TESTS = [test_library_version_choice, test_library_metadata, test_library_metadata_closed_list, test_library_names,
          test_call_version_choice, test_stale_call_pins, test_old_version_rules, test_map_get_default_convert, test_engine_constant_case,
          test_skeletal_mesh_port_mapping, test_skeletal_mesh_library_enums, test_skeletal_mesh_tables_match_engine,
@@ -2380,7 +2657,8 @@ TESTS = [test_library_version_choice, test_library_metadata, test_library_metada
          test_particle_read_port_mapping, test_port_call_function_specifiers,
          test_curl_noise_golden_header, test_debug_draw_golden_header,
          test_collision_query_port_mapping, test_collision_channel_enum, test_collision_query_old_versions, test_inline_nested_calls, test_sim_target_enum,
-         test_mouse_position_port_mapping]
+         test_mouse_position_port_mapping, test_channel_read_port_mapping, test_channel_write_port_mapping,
+         test_channel_port_calls, test_channel_var_type, test_channel_spawn_enums, test_reader_custom_versions]
 
 
 def main():
