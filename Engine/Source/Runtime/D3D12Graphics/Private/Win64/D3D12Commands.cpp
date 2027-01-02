@@ -81,6 +81,7 @@ Result<void> D3D12Device::CreateComputeObjects() noexcept {
 Result<PipelineHandle>
 D3D12Device::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidateComputePipelineDesc(desc)) {
         return FailCode<PipelineHandle>(ErrorCode::InvalidArgument,
                                         "compute pipeline needs valid drawConstantBytes");
@@ -95,6 +96,8 @@ D3D12Device::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
         return FailCode<PipelineHandle>(ErrorCode::InvalidArgument, error);
     }
 
+    // 잠금을 놓은 동안 다른 스레드가 셰이더를 회수해도 코드가 남는다.
+    const SharedPtr<const DeviceShaderCode> shaderHold = shaders_.Share(desc.computeShader);
     RootLayout rootLayout;
     auto root = RootSignatureFor(slots, true, desc.drawConstantBytes, rootLayout);
     if (!root) {
@@ -105,8 +108,12 @@ D3D12Device::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     state.pRootSignature = root.Value().Get();
     state.CS = {shader->Code().Data(), shader->Code().Size()};
     PipelineRecord record;
-    const HRESULT created =
-        device_->CreateComputePipelineState(&state, IID_PPV_ARGS(record.state.Out()));
+    HRESULT created = S_OK;
+    {
+        PipelineCompileScope compiling(gate_, compiles_);
+        created = device_->CreateComputePipelineState(&state, IID_PPV_ARGS(record.state.Out()));
+    }
+
     if (FAILED(created)) {
         return FailWith<PipelineHandle>("ID3D12Device::CreateComputePipelineState", created);
     }

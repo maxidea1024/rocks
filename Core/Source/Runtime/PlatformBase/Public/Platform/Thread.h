@@ -85,6 +85,17 @@ public:
     ThreadStatus Join() noexcept;
     bool IsJoinable() const noexcept;
 
+    // 이 객체가 띄운 스레드의 우선순위를 바꾼다. 어느 스레드에서나 부를 수 있고, 그 스레드가 오래
+    // 걸리는 OS나 드라이버 호출 안에 있어도 바로 적용된다. 높은 우선순위의 스레드가 낮은 우선순위의
+    // 스레드를 기다려야 할 때, 기다리는 동안만 올리는 데 쓴다. 돌려주는 값은 OS가 받아들였는가다.
+    // 거짓이면 우선순위가 그대로다(스레드가 없거나 이미 끝났거나 권한이 없다). ThreadOptions의
+    // priority는 바꾸지 않으므로 다시 Start하면 옵션의 값으로 시작한다.
+    //
+    // 사용 예(작업 스레드가 느린 일을 하는 동안 기다릴 때):
+    //   worker.TrySetPriority(ThreadPriority::Normal);
+    //   done.Wait();
+    bool TrySetPriority(ThreadPriority priority) noexcept;
+
 private:
     alignas(16) unsigned char storage_[320]{};
 };
@@ -142,6 +153,17 @@ ROCKS_PLATFORMBASE_API void YieldThread() noexcept;
 //   if (TryGetCurrentThreadPriority(applied) && applied != ThreadPriority::Highest) { /* 거부됨 */
 //   }
 ROCKS_PLATFORMBASE_API bool TryGetCurrentThreadPriority(ThreadPriority& priority) noexcept;
+
+// 현재 스레드의 우선순위를 바꾼다. 돌려주는 값은 OS가 받아들였는가다(거짓이면 그대로다). 한
+// 스레드가 잠금을 쥐는 구간과 오래 걸리는 계산을 번갈아 할 때, 계산만 낮은 우선순위로 하는 데 쓴다.
+// Android는 권한이 없으면 내린 것을 다시 올리지 못할 수 있다.
+//
+// 사용 예:
+//   (void)TrySetCurrentThreadPriority(ThreadPriority::BelowNormal);
+//   CompileSlowly();
+//   (void)TrySetCurrentThreadPriority(ThreadPriority::Normal);   // 잠금을 쥐기 전에 되돌린다
+ROCKS_PLATFORMBASE_API bool TrySetCurrentThreadPriority(ThreadPriority priority) noexcept;
+
 // 이 프로세스가 쓸 수 있는 논리 프로세서 수다(1 이상 — affinity·컨테이너 제한을 따른다). 작업
 // 스레드 수의 기본값을 정할 때 쓴다(예: 엔진 GC 표식 scheduler의 worker 수). OS가 알려 주지 않으면
 // 1이다. Android는 sched_getaffinity, Apple은 sysconf, Windows는 활성 프로세서 수와 프로세스

@@ -172,6 +172,11 @@ VulkanDevice::~VulkanDevice() {
         platform::Fatal("graphics device destroyed while another thread owns it");
     }
 
+    {
+        platform::LockGuard lock(gate_);
+        ROCKS_ASSERT(compiles_.running == 0);
+    }
+
     if (device_ != VK_NULL_HANDLE && queue_ != VK_NULL_HANDLE) {
         platform::LockGuard lock(gate_);
         if (recording_) {
@@ -344,20 +349,20 @@ Result<void> VulkanDevice::Fail(const char* stage, VkResult result) noexcept {
         DetectLost(result);
     }
 
-    lastError_.Clear();
-    Append(lastError_, StringView(stage));
-    Append(lastError_, StringView(" failed: "));
-    Append(lastError_, StringView(ResultName(result)));
-    Append(lastError_, StringView(" ("));
-    AppendInteger(lastError_, static_cast<int64>(result));
-    Append(lastError_, StringView(")"));
+    String& text = ErrorText();
+    text.Clear();
+    Append(text, StringView(stage));
+    Append(text, StringView(" failed: "));
+    Append(text, StringView(ResultName(result)));
+    Append(text, StringView(" ("));
+    AppendInteger(text, static_cast<int64>(result));
+    Append(text, StringView(")"));
     const ErrorCode code = timeline_.IsLost() ? ErrorCode::Destroyed : ResultError(result);
     if (report_ != nullptr) {
         report_->code = code;
         report_->nativeCode = static_cast<int64>(result);
         const bool stageCut = CopyText(report_->stage, sizeof(report_->stage), StringView(stage));
-        const bool detailCut =
-            CopyText(report_->detail, sizeof(report_->detail), lastError_.View());
+        const bool detailCut = CopyText(report_->detail, sizeof(report_->detail), text.View());
         report_->truncated = stageCut || detailCut;
     }
 
@@ -366,16 +371,16 @@ Result<void> VulkanDevice::Fail(const char* stage, VkResult result) noexcept {
 
 Result<void> VulkanDevice::FailCode(const char* stage, ErrorCode code,
                                     const char* detail) noexcept {
-    lastError_.Clear();
-    Append(lastError_, StringView(stage));
-    Append(lastError_, StringView(": "));
-    Append(lastError_, StringView(detail));
+    String& text = ErrorText();
+    text.Clear();
+    Append(text, StringView(stage));
+    Append(text, StringView(": "));
+    Append(text, StringView(detail));
     if (report_ != nullptr) {
         report_->code = code;
         report_->nativeCode = 0;
         const bool stageCut = CopyText(report_->stage, sizeof(report_->stage), StringView(stage));
-        const bool detailCut =
-            CopyText(report_->detail, sizeof(report_->detail), lastError_.View());
+        const bool detailCut = CopyText(report_->detail, sizeof(report_->detail), text.View());
         report_->truncated = stageCut || detailCut;
     }
 
@@ -1014,6 +1019,7 @@ DeviceInfo VulkanDevice::Info() const noexcept {
     info.software = software_;
     // 생성은 Vulkan 객체 생성(스레드 안전)과 내부 잠금 아래 업로드 기록이다.
     info.concurrentResourceCreation = true;
+    info.pipelineCompile = PipelineCompileMode::Concurrent;
     info.timestamps = queryPool_ != VK_NULL_HANDLE;
     info.timestampFrequency = timestampFrequency_;
     // Vulkan timestamp에는 구간 끊김 표시가 없다.

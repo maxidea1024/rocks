@@ -13,15 +13,15 @@ namespace rocks::render::virtual_shadow_layout {
 #define ROCKS_VIRTUAL_SHADOW_CONSTANT inline constexpr rocks::uint32
 #endif
 
-// ---- CPU가 올리는 입력: 후보, 그리기 목록, 광원, 카메라, 그리기의 틀이 차례로 이어진다 ----
-// 후보: GPU Scene 행 | 플래그(PolyteCullLayout.h의 후보와 같다), 광원 번호, 맵 mask, 그리기
-// 목록에서의 시작과 수다.
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshCandidateWords = 5u;
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshCandidateRow = 0u;
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshCandidateLight = 1u;
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshCandidateMaps = 2u;
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshCandidateFirstDraw = 3u;
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshCandidateDrawCount = 4u;
+// ---- CPU가 올리는 입력: 인스턴스 구간의 묶음, 구간(둘 다 InstanceRunLayout.h), 갈래, 그리기 목록,
+// 광원, 카메라, 그리기의 틀이 차례로 이어진다(14.3절) ----
+// 갈래: 플래그(PolyteCullLayout.h의 후보와 같다. GPU Scene 행의 자리는 0이다), 광원 번호, 그리기
+// 목록에서의 시작과 수다. 구간의 payload가 갈래의 번호이고 mask가 맵 mask다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshGroupWords = 4u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshGroupFlags = 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshGroupLight = 1u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshGroupFirstDraw = 2u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshGroupDrawCount = 3u;
 // 광원: 첫 맵 번호, 그리기 거리를 재는 카메라의 시작과 수(0이면 재지 않는다)다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshLightWords = 3u;
 // 카메라: 화면 카메라에서 잰 위치(float 셋, cm)다.

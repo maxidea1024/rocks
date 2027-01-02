@@ -754,6 +754,24 @@
     },
     "EditorViewport.Visualization.RaySceneTrianglesToolTip": {
       "source": "Draws a color for each triangle"
+    },
+    "EditorViewport.Visualization.VirtualShadow": {
+      "source": "Virtual Shadow Visualization"
+    },
+    "EditorViewport.Visualization.VirtualShadowCache": {
+      "source": "Cached Pages"
+    },
+    "EditorViewport.Visualization.VirtualShadowCacheToolTip": {
+      "source": "Shows cached shadow pages in green, pages redrawn for moving objects in blue and pages drawn again in red"
+    },
+    "EditorViewport.Visualization.VirtualShadowDetail": {
+      "source": "Shadow Detail"
+    },
+    "EditorViewport.Visualization.VirtualShadowDetailToolTip": {
+      "source": "Draws a color for the clipmap level or mip each pixel reads, with the page borders"
+    },
+    "EditorViewport.Visualization.VirtualShadowToolTip": {
+      "source": "Select a mode for virtual shadow map visualization"
     }
   }
 }

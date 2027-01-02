@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
+#include <RenderData/RenderLightDesc.h>
 #include <Renderer/VirtualShadowMaskGpu.h>
 #include <Renderer/VirtualShadowRays.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -34,12 +35,23 @@ public:
         double opacity = -1.0;
     };
 
+    // 광원이 화소를 비추는가다. Uncertain은 숫자의 오차로 갈리는 화소다.
+    enum class Reach : rocks::uint8 {
+        No,
+        Yes,
+        Uncertain
+    };
+
     explicit VirtualShadowMaskReceiver(const VirtualShadowMaskWorld& world) noexcept
         : world_(world) {
     }
 
-    // 빛을 받는 표면이 아니면 거짓이다.
+    // 빛을 받는 표면이 아니면 거짓이다. 그래도 깊이가 있는 화소면 out을 채운다.
     bool LoadSurface(const rocks::IntVec2& pixel, Surface& out) const noexcept;
+
+    // 반경, 원뿔, 조명 채널(물체는 0번), 등진 쪽을 본다.
+    Reach Receives(const rocks::render::RenderLightDesc& light,
+                   const Surface& surface) const noexcept;
 
     // 광원의 index째 잡음 [0, 1)이다. slot은 셰이더가 잡음을 고르는 자리다.
     double Noise(const rocks::IntVec2& pixel, rocks::uint32 slot, rocks::uint32 index,

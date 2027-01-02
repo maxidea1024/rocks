@@ -237,6 +237,18 @@ void RendererVirtualShadows::ReportPages(RenderSceneId scene,
     }
 }
 
+VirtualShadowLightStats RendererVirtualShadows::LightStats() const noexcept {
+    VirtualShadowLightStats stats;
+    if (maps_ != nullptr) {
+        stats.lights = maps_->LightCount();
+        stats.loweredLights = maps_->LoweredLights();
+        stats.smallLights = maps_->SmallLights();
+        stats.deferredLights = maps_->DeferredLights();
+    }
+
+    return stats;
+}
+
 void RendererVirtualShadows::ClearFrame() noexcept {
     readers_.Clear();
     maps_ = nullptr;

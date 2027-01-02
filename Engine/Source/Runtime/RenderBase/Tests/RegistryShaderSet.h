@@ -32,12 +32,13 @@ struct RegistryShaderSet {
 
     // features는 형식의 기능(shader::ShaderFeature*)이고 renderPaths는 형식의 렌더 경로 비트다.
     // 기능을 요구하거나 경로가 정해진 타입은 여기에 적어야 라이브러리에 담긴다(Deferred만 쓰는
-    // 셰이더는 shader::ShaderRenderPathDeferred를 준다).
+    // 셰이더는 shader::ShaderRenderPathDeferred를 준다). log는 파이프라인 만들기 기록이다(없으면
+    // 재지 않는다).
     RegistryShaderSet(Allocator& allocator, graphics::Device& device,
                       const shader::ShaderTypeRegistry& registry, LayoutFill fill = nullptr,
-                      uint32 features = 0,
-                      uint32 renderPaths = shader::ShaderRenderPathForwardPlus) noexcept
-        : set(Desc(allocator, device, registry)) {
+                      uint32 features = 0, uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
+                      PipelineCreationLog* log = nullptr) noexcept
+        : set(Desc(allocator, device, registry, log)) {
         Array<uint8> bytes(allocator);
         ready = BuildLibrary(allocator, registry, bytes, shader::ShaderLibraryKind::Engine, 0,
                              false, fill, features, renderPaths) &&
@@ -49,13 +50,16 @@ struct RegistryShaderSet {
     // 라이브러리). materialBundle이 0이 아니면 Project 라이브러리에 엔진 조합을 그 묶음 id로 다시
     // 붙인 머티리얼 묶음 항목을 담는다(묶음 조회 시험). wrongTypeSet이면 타입 집합 SHA를 바꾼다.
     // features는 형식의 능력(shader::ShaderFeature*)이다. 그 능력을 요구하는 타입은 줄 때만 담긴다
-    // (compute 셰이더를 찾는 시험은 ShaderFeatureCompute를 준다). renderPaths도 같다.
+    // (compute 셰이더를 찾는 시험은 ShaderFeatureCompute를 준다). renderPaths도 같다. changedType이
+    // 0이 아니면 이름 hash가 그것인 타입의 코드만 다른 내용으로 만든다(셰이더 하나를 다시 컴파일한
+    // 라이브러리).
     static bool BuildLibrary(Allocator& allocator, const shader::ShaderTypeRegistry& registry,
                              Array<uint8>& out,
                              shader::ShaderLibraryKind kind = shader::ShaderLibraryKind::Engine,
                              uint64 materialBundle = 0, bool wrongTypeSet = false,
                              LayoutFill fill = nullptr, uint32 features = 0,
-                             uint32 renderPaths = shader::ShaderRenderPathForwardPlus) noexcept {
+                             uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
+                             uint64 changedType = 0) noexcept {
         shader::ShaderLibraryBuildDesc build;
         build.kind = materialBundle != 0 ? shader::ShaderLibraryKind::Engine : kind;
         if (!shader::SetShaderFormatFactsId(build.facts, "D3D12_SM6")) {
@@ -95,9 +99,11 @@ struct RegistryShaderSet {
                 return false;
             }
 
-            (void)codes.TryPushBack(static_cast<uint32>(combination.type->nameHash) ^
-                                    static_cast<uint32>(combination.vertexInputType) ^
-                                    (combination.permutationId * 0x9E37'79B9u));
+            (void)codes.TryPushBack(
+                static_cast<uint32>(combination.type->nameHash) ^
+                static_cast<uint32>(combination.vertexInputType) ^
+                (combination.permutationId * 0x9E37'79B9u) ^
+                (combination.type->nameHash == changedType ? 0x8000'0000u : 0u));
             const usize first = values.Size();
             (void)values.TryPushBack(shader::ShaderLibraryValue{
                 shader::ShaderLibraryValueCode,
@@ -127,12 +133,14 @@ struct RegistryShaderSet {
     }
 
     static ShaderSetDesc Desc(Allocator& allocator, graphics::Device& device,
-                              const shader::ShaderTypeRegistry& registry) noexcept {
+                              const shader::ShaderTypeRegistry& registry,
+                              PipelineCreationLog* log = nullptr) noexcept {
         ShaderSetDesc desc;
         desc.allocator = &allocator;
         desc.device = &device;
         desc.registry = &registry;
         desc.formatId = "D3D12_SM6";
+        desc.pipelineLog = log;
         return desc;
     }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PolyteSceneBench.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
@@ -51,7 +52,7 @@ inline RenderLightDesc SunLight() noexcept {
 }
 
 inline VirtualShadowSettings ThreeLevels() noexcept {
-    VirtualShadowSettings settings;
+    VirtualShadowSettings settings = PlainVirtualShadowSettings();
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
     return settings;
@@ -97,8 +98,8 @@ private:
 };
 
 struct CasterBench {
-    explicit CasterBench(uint32 growthRows = GpuSceneGrowthRows)
-        : scene(growthRows), lights(scene.allocator), scheduler(scene.allocator),
+    explicit CasterBench(uint32 growthRows = GpuSceneGrowthRows, double lampRadius = 800.0)
+        : scene(growthRows), lights(scene.allocator, lampRadius), scheduler(scene.allocator),
           state(scene.allocator) {
     }
 

@@ -16,6 +16,11 @@ bool SamePipe(const GraphState& state, uint32 left, uint32 right) noexcept {
     return state.passes[left].async == state.passes[right].async;
 }
 
+graphics::BufferDesc PooledDesc(const ResourceRecord& resource) noexcept {
+    return resource.exported ? resource.bufferDesc
+                             : GraphResourcePool::PooledBufferDesc(resource.bufferDesc);
+}
+
 bool SameResourceKey(const ResourceRecord& left, const ResourceRecord& right) noexcept {
     if (left.kind != right.kind) {
         return false;
@@ -23,7 +28,7 @@ bool SameResourceKey(const ResourceRecord& left, const ResourceRecord& right) no
 
     return left.kind == GraphResourceKind::Texture
                ? GraphResourcePool::SameTextureKey(left.textureDesc, right.textureDesc)
-               : GraphResourcePool::SameBufferKey(left.bufferDesc, right.bufferDesc);
+               : GraphResourcePool::SameBufferKey(PooledDesc(left), PooledDesc(right));
 }
 
 namespace {

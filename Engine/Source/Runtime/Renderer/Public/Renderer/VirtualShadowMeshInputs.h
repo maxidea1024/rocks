@@ -16,9 +16,11 @@ struct VirtualShadowMeshTemplate {
     uint32 instances = 1;
 };
 
-// CS에 올리는 입력 버퍼에서 부분마다의 시작 word와 전체 크기다. 후보는 0부터다. 배치는
+// CS에 올리는 입력 버퍼에서 부분마다의 시작 word와 전체 크기다. 구간의 묶음은 0부터다. 배치는
 // Shared/VirtualShadowMeshLayout.h다.
 struct VirtualShadowMeshPlaces {
+    uint32 runs = 0;
+    uint32 groups = 0;
     uint32 drawLists = 0;
     uint32 lights = 0;
     uint32 cameras = 0;

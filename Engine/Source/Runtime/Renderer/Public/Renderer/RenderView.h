@@ -128,6 +128,7 @@ struct RenderView {
     RaySceneVisualization raySceneVisualization = RaySceneVisualization::None;
     RadiaVisualization radiaVisualization = RadiaVisualization::None;
     PolyteVisualization polyteVisualization = PolyteVisualization::None;
+    VirtualShadowVisualization virtualShadowVisualization = VirtualShadowVisualization::None;
     LayeredVisualization layeredVisualization = LayeredVisualization::None;
     IntVec2 layeredVisualizationPixel{-1, -1};
     bool cameraMotionBlur = true;
