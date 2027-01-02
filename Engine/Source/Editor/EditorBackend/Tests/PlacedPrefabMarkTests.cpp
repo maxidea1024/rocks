@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/ActorDuplicate.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <Prefab/PrefabSpawn.h>
@@ -19,6 +20,7 @@ using namespace rocks;
 namespace placed_prefab_mark_tests_file {
 
 using namespace rocks::placed_prefab_edit_test;
+using editor::DuplicateActorsRecorded;
 using editor::TransactionScope;
 using world_fixture::SubobjectSceneComponent;
 
@@ -135,6 +137,34 @@ TEST(PlacedPrefabMark_EditedValueStaysOverride) {
     REQUIRE(scene.Change(EditedSetting) != 0 && scene.Change(PrefabSetting) != 0);
     CHECK(scene.SavedOverrides() == 1);
     CHECK(scene.Setting() == PrefabSetting);
+}
+
+// 복제한 인스턴스도 원형과 같은 값의 override를 갖고, undo와 redo 뒤에도 잃지 않는다.
+TEST(PlacedPrefabMark_CopyKeepsMarks) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    MarkScene scene(env);
+    REQUIRE(scene.Open());
+    REQUIRE(scene.Change(EditedSetting) != 0 && scene.Change(PrefabSetting) != 0);
+    const ObjectHandle sources[] = {scene.expanded.Expanded()};
+    ObjectHandle copies[1];
+    {
+        TransactionScope scope(scene.History(), "Duplicate");
+        REQUIRE(DuplicateActorsRecorded(scene.History(), scene.GetWorld(), sources, {}, copies));
+    }
+
+    REQUIRE(scene.History().Undo() && scene.History().Redo());
+    REQUIRE(scene.expanded.SaveSettled() && scene.expanded.levels->Close(true) &&
+            scene.expanded.levels->Open(FixedId(GroupLevelId)));
+    PrefabWorld& prefabs = *scene.GetWorld().GetSubsystem<PrefabSubsystem>()->Prefabs();
+    Array<PrefabInstanceId> placed(env.allocator);
+    REQUIRE(prefabs.CollectInstances(scene.Level(), placed));
+    REQUIRE(placed.Size() == 2);
+    for (const PrefabInstanceId id : placed) {
+        const PrefabInstanceRecord* record = prefabs.FindInstance(id);
+        REQUIRE(record != nullptr);
+        CHECK(record->overrides.values.Size() == 1);
+    }
 }
 
 // 표지도 값과 함께 되돌아간다.

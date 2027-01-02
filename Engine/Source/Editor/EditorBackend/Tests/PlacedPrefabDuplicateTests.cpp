@@ -12,6 +12,7 @@
 #include <World/SceneComponent.generated.h>
 #include <WorldTestFixtures/EntityReferenceFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
+#include <WorldTestFixtures/TransientSceneFixture.generated.h>
 
 // 놓은 prefab 인스턴스의 복제 시험이다(Docs/Design/Prefab/41-Pf10dDuplicate.ko.md 16.45.20절):
 // 하나와 여럿, 보통 Actor와 섞인 참조와 부착, undo와 redo, 거부의 까닭.
@@ -34,6 +35,7 @@ using editor::SetPlacedPrefabLabelRecorded;
 using editor::TransactionScope;
 using world_fixture::EntityReferenceProbeComponent;
 using world_fixture::PrefabEventComponent;
+using world_fixture::TransientSceneComponent;
 
 namespace {
 
@@ -290,6 +292,36 @@ TEST(PlacedPrefabDuplicate_AttachedActorMovesOnce) {
     REQUIRE(scene.Duplicate(alone, one));
     CHECK(scene.ParentOf(scene.RootOf(one[0])) == scene.RootOf(instance));
     CHECK(scene.PlaceOf(one[0]) == before + Vec3d(CopyOffset, 0.0, 0.0));
+}
+
+// 저장하지 않는 객체는 사본에 없다. 그것을 가리키던 참조는 비고, 거기 붙은 Actor는 그 위의 부모에
+// 붙으며 World 자리를 지킨다.
+TEST(PlacedPrefabDuplicate_UnsavedPartsAreDropped) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DuplicateScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    const ObjectHandle instance = scene.expanded.Expanded();
+    const ObjectHandle plain = scene.SpawnPlain();
+    REQUIRE(!plain.IsNull());
+    auto dropped = world.AddComponent<TransientSceneComponent>(instance);
+    REQUIRE(dropped);
+    REQUIRE(world.With<SceneComponent>(dropped.Value(), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(scene.RootOf(instance), AttachmentRules::KeepWorldTransform());
+    }));
+    REQUIRE(world.With<SceneComponent>(scene.RootOf(plain), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(dropped.Value(), AttachmentRules::KeepWorldTransform());
+    }));
+    REQUIRE(!scene.AddProbe(plain, dropped.Value()).IsNull());
+    const Vec3d before = scene.PlaceOf(plain);
+    const ObjectHandle sources[] = {plain, instance};
+    ObjectHandle copies[2];
+    REQUIRE(scene.Duplicate(sources, copies));
+    CHECK(scene.PartOf<TransientSceneComponent>(copies[1]).IsNull());
+    CHECK(scene.Pointed(scene.PartOf<ReferenceProbeComponent>(copies[0])).IsNull());
+    CHECK(scene.ParentOf(scene.RootOf(copies[0])) == scene.RootOf(copies[1]));
+    CHECK(scene.PlaceOf(copies[0]) == before + Vec3d(CopyOffset, 0.0, 0.0));
 }
 
 // 그대로 저장하지 못하는 인스턴스는 까닭과 함께 거부하고, 함께 고른 것도 만들지 않는다.

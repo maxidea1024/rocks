@@ -112,7 +112,7 @@
 | 되돌리기 | 섞인 목록의 undo와 redo가 같은 handle을 주고, 참조와 부착이 이어진다 |
 | 실패 | 거부마다 World가 그대로다. 할당 실패를 자리마다 일으켜도 반쯤 만든 사본이 없다 |
 
-`PlacedPrefabDuplicateTests.cpp`와 `PrefabPlacementCopyTests.cpp`에 있다. 아직 없는 것은 빠지는 객체, 표지, 레벨 인스턴스, 기즈모와 지형 brush의 거르기다.
+`PlacedPrefabDuplicateTests.cpp`와 `PrefabPlacementCopyTests.cpp`에 있다. 표지는 `PlacedPrefabMarkTests.cpp`가 본다. 아직 없는 것은 레벨 인스턴스, 기즈모와 지형 brush의 거르기다.
 
 **수치.** 인스턴스 1,000개의 복제, undo, redo 시간과 기록 메모리를 Development에서 잰다.
 
