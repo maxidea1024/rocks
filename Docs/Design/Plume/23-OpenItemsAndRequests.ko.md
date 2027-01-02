@@ -120,6 +120,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO56 | 입자 정렬 판단 blend 집합(Renderer는 반투명 pass 전부, UE는 Translucent·AlphaComposite·AlphaHoldout) — 결과 색은 같고 Additive·Modulate 정렬 비용만 다름 | PUR22(Renderer 몫) | Renderer 규칙(10.18.5절) |
 | PUO59 | 컴포넌트 User override 머티리얼의 사용 대상 알림·"사용 대상에 추가" 명령, 레벨·prefab 쿠킹의 override 진단, 렌더러 알림, 편집기가 컴파일마다 `PlumeRefreshRendererStaticValues`를 부름 | PU15–PU16 | 렌더러 실행 중 Warning과 `plume-refresh-static-values` 명령(10.19.3·10.19.4.4절) |
 | PUO60 | 입자 메시의 LOD 스트리밍 요청(UE `GetStreamingMeshInfo`) | TextureStreaming TS5(메시 LOD 스트리밍) | 메시 전체 상주(10.21.1절) |
+| PUO63 | 입자 스크립트의 채널 `Write`·`Append` 병렬 실행(덩어리마다 수를 세고 차례 합으로 자리 주기) — 지금은 행 차례 직렬(PUD592) | 큰 입자 수의 쓰기 비용을 잴 때(PU11g) | 입자 스크립트가 한 스레드로 돎(12.15.5절) |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록
