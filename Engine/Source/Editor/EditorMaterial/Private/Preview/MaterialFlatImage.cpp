@@ -237,6 +237,7 @@ bool MaterialFlatImage::Update() noexcept {
         return true;
     }
 
+    bool isProblemGone = false;
     if (canDraw && reading.version != version_) {
         if (const MaterialFlatProblem problem = ProblemOf(reading);
             problem != MaterialFlatProblem::None) {
@@ -252,6 +253,10 @@ bool MaterialFlatImage::Update() noexcept {
             needsBrush_ = false;
             return Refuse(MaterialFlatProblem::Material);
         }
+
+        // 그릴 수 있는 새 판이 왔으므로 텍스처를 읽는 동안에도 앞 판의 문제를 보이지 않는다.
+        isProblemGone = problem_ != MaterialFlatProblem::None;
+        problem_ = MaterialFlatProblem::None;
     }
 
     if (textures_.Update() && brush_) {
@@ -271,7 +276,8 @@ bool MaterialFlatImage::Update() noexcept {
 
     if (!canDraw || textures == MaterialNodeTextureState::Waiting) {
         // 놓을 텍스처를 읽는 그림은 남기지 않는다.
-        return isStale_ && Refuse(MaterialFlatProblem::None);
+        const bool isDropped = isStale_ && Refuse(MaterialFlatProblem::None);
+        return isDropped || isProblemGone;
     }
 
     needsBrush_ = false;

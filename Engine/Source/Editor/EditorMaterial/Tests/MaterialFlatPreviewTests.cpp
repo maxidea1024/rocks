@@ -367,7 +367,8 @@ TEST(MaterialFlatImage_ExplainsLimits) {
     fakes.materials->reading.state = MaterialFlatState::Ready;
     CHECK(image.Update() && image.Problem() == MaterialFlatProblem::ParameterCollection);
 
-    // 배치가 맞는 값이 있으면 막지 않고, 다르면 까닭을 알린다.
+    // 배치가 맞는 값이 있으면 막지 않고, 다르면 까닭을 알린다. 텍스처를 기다리는 동안에도 앞 판의
+    // 까닭은 남지 않는다.
     material::MaterialCollectionValues collection;
     collection.collection = FlatTexture;
     REQUIRE(fakes.materials->artifacts[0].collectionLayouts.TryPushBack(ContentHash{}));
@@ -375,8 +376,8 @@ TEST(MaterialFlatImage_ExplainsLimits) {
     fakes.materials->desc.parameterCollections =
         Span<const material::MaterialCollectionValues>(&collection, 1);
     REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface, used));
-    (void)image.Update();
-    CHECK(image.Problem() == MaterialFlatProblem::None);
+    CHECK(image.Update() && image.Problem() == MaterialFlatProblem::None && image.IsPreparing());
+    CHECK(!image.Update());
     collection.layout.bytes[0] = 1;
     REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface, used));
     CHECK(image.Update() && image.Problem() == MaterialFlatProblem::ParameterCollection);
