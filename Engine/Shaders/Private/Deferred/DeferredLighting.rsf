@@ -53,11 +53,19 @@ float4 ReflectionEnvironmentPixel(float4 svPosition : SV_Position) : SV_Target0 
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 
-    const DeferredPixel decoded = DecodeDeferredPixel(svPosition);
+    DeferredPixel decoded = DecodeDeferredPixel(svPosition);
+    float3 skyNormal = decoded.gbuffer.normal;
+    // 캡처의 면은 반사광을 지우므로 ClearCoat의 겉층도 없다(Forward+의 ForwardSkyLight와 같다). 확산광은 그대로 아래
+    // 법선으로 받는다.
+    if (IsCaptureFaceView() && SkyLightingUsesClearCoatLayers(decoded.lit.shading)) {
+        skyNormal = SkyLightingBottomNormal(decoded.lit.shading, skyNormal);
+        decoded.lit.shading.shadingModel = ShadingModelDefaultLit;
+    }
+
     const float viewDepth = mul(float4(decoded.position, 1.0), translatedWorldToView).z;
     const float4 ssr = DeferredScreenReflections(svPosition);
     const LightingSplit sky =
-        DeferredSkyLighting(decoded.lit.shading, decoded.gbuffer.normal, decoded.cameraVector,
+        DeferredSkyLighting(decoded.lit.shading, skyNormal, decoded.cameraVector,
                             saturate(decoded.surface.roughness), decoded.gbuffer.ambientOcclusion, decoded.screenAo,
                             decoded.position, svPosition, viewDepth, ssr);
     // 화면 간접 확산광(VoxelConeTracing 36.4b절 VC4c, Radia 37.5m절 6 — Forward+와 같은 함수)이다.
