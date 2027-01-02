@@ -72,6 +72,9 @@ public static class ReflectionHeaderScan
         text.Contains(ShaderParameterWord, StringComparison.Ordinal) &&
         ShaderParameterMarkup.IsMatch(WithoutPreprocessorLines(CppSourceText.WithoutCommentsAndLiterals(text)));
 
+    /// <summary>header(헤더 파일의 내용)에 리플렉션이나 셰이더 파라미터 표지가 있는가다. 내용을 이미 읽은 검사가 쓴다.</summary>
+    public static bool HasAnyMarkup(byte[] header) => MarksIn(header) != HeaderMarks.None;
+
     /// <summary>
     /// <see cref="Discover"/>와 같은 범위·순서로 셰이더 파라미터 구조체 헤더를 찾는다(MetaCompiler 셰이더 파라미터 모드의 입력 — 16.2절 SSD49).
     /// </summary>
@@ -112,7 +115,7 @@ public static class ReflectionHeaderScan
 
                 foreach (string full in Headers(directory, [], snapshot))
                 {
-                    if (!seen.Add(full) || (snapshot.Marks(full, ReadMarks) & wanted) == 0)
+                    if (!seen.Add(full) || (snapshot.Marks(full, MarksOf) & wanted) == 0)
                     {
                         continue;
                     }
@@ -148,7 +151,7 @@ public static class ReflectionHeaderScan
         }
 
         return snapshot.Search<string>([nameof(MarkedOutside), root, .. skipped],
-            () => [.. Headers(root, skipped, snapshot).Where(path => (snapshot.Marks(path, ReadMarks) & HeaderMarks.Reflection) != 0)
+            () => [.. Headers(root, skipped, snapshot).Where(path => (snapshot.Marks(path, MarksOf) & HeaderMarks.Reflection) != 0)
                 .Order(StringComparer.Ordinal)]);
     }
 
@@ -181,7 +184,7 @@ public static class ReflectionHeaderScan
                 .Select(child => Path.GetFullPath(Path.Join(directory, child.Name))).Where(child => !others.Contains(child))];
         });
         string[] paths = [.. headers.Distinct(PathComparer)];
-        ParallelReads.For(paths.Length, index => Attempt(() => snapshot.Marks(paths[index], ReadMarks)));
+        ParallelReads.For(paths.Length, index => Attempt(() => snapshot.Marks(paths[index], MarksOf)));
     }
 
     private static void Attempt(Action read)
@@ -196,13 +199,26 @@ public static class ReflectionHeaderScan
         }
     }
 
-    // path(헤더 파일)의 표지다. 파일을 byte로 한 번 읽어 두 종류를 함께 판정한다. 표지 낱말(ROCKS_ + 꼬리)이 없으면 문자열로 바꾸지 않는다 —
+    // 표지를 판정하는 코드다. 이 코드가 든 도구를 다시 지으면 기억한 판정을 모두 버린다.
+    private static readonly string Recognizer = string.Join('/', new[] { typeof(ReflectionHeaderScan), typeof(CppSourceText) }
+        .Select(type => type.Module.ModuleVersionId.ToString("N")));
+
+    // path(헤더 파일)의 표지다. 파일 정체와 판정 코드가 기억한 것과 같으면 열지 않는다(Docs/Design/BuildReuse 9.15절).
+    private static HeaderMarks MarksOf(string path) => MarksStamp(path) is FileStamp stamp
+        ? Enum.Parse<HeaderMarks>(FileHashCache.HeaderMarks.Get(path, stamp, static file => ReadMarks(file).ToString("D"), MarksStamp))
+        : ReadMarks(path);
+
+    private static FileStamp? MarksStamp(string path) =>
+        Fingerprints.Stamp(path) is FileStamp stamp ? stamp with { FileId = stamp.FileId + "/" + Recognizer } : null;
+
+    // path(헤더 파일)의 표지를 읽는다. 파일을 byte로 한 번 읽어 두 종류를 함께 판정한다. 표지 낱말(ROCKS_ + 꼬리)이 없으면 문자열로 바꾸지 않는다 —
     // 대부분의 헤더가 여기서 끝난다(no-op 빌드가 모든 헤더를 훑는다, Docs/Design/BuildReuse 9.2절). 낱말이 있으면
     // File.ReadAllText와 같은 해석(UTF-8, BOM 감지)으로 원문을 만들어 text 판정(textMarked)을 부른다. UTF-16·UTF-32 BOM 파일은 byte로
     // 거르지 않는다.
-    private static HeaderMarks ReadMarks(string path)
+    private static HeaderMarks ReadMarks(string path) => MarksIn(File.ReadAllBytes(path));
+
+    private static HeaderMarks MarksIn(byte[] bytes)
     {
-        byte[] bytes = File.ReadAllBytes(path);
         ReadOnlySpan<byte> head = bytes;
         bool wide = head.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]) || head.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]) ||
             head.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0xFE, 0xFF]);

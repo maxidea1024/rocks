@@ -125,6 +125,15 @@ internal static class ThirdPartyPolicyTests
                 fixture.Write(Upstream + "/fake.h", "#pragma once\n#pragma clang diagnostic ignored \"-Wshadow\"\nint Fake(void);\n");
                 WriteManifest(fixture, manifest => manifest);
             });
+            foreach (string markup in new[] { "ROCKS_STRUCT()\nstruct Value {};\n", "ROCKS_SHADER_PARAMETERS(Values)\n" })
+            {
+                ExpectFailure("engine markup in an upstream header", fixture =>
+                {
+                    fixture.Write(Upstream + "/fake.h", FakeHeader + markup);
+                    WriteManifest(fixture, manifest => manifest);
+                }, "cannot declare reflected types or shader parameters");
+            }
+
             ExpectFailure("translation unit outside manifest files", fixture =>
                 WriteManifest(fixture, manifest => Replace(manifest, "\"fake-1.0/fake.c\"", "\"fake-1.0/missing.c\"")));
             ExpectFailure("unregistered glue file", fixture => fixture.Write(Library + "/Other.c", "int Other(void) { return 0; }\n"));
