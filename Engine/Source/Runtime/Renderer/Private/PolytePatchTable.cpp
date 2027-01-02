@@ -1,7 +1,8 @@
-#include <PolytePatchTableData.h>
 #include <Renderer/PolytePatchTable.h>
 #include <Shared/PolytePatchTableLayout.h>
 #include <Shared/PolyteTessellationLayout.h>
+
+#include "PolytePatchTableData.h"
 
 namespace rocks::render {
 namespace {

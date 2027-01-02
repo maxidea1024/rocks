@@ -54,8 +54,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolytePatchTableMaxTriangles ==
                            "no pattern has more triangles than the regular grid");
 ROCKS_SHADER_STATIC_ASSERT(PolytePatchTableMaxVertices <= PolytePatternVertexMask,
                            "a vertex count fits in its bits");
-ROCKS_SHADER_STATIC_ASSERT(PolytePatchTableMaxTriangles <= 0xffffffffu >>
-                               PolytePatternTriangleShift,
+ROCKS_SHADER_STATIC_ASSERT(PolytePatchTableMaxTriangles < 1u << (32u - PolytePatternTriangleShift),
                            "a triangle count fits in its bits");
 ROCKS_SHADER_STATIC_ASSERT(PolytePatchTableMaxWords <= PolytePatternStartMask,
                            "a data start fits in its bits");

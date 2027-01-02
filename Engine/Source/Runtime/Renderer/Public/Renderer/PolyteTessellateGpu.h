@@ -15,6 +15,8 @@
 
 namespace rocks::render {
 
+struct PolyteVirtualShadowInputs;
+
 // 변위 머티리얼 하나가 쓰는 칸(메인 view는 셰이딩 bin 번호)이다.
 struct PolyteDisplacedColumn {
     uint32 column = 0;
