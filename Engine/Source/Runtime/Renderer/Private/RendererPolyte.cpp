@@ -107,7 +107,7 @@ Result<void> RendererPolyte::UpdateSections(RenderScene& scene, const RenderMesh
         }
     }
 
-    if (auto updated = table->Update(scene, meshes, materials); !updated) {
+    if (auto updated = table->Update(scene, meshes, materials, settings_.tessellation); !updated) {
         return updated;
     }
 

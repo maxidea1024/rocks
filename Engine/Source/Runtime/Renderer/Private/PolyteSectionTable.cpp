@@ -72,7 +72,10 @@ PolyteSectionTable::PolyteSectionTable(Allocator& allocator, uint32 capacity) no
 }
 
 Result<void> PolyteSectionTable::Update(const RenderScene& scene, const RenderMeshTable& meshes,
-                                        const RenderMaterialTable& materials) noexcept {
+                                        const RenderMaterialTable& materials,
+                                        bool tessellates) noexcept {
+    rewritesAll_ = rewritesAll_ || tessellates_ != tessellates;
+    tessellates_ = tessellates;
     if (rows_.Size() < scene.RowCount()) {
         if (auto resized = rows_.TryResize(scene.RowCount()); !resized) {
             return resized;
@@ -99,7 +102,29 @@ Result<void> PolyteSectionTable::Update(const RenderScene& scene, const RenderMe
         }
     }
 
+    if (rewritesAll_) {
+        // 바뀐 행은 앞에서 이미 적었다. 다시 적어도 값이 같아 올리지 않는다.
+        const usize rowCount = math::Min(rows_.Size(), usize{scene.RowCount()});
+        for (usize index = 0; index < rowCount; ++index) {
+            if (rows_[index].count == 0) {
+                continue;
+            }
+
+            if (auto written =
+                    WriteStates(scene, materials, static_cast<uint32>(index), rows_[index]);
+                !written) {
+                return written;
+            }
+        }
+
+        rewritesAll_ = false;
+    }
+
     return dirty_.BuildRanges(static_cast<uint32>(states_.Size()));
+}
+
+bool PolyteSectionTable::DrawsFlatEverywhere(const RenderMaterial* material) const noexcept {
+    return NeverMoves(material) || (!tessellates_ && OnlyDisplaces(material));
 }
 
 Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
@@ -295,13 +320,13 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
                                           ? polyte_layout::PolyteSectionPixelAnimation
                                           : 0u;
             // 미는 표면은 다른 pass가 깊이를 머티리얼로 그리는지와 상관없이 스스로 래스터한다.
-            scratch_[item.section] |=
-                material != nullptr && material->traits.usesDisplacement && !NeverMoves(material)
-                    ? polyte_layout::PolyteSectionDisplaced |
-                          polyte_layout::PolyteSectionMaterialRaster
-                    : 0u;
+            scratch_[item.section] |= material != nullptr && material->traits.usesDisplacement &&
+                                              !DrawsFlatEverywhere(material)
+                                          ? polyte_layout::PolyteSectionDisplaced |
+                                                polyte_layout::PolyteSectionMaterialRaster
+                                          : 0u;
         } else if (item.pass == MeshPass::MaterialDepth &&
-                   !NeverMoves(materials.Find(item.material))) {
+                   !DrawsFlatEverywhere(materials.Find(item.material))) {
             scratch_[item.section] |= polyte_layout::PolyteSectionMaterialRaster;
         }
     }

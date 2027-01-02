@@ -481,11 +481,12 @@ void CheckPolyteSceneCapture(const PolyteSceneImages& polyte, const PolyteSceneI
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,
                              PolyteSceneCheck check) noexcept;
 // 변위를 끈 그림이 보통 메시와 뚜렷이 다른지 본다. 그렇지 않으면 위의 대조가 변위를 보지 않는다.
-// 변위가 모두 사라진 그림(faded)이 변위를 끈 그림(flat)과 같고, 밀기만 하는 왼쪽 구를 나누지
-// 않았는지 본다(Docs/Design/Polyte 9.4.2절).
+// 변위가 모두 사라진 그림(faded)이 변위를 끈 그림(flat)과 같고, 둘 다 밀기만 하는 왼쪽 구를
+// 나누지 않았는지 본다(Docs/Design/Polyte 9.4.2절). displaced는 변위를 켠 같은 장면이다.
 void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
-                                       const PolyteSceneImages& flat, const PolyteSceneRun& run,
-                                       PolyteSceneCheck check) noexcept;
+                                       const PolyteSceneImages& flat,
+                                       const PolyteSceneImages& displaced,
+                                       const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
 // 머티리얼의 변위 값을 run에 맞춘다(fadesDisplacement). 밀기만 하는 머티리얼이면 displacesOnly가
 // 참이다.
 void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,

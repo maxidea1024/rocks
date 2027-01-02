@@ -14695,7 +14695,7 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                                 content, meshes, flatRun, true, true, removals, flat, skipped) &&
                 DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
                                 content, meshes, fadedRun, true, true, removals, faded, skipped)) {
-                CheckPolyteSceneFadedDisplacement(faded, flat, flatRun, &Check);
+                CheckPolyteSceneFadedDisplacement(faded, flat, polyte, flatRun, &Check);
             }
 
             PolyteSceneRun movedRun = run;

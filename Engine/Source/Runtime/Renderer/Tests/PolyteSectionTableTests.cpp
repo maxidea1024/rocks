@@ -207,6 +207,50 @@ TEST(PolyteSectionTable_HoldsTheFlatDepth) {
     }
 }
 
+// 나누기를 끄면 밀기만 하는 머티리얼은 보통 섹션이다. 켜고 끄는 것만으로 모든 줄을 다시 적는다.
+TEST(PolyteSectionTable_FollowsTheTessellationSetting) {
+    using Options = renderer_test::TestMaterialOptions;
+    constexpr uint32 Raster =
+        polyte_layout::PolyteSectionDisplaced | polyte_layout::PolyteSectionMaterialRaster;
+    const RenderMaterialId moving{SlotHandle{26, 1}};
+    const RenderMaterialId waving{SlotHandle{27, 1}};
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.AddMaterial(moving, [](Options& options) {
+        options.usesDisplacement = true;
+        options.displacement.magnitude = 8.0f;
+    }));
+    REQUIRE(bench.AddMaterial(waving, [](Options& options) {
+        options.usesDisplacement = true;
+        options.usesWpo = true;
+        options.displacement.magnitude = 8.0f;
+    }));
+    REQUIRE(bench.Add(0, moving) && bench.Add(1, waving) && bench.Add(2, DrawMaterialId));
+    PolyteSectionTable& sections = *bench.Sections();
+    const auto raster = [&sections](uint32 row) noexcept {
+        return sections.States()[sections.StartOf(row) - 1u] & Raster;
+    };
+    const uint32 bin = sections.BinsOf(0)[0];
+    CHECK(raster(0) == Raster && raster(1) == Raster && raster(2) == 0u);
+    sections.MarkUploaded();
+
+    PolyteSettings settings = bench.polyte.Settings();
+    settings.tessellation = false;
+    bench.polyte.SetSettings(settings);
+    REQUIRE(bench.Apply());
+    CHECK(raster(0) == 0u && raster(1) == Raster && raster(2) == 0u);
+    CHECK(sections.DirtyRanges().Size() == 1);
+    CHECK(sections.BinsOf(0)[0] == bin && sections.IsDrawable(0));
+    sections.MarkUploaded();
+    REQUIRE(bench.Apply());
+    CHECK(sections.DirtyRanges().IsEmpty());
+
+    settings.tessellation = true;
+    bench.polyte.SetSettings(settings);
+    REQUIRE(bench.Apply());
+    CHECK(raster(0) == Raster && raster(1) == Raster && raster(2) == 0u);
+}
+
 // 숨긴 섹션과 외곽선에서 뺀 섹션은 줄의 bit로 남는다(Docs/Design/Renderer 49.10절). 숨긴 섹션은
 // 셰이딩 bin이 없고, 행은 그대로 Polyte로 그린다. 외곽선 bit만 바뀌어도 줄을 다시 올린다.
 TEST(PolyteSectionTable_SectionStates) {
@@ -315,7 +359,7 @@ TEST(PolyteSectionTable_FullTableFallsBack) {
     SceneChangeList changes;
     changes.adds = adds;
     REQUIRE(scene.ApplyInstanceChanges(changes, bench.meshes, bench.materials, 1));
-    REQUIRE(small.Update(scene, bench.meshes, bench.materials));
+    REQUIRE(small.Update(scene, bench.meshes, bench.materials, true));
     CHECK((small.StartOf(0) != 0) != (small.StartOf(1) != 0));
     CHECK(!small.TakeRecovered());
 
@@ -329,16 +373,16 @@ TEST(PolyteSectionTable_FullTableFallsBack) {
     swap.removes = removes;
     swap.materialAssignments = repaint;
     REQUIRE(scene.ApplyInstanceChanges(swap, bench.meshes, bench.materials, 2));
-    REQUIRE(small.Update(scene, bench.meshes, bench.materials));
+    REQUIRE(small.Update(scene, bench.meshes, bench.materials, true));
     if (small.StartOf(1u - dropped) == 0) {
         // 지운 행보다 먼저 보았으면 다음 갱신에서 얻는다.
-        REQUIRE(small.Update(scene, bench.meshes, bench.materials));
+        REQUIRE(small.Update(scene, bench.meshes, bench.materials, true));
     }
 
     CHECK(small.StartOf(1u - dropped) != 0 && small.StartOf(dropped) == 0);
     CHECK(small.TakeRecovered() && !small.TakeRecovered());
     scene.Clear(bench.meshes, bench.materials);
-    REQUIRE(small.Update(scene, bench.meshes, bench.materials));
+    REQUIRE(small.Update(scene, bench.meshes, bench.materials, true));
     CHECK(small.StartOf(0) == 0 && small.StartOf(1) == 0);
 }
 

@@ -113,7 +113,7 @@ view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessell
 
 | CVar | 기본 | 내용 |
 |---|---|---|
-| `render.polyte.tessellation` | true | 끄면 변위 머티리얼도 변위 0, factor 1로 그린다 |
+| `render.polyte.tessellation` | true | 끄면 변위 머티리얼도 변위 없이 그린다. 밀기만 하는 머티리얼은 보통 래스터로 간다(9.4.2절) |
 | `render.polyte.dicing_rate` | 2 | 작은 삼각형 변의 목표 길이. `render.polyte.max_pixels_per_edge`의 배수다(UE `r.Nanite.DicingRate`) |
 | `render.polyte.max_patches` | 1048576 | 완성 patch와 나눌 patch 목록 각각의 상한 |
 | `render.polyte.max_micro_triangles` | 8388608 | 작은 삼각형 목록의 상한 |
@@ -158,6 +158,7 @@ fade가 끝난 거리의 표면은 밀리지 않고 나눌 것도 없다. 그런
 - 0이면 어디서도 평평하게 그리지 않는다. fade를 끈 머티리얼이 그렇다.
 - 음수면 그림자에서만 평평하게 그리지 않는다. 그림자의 변위는 0이 아니라 가장 작은 값으로 간다(9.2절). 가장 작은 값이 0이 아니면 그림자의 표면은 멀어도 밀려 있다.
 - WPO나 opacity mask를 함께 쓰는 머티리얼은 지금처럼 나누는 길로 그린다. 변위가 없어도 머티리얼 셰이더가 정점이나 픽셀을 정하는데, 그 길의 셰이더는 patch를 읽는다. UE는 이때 변위 없는 머티리얼 래스터 bin으로 보낸다.
+- `render.polyte.tessellation`을 끄면 밀기만 하는 머티리얼의 섹션은 표에 보통 섹션으로 적는다(`PolyteSectionTable::Update`). 전에는 변위만 0으로 하고 나누는 길로 그려, 삼각형마다 patch 하나를 써서 꺼도 목록이 찼다. UE도 이 설정이면 `bDisplacement`를 끄고 보통 래스터로 그린다(`NaniteCullRaster.cpp`). WPO나 마스크를 함께 쓰는 머티리얼은 여전히 factor 1로 나누는 길을 지난다.
 - voxel cluster는 밀지 않으므로 이 판정을 하지 않는다(10.6.4절).
 - Radia 카드는 변위를 그리지 않으므로 표를 주지 않는다.
 - 변위의 길이가 0인 섹션(`magnitude`가 0)은 거리와 상관없이 밀지 않으므로, 표에 처음부터 보통 섹션으로 적는다. WPO나 마스크를 함께 쓰면 적지 않는다.

@@ -1665,6 +1665,14 @@
 - **아직 확인하지 않은 것:** 고친 판으로 같은 컷을 찍은 화면. 다 커진 목록이 넘쳤다는 것은 짐작이다.
 - **스펙:** [Polyte 9.4.1절](../Design/Polyte/09-Displacement.ko.md)
 
+### 7.120 `render.polyte.tessellation=0`이어도 `Displaced Polyte surfaces do not fit` 경고가 나온다
+
+- **증상:** 변위를 껐는데도 patch 목록이 찼다는 경고가 나오고, patch 수와 작은 삼각형 수가 거의 같다.
+- **원인:** 이 설정은 변위의 길이와 나누는 배율만 0으로 했다. 변위 머티리얼은 그대로 나누는 길로 그려, 삼각형마다 patch 하나를 썼다.
+- **고침:** 밀기만 하는 머티리얼은 섹션 상태 표에 보통 섹션으로 적어 보통 래스터로 그린다(`PolyteSectionTable::DrawsFlatEverywhere`). WPO나 마스크를 함께 쓰는 머티리얼은 여전히 patch를 쓴다.
+- **아직 확인하지 않은 것:** 고친 판의 화면과 활공에서의 수.
+- **스펙:** [Polyte 9.4.2절](../Design/Polyte/09-Displacement.ko.md)
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.

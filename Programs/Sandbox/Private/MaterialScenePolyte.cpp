@@ -1292,17 +1292,25 @@ void CheckPolyteSceneRefit(const PolyteSceneImages& cut, const PolyteSceneImages
 }
 
 void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
-                                       const PolyteSceneImages& flat, const PolyteSceneRun& run,
-                                       PolyteSceneCheck check) noexcept {
+                                       const PolyteSceneImages& flat,
+                                       const PolyteSceneImages& displaced,
+                                       const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
     CheckPolyteScene(faded, flat, run, check);
-    printf("    scene PY faded displacement: %u patches, %u without tessellation; shadow lists %u, "
-           "%u\n",
-           faded.patches, flat.patches, faded.shadowPatches, flat.shadowPatches);
-    // 오른쪽 구는 WPO를 함께 써서 사라진 뒤에도 나누는 길로 그린다.
-    check(faded.patches != 0 && faded.patches < flat.patches,
+    printf("    scene PY faded displacement: %u patches, %u without tessellation, %u displaced; "
+           "shadow lists %u, %u, %u\n",
+           faded.patches, flat.patches, displaced.patches, faded.shadowPatches, flat.shadowPatches,
+           displaced.shadowPatches);
+    // 오른쪽 구는 WPO를 함께 써서 변위가 없어도 나누는 길로 그린다.
+    check(faded.patches != 0 && faded.patches < displaced.patches,
           "scene PY surfaces whose displacement faded out are not split");
-    check(run.scene != PolyteSceneCase::Shadowed || faded.shadowPatches < flat.shadowPatches,
-          "scene PY shadows of surfaces whose displacement faded out are not split");
+    check(flat.patches != 0 && flat.patches < displaced.patches,
+          "scene PY surfaces are not split without tessellation");
+    if (run.scene == PolyteSceneCase::Shadowed) {
+        check(faded.shadowPatches < displaced.shadowPatches,
+              "scene PY shadows of surfaces whose displacement faded out are not split");
+        check(flat.shadowPatches < displaced.shadowPatches,
+              "scene PY shadows are not split without tessellation");
+    }
 }
 
 void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,

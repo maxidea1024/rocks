@@ -227,7 +227,9 @@ constinit CVar<int32> PolyteMaxMaterialClustersVar =
 constinit CVar<int32> PolyteTessellationVar =
     cvar::Var("render.polyte.tessellation", 1)
         .Help("Divide the triangles of Polyte materials that use Displacement and move them. When "
-              "it is off, these materials are drawn without displacement (UE "
+              "it is off, these materials are drawn without displacement, and those that only "
+              "displace use the ordinary raster, which does not count against "
+              "render.polyte.max_patches (UE "
               "r.Nanite.Tessellation).")
         .Range(0, 1);
 
