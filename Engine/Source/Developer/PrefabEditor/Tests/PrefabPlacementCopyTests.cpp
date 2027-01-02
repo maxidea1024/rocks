@@ -217,6 +217,19 @@ TEST(PrefabPlacement_CopyPairsEveryObject) {
 
     CHECK(root);
     CHECK(added);
+    // 놓기 전에 알려 준 Entity 값이 놓은 사본의 값이다.
+    CHECK(!copy.entities.IsEmpty());
+    for (const PrefabCopyEntity& entity : copy.entities) {
+        CHECK(entity.ids.from == side.world->GetEntityId(entity.actor));
+        bool matched = false;
+        for (const ObjectReplacement& pair : pairs) {
+            matched = matched || (pair.from == entity.actor &&
+                                  side.world->GetEntityId(pair.to) == entity.ids.to);
+        }
+
+        CHECK(matched);
+    }
+
     auto stale = AppendPrefabCopyPairs(*side.prefabs, PrefabInstanceId{}, copy, pairs);
     CHECK(!stale && stale.Error() == ErrorCode::StaleHandle);
 }
