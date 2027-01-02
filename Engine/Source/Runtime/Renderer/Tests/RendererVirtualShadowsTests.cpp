@@ -340,8 +340,8 @@ TEST(RendererVirtualShadows_UndrawnMeshesAreDrawnAgain) {
     CHECK(shadows.ReportUndrawnMeshes(0, draws.View()));
 }
 
-// 시야각이나 설정이 바뀌어 WPO를 끄는 단계가 달라지면 그런 물체의 페이지를 버린다. 그런 물체가 없으면 버릴
-// 것이 없다. 직교 화면은 단계로 끄지 않는다.
+// 시야각이나 설정이 바뀌어 WPO를 끄는 단계가 달라지면 그런 물체의 페이지를 버린다. 그런 물체가
+// 없으면 버릴 것이 없다. 직교 화면은 단계로 끄지 않는다.
 TEST(RendererVirtualShadows_WorldOffsetStopsFollowTheView) {
     for (uint32 stops = 0; stops < 2; ++stops) {
         SystemAllocator allocator;
@@ -378,6 +378,7 @@ TEST(RendererVirtualShadows_WorldOffsetStopsFollowTheView) {
         REQUIRE(bench.Frame());
         CHECK(bench.Virtual().Invalidations().IsEmpty());
         bench.settings.virtualShadows.worldOffsetLodBias = 1;
+        bench.renderer.SetSystemSettings(bench.settings);
         REQUIRE(bench.Frame());
         CHECK(bench.Virtual().Settings().worldOffsetLodBias == 1);
         CHECK(matches() && bench.Virtual().Invalidations().IsEmpty() == (stops == 0));
