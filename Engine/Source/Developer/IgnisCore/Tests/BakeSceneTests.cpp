@@ -392,6 +392,19 @@ ErrorCode ReadPatched(Allocator& allocator, const RawChunks& raw, BakeSceneChunk
     return ErrorOf(ReadBakeScene(file.View(), scene));
 }
 
+// 인스턴스 1(LOD 1, 할당 없음, 둘째 조합)의 표면을 빌리는 인스턴스를 끝에 더한다.
+BakeInstance& AddBorrower(BakeScene& scene, uint32 subIndex) noexcept {
+    BakeInstance borrower = scene.instances[1];
+    borrower.key = Key(3, 0);
+    borrower.subIndex = subIndex;
+    borrower.localToWorld = Shifted(7.0f, 8.0f, 9.0f);
+    borrower.firstMaterial = static_cast<uint32>(scene.instanceMaterials.Size());
+    borrower.surfaceInstance = 1;
+    CHECK(scene.instances.TryPushBack(borrower).IsOk());
+    CHECK(scene.instanceMaterials.TryPushBack(1).IsOk());
+    return scene.instances[scene.instances.Size() - 1];
+}
+
 } // namespace
 
 // 14.8.7절: 손으로 꾸린 장면(하늘·IES 있음·없음)을 쓰고 읽으면 같다. 두 번 쓰면 byte가 같다.
@@ -892,6 +905,57 @@ TEST(BakeScene_WriteRejectsInvalidScene) {
         // Masked에는 투과 채널이 없다.
         value.materialCombos[0].instanceChannels.transmission = true;
     }));
+}
+
+TEST(BakeScene_InstancesBorrowSurfaces) {
+    SystemAllocator allocator;
+    BakeScene scene(allocator);
+    MakeScene(scene, true);
+    (void)AddBorrower(scene, 0);
+    (void)AddBorrower(scene, 1);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteBakeScene(scene, bytes).IsOk());
+    BakeScene loaded(allocator);
+    REQUIRE(ReadBakeScene(bytes.View(), loaded).IsOk());
+    CHECK(loaded.instances == scene.instances);
+    CHECK((loaded.instances[4].surfaceInstance == 1 && loaded.instanceSurfaces.Size() == 3));
+
+    const auto rejected = [&](auto&& change) noexcept {
+        BakeScene broken(allocator);
+        MakeScene(broken, true);
+        (void)AddBorrower(broken, 0);
+        change(broken, broken.instances[3]);
+        return ErrorOf(ValidateBakeScene(broken)) == ErrorCode::InvalidArgument;
+    };
+    CHECK(!rejected([](BakeScene&, BakeInstance&) noexcept {}));
+    // 없는 번호, 자기 번호, 다시 빌리는 쪽, 할당이 있는 쪽, 다른 메시, 다른 LOD, 다른 조합이다.
+    CHECK(rejected([](BakeScene&, BakeInstance& last) noexcept { last.surfaceInstance = 99; }));
+    CHECK(rejected([](BakeScene&, BakeInstance& last) noexcept { last.surfaceInstance = 3; }));
+    CHECK(rejected([](BakeScene& value, BakeInstance&) noexcept {
+        AddBorrower(value, 1).surfaceInstance = 3;
+    }));
+    CHECK(rejected([](BakeScene& value, BakeInstance& last) noexcept {
+        last.mesh = 0;
+        last.lod = 0;
+        last.surfaceInstance = 0;
+        value.instanceMaterials[last.firstMaterial] = 0;
+        CHECK(value.instanceMaterials.TryPushBack(1).IsOk());
+    }));
+    CHECK(rejected([](BakeScene& value, BakeInstance& last) noexcept {
+        last.mesh = 0;
+        CHECK(value.instanceMaterials.TryPushBack(1).IsOk());
+    }));
+    CHECK(rejected([](BakeScene&, BakeInstance& last) noexcept { last.lod = 0; }));
+    CHECK(rejected([](BakeScene& value, BakeInstance& last) noexcept {
+        value.instanceMaterials[last.firstMaterial] = 0;
+    }));
+    // 빌리는 인스턴스는 자기 표면을 갖지 않고, 빌려 준 쪽의 표면은 있어야 한다.
+    CHECK(rejected([](BakeScene& value, BakeInstance&) noexcept {
+        AddInstanceSurface(value, 3, 0, false, 3, BakeChannelsOf(BakeBlendMode::Translucent, false),
+                           0.0f);
+    }));
+    CHECK(rejected(
+        [](BakeScene&, BakeInstance& last) noexcept { last.surfaceInstance = BakeOwnSurface; }));
 }
 
 // 14.9.6절: 표면 배열이 조합·인스턴스와 맞지 않으면 쓰지 않는다.
