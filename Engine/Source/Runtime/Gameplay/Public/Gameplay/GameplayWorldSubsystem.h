@@ -6,6 +6,9 @@
 #include <Core/Text/String.h>
 #include <Core/TypeKey.h>
 #include <Gameplay/GameplayTypes.h>
+#include <Gameplay/HapticAttachOptions.h>
+#include <Gameplay/WorldHapticOptions.h>
+#include <Gameplay/WorldHapticPlayer.h>
 
 namespace rocks {
 
@@ -72,7 +75,7 @@ public:
     // allocator는 Controller·PlayerStart 목록용이다(묶음 allocator — Type()이 넘긴다).
     explicit GameplayWorldSubsystem(Allocator& allocator) noexcept
         : controllers_(allocator), playerStarts_(allocator), regeneratedStates_(allocator),
-          regeneratedControllers_(allocator) {
+          regeneratedControllers_(allocator), worldHaptics_(allocator) {
     }
 
     // World Subsystem 목록에 넣을 생성 정보다(GameInstance OpenWorld가 더한다). 묶음 allocator를
@@ -83,6 +86,10 @@ public:
     // 갱신 — 20.6절)를 건다.
     Result<void> Initialize(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
+    // 월드의 진동을 갱신할 Tick 함수를 등록한다.
+    void PostInitialize(World& world) noexcept override;
+    void OnTickFunction(World& world, uint8 function, const TickContext& context) noexcept override;
+    void OnWorldEndPlay(World& world) noexcept override;
     Result<void> StartPlay(World& world) noexcept override;
 
     // 권한이 있는지다(NetMode가 Client가 아니면 참 — Possess·AI 자동 Possess 판정, 20.8절).
@@ -160,6 +167,32 @@ public:
         return serverCommands_;
     }
 
+    // 이 World에서 재생 중인 월드의 진동이다(Docs/Design/InputActions 10.4절).
+    WorldHapticPlayer& WorldHaptics() noexcept {
+        return worldHaptics_;
+    }
+
+    // place에서 진동을 낸다. 가까이 있는 이 컴퓨터의 플레이어가 모두 느낀다(UE
+    // SpawnForceFeedbackAtLocation — Docs/Design/InputActions 10.6절). effect는 사본을 쓴다. 에셋은
+    // input::CopyHapticEffect로 읽어 준다. 오류: id가 0이거나 커브 에셋 slot이 남은 효과, 잘못된
+    // options와 자리는 InvalidArgument, 시작하지 않았거나 끝나는 World는 NotReady, 할당 실패.
+    //
+    // 사용 예(폭발):
+    //   (void)gameplay->PlayHapticAt(blast, explosionPlace, {.attenuation = &wide});
+    Result<WorldHapticId> PlayHapticAt(const input::HapticEffect& effect, const Transform& place,
+                                       const WorldHapticOptions& options = {}) noexcept;
+
+    // PlayHapticAt이 준 번호의 진동을 멈춘다. 이미 끝났으면 거짓이다.
+    bool StopWorldHaptic(WorldHapticId id) noexcept;
+
+    // attachTo의 Actor에 HapticComponent를 붙여 바로 재생하고 그 handle을 돌려준다(UE
+    // SpawnForceFeedbackAttached). 끝나거나 멈추면 컴포넌트가 사라진다. 오류: attachTo가
+    // SceneComponent가 아니면 InvalidArgument, 그 밖은 PlayHapticAt과 SceneComponent::AttachTo와
+    // 같다. 실패하면 컴포넌트를 남기지 않는다.
+    Result<ObjectHandle> SpawnHapticAttached(ObjectHandle attachTo,
+                                             const input::HapticEffect& effect,
+                                             const HapticAttachOptions& options = {}) noexcept;
+
     // 이 World의 GameState다(없으면 null).
     ObjectHandle GameStateHandle() const noexcept {
         return gameState_;
@@ -191,6 +224,7 @@ private:
     Array<detail::PlayerStateRecord> regeneratedStates_;
     detail::GameStateRecord regeneratedGameState_;
     Array<detail::PlayerControllerRecord> regeneratedControllers_;
+    WorldHapticPlayer worldHaptics_;
     ObjectHandle director_;
     ObjectHandle gameState_;
     ObjectHandle receivedController_;

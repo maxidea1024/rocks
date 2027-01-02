@@ -68,8 +68,8 @@ public:
         EditorNotifications& notifications;
     };
 
-    // 종류(와 창) 수다.
-    static constexpr usize KindCount = 3;
+    // 종류 수다. 진동 감쇠는 자기 창이 없다.
+    static constexpr usize KindCount = 4;
 
     explicit InputEditorRegistration(Allocator& allocator) noexcept;
     ~InputEditorRegistration() noexcept;
