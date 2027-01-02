@@ -1,6 +1,6 @@
 # 화면에 바로 그리기(ScreenCanvas)
 
-설계일 2027-01-02, 개정 8(SC5 세부). SC1·SC2·SC3·SC4는 구현했다(11장). 담당은 UI 세션이다.
+설계일 2027-01-02, 개정 9(SC5 구현). SC1·SC2·SC3·SC4·SC5는 구현했다(11장). 담당은 UI 세션이다.
 
 게임 코드가 위젯을 만들지 않고 프레임마다 글자, 선, 상자, 그림을 플레이어의 화면에 바로 그리는 기능이다. 조준선, 표적 표시, 머리 위 이름, 드래그로 고르는 사각형, 시제품 HUD에 쓴다. UE의 `AHUD::DrawHUD`와 `UCanvas`에 대응한다. 글꼴 설계의 [FP5](Font/10-Stages.ko.md)가 이 문서다.
 
@@ -194,7 +194,7 @@ public:
 - 셰이더 순열 `UI_SOURCE`가 고른다. 회색 그림, 섞는 방법을 고른 덮임률, 한 채널 텍스처를 곱하는 둥근 상자의 파이프라인은 처음 그릴 때 만든다.
 - 거리장 글자는 이 방식을 보지 않고 R을 읽는다.
 
-**시험.** 섞는 방법 여섯 × 대상 공간 둘의 픽셀 값을 식에서 구한 값과 견준다. 자른 영역(stencil 변형), 불투명도 0.5, 투명한 대상에 그린 뒤 합치기, 섞는 방법이 다른 명령이 묶이지 않음, 점별 UV와 색의 보간, 머티리얼 삼각형의 UV, 페이지가 둘인 글, 읽는 중인 페이지, 잰 크기와 그린 크기를 본다. 화소는 UiDemo의 `VerifyPaintBlendPixels`가 실제 장치에서 본다: 단색 상자, 텍스처 상자, 감마 렌더 타깃을 읽는 상자, 한 채널 텍스처 상자 둘, 텍스처를 입힌 삼각형의 색과 대상 알파를 섞는 방법 여섯과 대상 공간 둘에서 식과 견준다.
+**시험.** 되풀이한 기록이 처음과 같고 부른 뒤의 값 변경과 무관함, 그림과 글꼴과 글리프를 기다림, 읽지 못한 에셋의 오류, 화면이 생기기 전과 끝내 없는 World, 자기 대상 읽기. 줄에서는 `NotReady` 뒤에 한 번만 그림, packet이 거절된 뒤 다시 보내기, 기다리는 중 취소, 다른 종류와 섞인 순서.
 
 ## 6. 눌림 영역(SC4)
 
@@ -218,11 +218,20 @@ public:
 
 ## 7. render target에 그리기(SC5)
 
-`DrawToRenderTarget(target, options, draw)`. `draw`는 같은 `ScreenCanvas`를 받고, 시점이 없어 `Project`는 쓸 수 없다. UE의 `BeginDrawCanvasToRenderTarget`과 `UCanvasRenderTarget2D`에 대응한다.
+`DrawToRenderTarget(target, draw, done)`. `draw`는 같은 `ScreenCanvas`를 받고, 시점이 없어 `Project`는 쓸 수 없다. UE의 `BeginDrawCanvasToRenderTarget`과 `UCanvasRenderTarget2D`에 대응한다. 있던 내용 위에 그린다. 지우고 그리려면 먼저 `RenderTargetScene::Clear`를 부른다.
 
 아래 세부는 줄을 맡은 Terrain 세션, 렌더러를 맡은 Rendering 세션과 정했다.
 
-**부르는 쪽.** `ScreenCanvasSubsystem::DrawToRenderTarget(target, options, draw, done) → 번호`. `draw`는 그 자리에서 한 번 불리고, 기록은 사본으로 남는다. 부른 뒤에 게임의 값이 바뀌어도 그림은 부른 때의 것이다. 크기는 부른 때의 대상 크기이고, 좌표 1은 픽셀 하나다(UI 배율을 곱하지 않는다). 눌림 영역은 넣을 수 없다. 취소와 `done`, 바로 돌려주는 오류는 `RenderTargetScene::DrawMaterial`과 같다.
+**부르는 쪽.** `ScreenCanvasSubsystem::DrawToRenderTarget(target, draw, done) → 번호`. `draw`는 그 자리에서 한 번 불리고, 기록은 사본으로 남는다. 부른 뒤에 게임의 값이 바뀌어도 그림은 부른 때의 것이다. 크기는 부른 때의 대상 크기이고, 좌표 1은 픽셀 하나다(UI 배율을 곱하지 않는다). 취소와 `done`, 바로 돌려주는 오류는 `RenderTargetScene::DrawMaterial`과 같다.
+
+**기록.** `ScreenCanvasDrawing`이 canvas의 호출(글, 선, 도형, 그림, 자르기)과 그때의 변환을 사본으로 적는다. 글리프의 자리, 텍스처 번호, 그림의 크기는 적지 않고, 보낼 차례마다 새 그리기 목록에 되풀이해 그때의 값을 얻는다. 부른 자리에서도 한 번 그려 보므로 에셋을 그때 읽기 시작하고, 잘못된 값도 그때 안다.
+
+화면은 잘못되거나 읽지 못한 그림 하나를 빼고 다음 프레임에 다시 그린다. render target의 그림은 한 번 그리고 남으므로 다르게 한다.
+
+- 잘못된 값, 상한, 눌림 영역(`WrongContext`), 읽지 못한 에셋(`DependencyFailed`)이 하나라도 있으면 아무것도 그리지 않고 그 오류로 끝낸다.
+- 읽는 중인 그림과 글꼴이 있으면 다 읽을 때까지 기다린다.
+- 글꼴 서비스에 거리장의 자리표시나 올리지 않은 글리프가 있으면(`TextShaper::HasPendingGlyphs`) 기다린다.
+- 게임 화면이 아직 없으면(`BeginPlay`에서 부른 때) 120프레임까지 기다리고, 그래도 없으면 `Unsupported`다. 화면이 없는 World가 뒤 요청을 계속 막지 않게 한다.
 
 **줄.** [RenderTargetTexture 7.1절](RenderTargetTexture/04-DrawMaterial.ko.md)의 줄에 요청의 종류 `Passes`를 더한다. 그래서 같은 대상에 머티리얼로 그리기, 지우기, 복사, canvas로 그리기가 부른 순서대로 일어나고, 묶음(7.7절)과 자동 mip도 그대로 쓴다. 줄은 UI를 모르고 인터페이스 둘만 안다.
 
@@ -242,22 +251,22 @@ public:
 
 `AddPasses`의 `context`는 그래프, 장치, lane, 그래프에 가져온 대상과 그 형식, 크기, 부른 때의 시간 넷, 결과를 알리는 객체를 갖는다. 그 객체로 "적었다"와 실행 중의 실패를 요청의 번호에 남긴다. 준비되었는지를 모두 본 뒤에 pass를 더한다. `NotReady`면 아무것도 더하지 않는다. 더하기 시작한 뒤의 실패는 다른 오류다. 그러지 않으면 다시 보낼 때 두 번 그린다. 대상은 Load로 연다. 다른 render target을 읽으면 그 텍스처도 그래프로 가져와 읽기로 적는다. 그래야 앞 요청의 결과를 읽는다.
 
-**머티리얼의 값.** canvas는 머티리얼 에셋만 받으므로 값 사본이 필요 없다. UI 렌더러는 장면과 다른 머티리얼 표를 쓰므로, 요청이 UI의 에셋 사용(`UiAssetLease`)을 쥔다. 줄의 `HoldMaterial`은 쓰지 않는다.
+**머티리얼의 값.** canvas는 머티리얼 에셋만 받으므로 부른 때의 값을 따로 담지 않는다. 요청이 그 에셋의 사용을 끝날 때까지 쥔다.
 
 **줄의 다른 자리.** `OpenTarget`은 `Material`과 같은 검사(2D, 정수가 아닌 형식, 블렌드)를 한다. `Finish`, `CountWait`, `ReportFailure`, `ActionName`은 `Passes`의 갈래와 로그 문장을 따로 둔다.
 
-UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다. `RenderTargetPasses`는 RenderGraph 모듈에 두고, RenderData의 요청은 전방 선언한 포인터만 갖는다. `RenderTargetPassSource`는 줄이 있는 WorldIntegration에 둔다.
+ScreenCanvas가 `RenderTargetPassSource`를(`ScreenCanvasTargetDraw`), UiRender가 `RenderTargetPasses`를 구현한다. ScreenCanvas는 그래픽을 모르는 UI 모듈이므로([UiToolkit 18.2절](UiToolkit/18-RenderBoundary.ko.md)) UiWorld의 `ui::RecordUiTargetPasses(world, arena, batch)`로 부른다. 그 함수가 호스트가 붙인 `LaneUiRenderer`를 월드 위젯과 게임 화면에서 차례로 찾는다. 머티리얼이 읽는 텍스처는 게임 lane에서 알 수 없어, 그것이 대상이면 렌더 lane이 pass를 더하기 전에 `InvalidArgument`로 끝낸다. Renderer는 UiRender에 의존하지 않는다. `RenderTargetPasses`는 RenderGraph 모듈에 두고, RenderData의 요청은 전방 선언한 포인터만 갖는다. `RenderTargetPassSource`는 줄이 있는 WorldIntegration에 둔다.
 
 장면 렌더러는 지금 `RenderLaneContext`를 받지 않는다. `SceneRenderer::Record`와 `RendererGpu::AddScenePasses`의 마지막 인자로 더하고(기본 null) `SceneLaneRenderer`가 넘긴다. 부르는 동안만 쓰고, pass의 람다는 잡지 않는다. null이면 `Passes` 요청만 `WrongContext`로 끝내고 로그를 한 번 남긴다. 대상은 `ImportTargetDrawTarget`이 가져온 것을 넘긴다. 따로 가져오면 같은 대상을 쓰는 앞뒤 요청의 순서가 끊긴다.
  "적었다"(7.4절)는 그 pass가 실행될 때 남긴다.
 
-**색.** 대상에는 선형 값을 쓴다. UI 셰이더의 선형 출력을 쓰고, sRGB 형식은 장치가 부호화한다. 화면용 파이프라인은 8 bit 형식 둘뿐이라, 대상의 형식마다 처음 쓸 때 파이프라인을 만든다. 렌더 lane을 세우지 않고, 만드는 동안 `NotReady`를 돌려준다. 알파는 덮은 정도다(7.2절의 표와 같다). `Additive`와 `Modulate`는 알파를 그대로 둔다.
+**색.** 대상에는 선형 값을 쓴다. UI 셰이더의 선형 출력을 쓰고, sRGB 형식은 장치가 부호화한다. 화면용 파이프라인은 8 bit 형식 둘뿐이라, 대상의 형식마다 그 그림이 쓰는 파이프라인만 처음 그릴 때 만든다. 요청 하나가 한 프레임에 넷씩 만들고, 만드는 동안 `NotReady`를 돌려준다. 렌더 lane을 세우지 않는다. 알파는 덮은 정도다(7.2절의 표와 같다). `Additive`와 `Modulate`는 알파를 그대로 둔다.
 
-**글자.** 글리프 아틀라스는 프레임이 지나면 바뀔 수 있다. 줄에서 기다리는 기록은 글리프의 UV가 아니라 글 배치를 갖고, 보낼 때마다 UV를 다시 찾는다.
+**글자.** 글리프 아틀라스는 프레임이 지나면 바뀔 수 있다. 줄에서 기다리는 기록은 글리프의 UV가 아니라 부른 글과 양식을 갖고, 보낼 때마다 UV를 다시 찾는다.
 
 **시험.** packet이 거절된 뒤 다시 보내기, `NotReady` 뒤에 한 번만 그림, 기다리는 중 취소, 모양이 바뀐 대상(`StaleHandle`), 자기 대상 읽기, 같은 묶음에서 다른 종류와 섞인 순서와 mip.
 
-**확인할 것.** 호스트가 packet을 채우는 동안에는 render target 창구를 부르면 치명 오류다. `DrawScreen`이 불리는 자리가 그 안인지 구현 전에 확인하고, 그렇다면 부르는 자리를 앞으로 옮긴다.
+**부르는 자리.** 호스트가 packet을 채우는 동안에는 render target 창구를 부르면 치명 오류다. Sandbox는 `DrawScreen`을 packet을 채우기 앞에서 부르므로 그 안에서 불러도 된다.
 
 ## 8. 결정
 
@@ -281,7 +290,7 @@ UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다.
 | SC2 | 플러그인, 소스와 Subsystem, 좌표와 시점, 글자·선·사각형·다각형·텍스처·머티리얼·brush, 자르기와 변환 | 10장 시험, `Sandbox --hud --screen-canvas` 화면 확인(그림은 `--sky hdri`로 TestContent 쿠킹을 쓸 때 보인다) |
 | SC3 | 그림을 입힌 삼각형, 섞는 방법, Prebaked 글꼴 | 네 backend의 픽셀 검사 |
 | SC4 | 눌림 영역, `ScreenHitTarget` | 입력 시험(마우스, 두 손가락, 겹침) |
-| SC5 | render target에 그리기 | 7장의 세부 설계 뒤 |
+| SC5 | render target에 그리기 | 10장 시험, 견본의 두 팻말(바로 그린 것과 render target)이 같아 보임 |
 | SC6 | Sparks | 소스를 스크립트로 구현한 견본 |
 
 ## 10. 시험
@@ -301,6 +310,7 @@ UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다.
 
 ## 11. 개정 기록
 
+- 개정 9(2027-01-02): SC5를 구현하며 맞췄다. 그린 결과가 아니라 canvas의 호출을 적어 보낼 때마다 되풀이한다. 잘못되거나 읽지 못한 그림이 있으면 요청 전체를 오류로 끝내고, 올리지 않은 글리프와 아직 없는 게임 화면을 기다린다. 지우기는 `RenderTargetScene::Clear`에 맡겨 `options`를 뺐다.
 - 개정 8(2027-01-02): 7장에 SC5의 세부를 적었다. render target의 줄에 pass를 더하는 요청을 새로 두고, 대상의 형식마다 선형 출력 파이프라인을 만든다.
 - 개정 7(2027-01-02): SC4를 구현하며 맞췄다. 판정하는 쪽을 거는 곳은 PlayerController가 아니라 World의 `GameplayWorldSubsystem`이다(PlayerController가 재생성되어도 다시 걸 필요가 없다). 같은 priority면 위에 그린 소스가 먼저다. 포인터마다 사건을 따로 보내고, 영역에서 시작한 누름의 놓음은 Actor에 보내지 않는다.
 - 개정 6(2027-01-02): SC3 리뷰를 반영했다. 한 채널 텍스처를 압축 설정에 맞게 읽고, 거리장 글자의 칸을 외곽선만큼 넓히고, 유한하지 않은 글자 값을 거절한다.

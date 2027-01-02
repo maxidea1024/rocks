@@ -236,7 +236,7 @@ TEST(UiWindowHost_FontTextGeneratesDistanceFieldsInATask) {
     auto before = idle.font.PumpDistanceFields();
     REQUIRE(before);
     CHECK(!before.Value());
-    CHECK(idle.font.PendingDistanceFieldCount() == 0);
+    CHECK(idle.font.PendingDistanceFieldCount() == 0 && !idle.font.HasPendingGlyphs());
     REQUIRE(idle.font.FinishPendingDistanceFields());
 
     Fixture fixture;
@@ -254,6 +254,10 @@ TEST(UiWindowHost_FontTextGeneratesDistanceFieldsInATask) {
     REQUIRE(replaced);
     CHECK(replaced.Value());
     CHECK(fixture.font.PendingDistanceFieldCount() == 0);
+    // 거리장을 만들었어도 올리기 전에는 화면에 쓸 수 없다.
+    CHECK(fixture.font.HasPendingGlyphs());
+    REQUIRE(fixture.font.Upload());
+    CHECK(!fixture.font.HasPendingGlyphs());
     auto quiet = fixture.font.PumpDistanceFields();
     REQUIRE(quiet);
     CHECK(!quiet.Value());

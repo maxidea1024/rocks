@@ -923,6 +923,11 @@ Result<void> FontText::WaitDistanceFieldTask() noexcept {
                : Result<void>::Failure(ErrorCode::Busy);
 }
 
+bool FontText::HasPendingGlyphs() const noexcept {
+    return cache_.Get() != nullptr &&
+           (cache_->PendingDistanceFieldCount() > 0 || cache_->HasDirtyRegions());
+}
+
 uint32 FontText::PendingDistanceFieldCount() const noexcept {
     return cache_.Get() != nullptr ? cache_->PendingDistanceFieldCount() : 0;
 }

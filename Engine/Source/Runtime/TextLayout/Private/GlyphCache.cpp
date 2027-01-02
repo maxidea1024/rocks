@@ -830,6 +830,17 @@ Result<FontTextureInfo> GlyphCache::Texture(uint32 index) const noexcept {
     return Result<FontTextureInfo>::Success(info);
 }
 
+bool GlyphCache::HasDirtyRegions() const noexcept {
+    platform::LockGuard guard(mutex_);
+    for (const FontTexture& texture : textures_) {
+        if (texture.dirty || (texture.page.Get() != nullptr && texture.page->HasDirtyRegion())) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool GlyphCache::TakeDirtyRegion(uint32 index, AtlasRect& out) noexcept {
     platform::LockGuard guard(mutex_);
     if (index >= textures_.Size()) {

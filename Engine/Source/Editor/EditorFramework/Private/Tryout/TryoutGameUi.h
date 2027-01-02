@@ -21,6 +21,7 @@ struct PlayerCamera;
 
 namespace rocks::ui {
 
+class LaneUiRenderer;
 class UiAssetResolver;
 class UiDrawBuffer;
 class UiRenderer;
@@ -36,6 +37,8 @@ class ShellSceneConnection;
 struct TryoutGameUiArgs {
     // null이면 게임 UI를 그리지 않는다. 입력은 그대로 받는다(시험).
     ui::UiRenderer* renderer = nullptr;
+    // renderer가 LaneUiRenderer면 그것이다. 게임이 UI를 render target에 그릴 때 쓴다.
+    ui::LaneUiRenderer* laneRenderer = nullptr;
     ui::VectorImageResolver* vectorImages = nullptr;
     // 게임 위젯이 쓰는 텍스처와 머티리얼을 푼다. null이면 그 그림은 비어 있다.
     ui::UiAssetResolver* assets = nullptr;

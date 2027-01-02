@@ -315,9 +315,11 @@ TEST(TextLayout_GlyphCacheTexturesAndDirtyRegions) {
     CHECK(info && info.Value().pixels.Size() == SmallAtlas * SmallAtlas);
     // 새 텍스처는 전체를 올리고, 그다음은 넣은 칸만이다.
     text::AtlasRect dirty;
+    CHECK(cache.Value()->HasDirtyRegions());
     CHECK(cache.Value()->TakeDirtyRegion(0, dirty) && dirty == Rect(0, 0, SmallAtlas, SmallAtlas));
-    CHECK(!cache.Value()->TakeDirtyRegion(0, dirty));
+    CHECK(!cache.Value()->TakeDirtyRegion(0, dirty) && !cache.Value()->HasDirtyRegions());
     CHECK(static_cast<bool>(cache.Value()->FindOrAdd(Key(faces.id, 11))));
+    CHECK(cache.Value()->HasDirtyRegions());
     // 13 너비는 아래 조각(너비 12)에 맞지 않아 오른쪽 조각에 간다.
     CHECK(cache.Value()->TakeDirtyRegion(0, dirty) && dirty == Rect(12, 0, 13, 13));
     CHECK(!cache.Value()->TakeDirtyRegion(7, dirty));

@@ -263,6 +263,9 @@ public:
     // 생성 대기·생성 중·반영 대기 거리장 작업 수다(Initialize 전이면 0).
     uint32 PendingDistanceFieldCount() const noexcept;
 
+    // 아직 만들지 않은 거리장이나 Upload하지 않은 글리프가 있는지다(Initialize 전이면 거짓).
+    bool HasPendingGlyphs() const noexcept;
+
     // GlyphResolver: source 글리프를 scale 배율로 cache에 넣은 자리다. Initialize 전이면
     // NotReady다.
     Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale,

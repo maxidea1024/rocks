@@ -303,9 +303,11 @@ public static partial class PolicyChecks
         // 시험이 RenderTrace의 CVar를 직접 등록한다(MaterialSystem 21.11절 — EngineModular 링크).
         "Engine/Plugins/Runtime/RenderTrace/Source/RenderTrace/Private/RenderTraceSettings.h",
         // 시험이 화면 기록과 에셋 사용을 창 없이 직접 본다(ScreenCanvas 10장 — EngineModular 링크).
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasDrawing.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasFonts.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasImages.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasLayer.h",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasTargetDraw.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenHitList.h",
         // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",

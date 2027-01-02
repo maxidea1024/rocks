@@ -1,15 +1,20 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Function.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
 #include <Core/Result.h>
+#include <Core/Traits.h>
 #include <Core/TypeKey.h>
 #include <UiWorld/PlayerScreenDrawer.h>
+#include <World/Textures/RenderTargetRef.h>
 #include <World/World.h>
 
 namespace rocks {
 
 class AssetManager;
+class ScreenCanvas;
 class ScreenCanvasHits;
 class ScreenCanvasSource;
 class ScreenHitList;
@@ -48,7 +53,44 @@ public:
     // 오류: 없음(NotFound), 그리는 중(WrongContext).
     Result<void> RemoveSource(ScreenCanvasSource& source) noexcept;
 
+    // render target에 canvas로 그린다(Docs/Design/ScreenCanvas 7장, UE
+    // BeginDrawCanvasToRenderTarget). draw(ScreenCanvas&)는 이 호출 안에서 한 번 불리고, 그린 것은
+    // 사본으로 남아 뒤의 프레임에 그려진다. 있던 내용 위에 그린다. 지우고 그리려면 먼저
+    // RenderTargetScene::Clear를 부른다. 같은 대상의 다른 쓰기와 부른 순서를 지킨다.
+    //
+    // 사용 예:
+    //   auto& targets = world.GetSubsystem<RenderSceneSubsystem>()->RenderTargets();
+    //   (void)targets.Clear(sign_, LinearColor{0, 0, 0, 1});
+    //   auto drawn = canvases->DrawToRenderTarget(sign_, [&](ScreenCanvas& canvas) noexcept {
+    //       canvas.DrawText("Gate 7", canvas.Size() * 0.5f, {.centerX = true, .centerY = true});
+    //   });
+    //
+    // 좌표는 부른 때의 대상 크기의 픽셀이고 DpiScale은 1이다. 글꼴과 그림을 읽는 중이면 다 읽은
+    // 뒤에 그리고, 그동안 이 World의 뒤 render target 쓰기도 기다린다. MeasureText는 글꼴을 읽는
+    // 중이면 0이므로 그 값으로 자리를 정하지 않는다(가운데 맞춤은 centerX를 쓴다). 시점과
+    // 플레이어가 없어 Project는 늘 화면 뒤이고, Deproject, SelectActorsInRectangle, AddHitArea는
+    // WrongContext다. DrawBrush에 준 brush의 그림은 done까지 부른 쪽이 쥔다.
+    //
+    // 돌려주는 번호와 done, 취소(RenderTargetScene::CancelDraw)는 RenderTargetScene::DrawMaterial과
+    // 같다. 오류: 화면과 달리 잘못된 그림이 하나라도 있으면 아무것도 그리지 않고 그 오류(잘못된 값
+    // InvalidArgument, 너무 많음 CapacityExceeded, 읽지 못한 에셋 DependencyFailed). 대상을
+    // 그림으로 그리면 InvalidArgument, 렌더 장면이 없으면 Unsupported, 그 밖은 DrawMaterial의 대상
+    // 오류.
+    template <typename Drawer>
+    Result<uint64> DrawToRenderTarget(const RenderTargetRef& target, Drawer&& draw,
+                                      Function<void(Result<void>)> done = {}) noexcept {
+        using Stored = RemoveReferenceT<Drawer>;
+        return DrawRecorded(
+            target,
+            [](void* context, ScreenCanvas& canvas) noexcept {
+                (*static_cast<Stored*>(context))(canvas);
+            },
+            const_cast<void*>(static_cast<const void*>(&draw)), Move(done));
+    }
+
 private:
+    using Painter = void (*)(void* context, ScreenCanvas& canvas) noexcept;
+
     struct SourceEntry {
         ScreenCanvasSource* source = nullptr;
         int32 priority = 0;
@@ -61,6 +103,9 @@ private:
     DrawPlayerScreen(const ui::ScreenDrawContext& context) noexcept override;
     void HidePlayerScreen(ObjectHandle player) noexcept override;
     Result<PlayerScreen*> EnsureScreen(const ui::ScreenDrawContext& context) noexcept;
+
+    Result<uint64> DrawRecorded(const RenderTargetRef& target, Painter painter, void* context,
+                                Function<void(Result<void>)> done) noexcept;
 
     // screen_canvas.show_hit_areas가 영역의 테두리와 이름을 그린다.
     void DrawHitAreas(const ScreenCanvasTarget& target, ScreenHitList& areas) const noexcept;

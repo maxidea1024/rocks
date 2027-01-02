@@ -74,6 +74,12 @@ public:
     // 하지 않는다(글꼴을 기다리지 않는 셰이퍼).
     virtual void RequestReshape() noexcept {
     }
+    // 만든 글리프 가운데 아직 거리장의 자리표시이거나 GPU에 올리지 않은 것이 있는지다. 프레임마다
+    // 다시 그리지 않고 한 번 그려 남기는 쪽(render target에 그리는 글자)이 그 프레임을 미루는 데
+    // 쓴다. 어느 글자의 글리프인지는 가리지 않는다. 기본 구현은 거짓이다.
+    virtual bool HasPendingGlyphs() const noexcept {
+        return false;
+    }
 };
 
 } // namespace rocks::ui

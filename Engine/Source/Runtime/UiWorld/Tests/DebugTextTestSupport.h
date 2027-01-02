@@ -72,6 +72,10 @@ public:
         return generation;
     }
 
+    bool HasPendingGlyphs() const noexcept override {
+        return pendingGlyphs;
+    }
+
     uint32 calls = 0;
     // 마지막으로 받은 글꼴 지정이다.
     FontStyle lastStyle{};
@@ -79,6 +83,8 @@ public:
     StringView refused = "refused";
     // 참이면 글꼴 에셋을 읽는 중인 셰이퍼처럼 빈 글자로 둔다.
     bool pending = false;
+    // 참이면 아직 GPU에 올리지 않은 글리프가 있다고 답한다.
+    bool pendingGlyphs = false;
 
 private:
     Allocator& allocator_;

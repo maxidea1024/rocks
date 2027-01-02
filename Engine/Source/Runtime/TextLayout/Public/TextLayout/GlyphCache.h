@@ -202,6 +202,9 @@ public:
     // 텍스처의 마지막으로 가져간 뒤 바뀐 사각형이다(새 텍스처는 전체). 없으면 false다.
     bool TakeDirtyRegion(uint32 index, AtlasRect& out) noexcept;
 
+    // TakeDirtyRegion으로 가져갈 사각형이 있는 텍스처가 있는지다.
+    bool HasDirtyRegions() const noexcept;
+
     // TakeDirtyRegion이 준 사각형을 올리지 못했을 때 되돌린다(다음 TakeDirtyRegion이 그 뒤에 바뀐
     // 것과 함께 다시 준다). 비우기(AdvanceFrame) 전에 부른다. atlas 밖 텍스처는 전체를 되돌리고,
     // 범위 밖 번호는 무시한다.

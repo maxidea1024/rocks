@@ -38,7 +38,10 @@ Result<void> TryoutGameUi::Attach(Engine& engine, GameViewportUi& viewport) noex
         return Result<void>::Success();
     }
 
-    if (auto attached = viewport.AttachRenderer(*args_.renderer, args_.vectorImages); !attached) {
+    auto attached = args_.laneRenderer != nullptr
+                        ? viewport.AttachRenderer(*args_.laneRenderer, args_.vectorImages)
+                        : viewport.AttachRenderer(*args_.renderer, args_.vectorImages);
+    if (!attached) {
         return attached;
     }
 

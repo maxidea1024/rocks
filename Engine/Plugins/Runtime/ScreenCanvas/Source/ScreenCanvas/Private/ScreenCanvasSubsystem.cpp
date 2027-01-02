@@ -9,11 +9,13 @@
 #include <UiFramework/Application/Application.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "ScreenCanvasCVars.h"
 #include "ScreenCanvasHits.h"
 #include "ScreenCanvasLayer.h"
 #include "ScreenCanvasTarget.h"
+#include "ScreenCanvasTargetDraw.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScreenCanvasSubsystem)
 
@@ -231,9 +233,12 @@ ScreenCanvasSubsystem::DrawPlayerScreen(const ui::ScreenDrawContext& context) no
     screen.fonts.Begin(assets_);
     ui::PaintList& list = screen.layer->Next();
     app.PreparePaintList(list);
-    const ScreenCanvasTarget target{context,       list,         screen.labels,
-                                    screen.images, screen.fonts, context.viewport.Scale(),
-                                    world_,        hits.Value()};
+    ScreenCanvasTarget target{context.view, list, screen.labels, screen.images, screen.fonts};
+    target.dpiScale = context.viewport.Scale();
+    target.player = context.player;
+    target.playerIndex = context.playerIndex;
+    target.world = world_;
+    target.hits = hits.Value();
     if (auto clipped = list.PushClip(area); !clipped) {
         return Drawn::Failure(clipped.Error());
     }
@@ -274,6 +279,36 @@ ScreenCanvasSubsystem::DrawPlayerScreen(const ui::ScreenDrawContext& context) no
     hits_->Finish(context.player);
     screen.layer->Finish();
     return Drawn::Success(SharedPtr<ui::Element>(screen.layer));
+}
+
+Result<uint64> ScreenCanvasSubsystem::DrawRecorded(const RenderTargetRef& target, Painter painter,
+                                                   void* context,
+                                                   Function<void(Result<void>)> done) noexcept {
+    using Drawn = Result<uint64>;
+    auto* const scene = world_ != nullptr ? world_->GetSubsystem<RenderSceneSubsystem>() : nullptr;
+    if (scene == nullptr) {
+        return Drawn::Failure(ErrorCode::Unsupported);
+    }
+
+    const auto shape = scene->RenderTargets().FindShape(target);
+    if (!shape) {
+        return Drawn::Failure(shape.Error());
+    }
+
+    const Vec2 size(static_cast<float>(shape.Value().sizeX),
+                    static_cast<float>(shape.Value().sizeY));
+    auto made = UniquePtr<ScreenCanvasTargetDraw>::TryMake(allocator_, allocator_, *world_, size);
+    if (!made) {
+        return Drawn::Failure(made.Error());
+    }
+
+    if (auto drawn = made.Value()->Draw(ScreenCanvasServices::Find(*world_), painter, context);
+        !drawn) {
+        return Drawn::Failure(drawn.Error());
+    }
+
+    return scene->RenderTargets().DrawPasses(
+        target, UniquePtr<RenderTargetPassSource>(Move(made.Value())), Move(done));
 }
 
 void ScreenCanvasSubsystem::HidePlayerScreen(ObjectHandle player) noexcept {
