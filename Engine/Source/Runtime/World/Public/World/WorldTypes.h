@@ -269,11 +269,12 @@ enum class TickEdgeSource : uint8 {
 
 // 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7·ERD102). 한 프레임의
 // 실행 순서: ScriptInput(시계 진행 뒤, 시작 처리 앞) → CrowdUpdate(시작 처리 뒤, PrePhysics Tick
-// 항목 앞) → 고정 스텝마다 ScriptFixedResume(그 스텝의
+// 항목 앞) → 고정 스텝마다 ScriptFixedResume → StepSimulate(그 스텝의
 // 사용자 Fixed hook 앞)·PhysicsSimulate(Fixed hook 뒤) → Physics 단계 끝(프레임에 한 번)
-// PhysicsResults → SkeletalPhysicsFinalize → ScriptResume(PostPhysics 단계 시작) → LateUpdate 단계
-// 시작 Timers → TickableSubsystems → CameraUpdate → ScriptFrameEnd(PreRender 끝 파괴 정리 뒤, GC
-// 앞) → LevelStreaming(ScriptFrameEnd 뒤, GC 앞). 열거 값은 등록 번호다(실행 순서와 다르다).
+// PhysicsResults → StepView → SkeletalPhysicsFinalize → ScriptResume(PostPhysics 단계 시작) →
+// LateUpdate 단계 시작 Timers → TickableSubsystems → CameraUpdate → ScriptFrameEnd(PreRender 끝
+// 파괴 정리 뒤, GC 앞) → LevelStreaming(ScriptFrameEnd 뒤, GC 앞). 열거 값은 등록 번호다(실행
+// 순서와 다르다).
 enum class EngineStage : uint8 {
     // 물리 장면을 고정 스텝 하나만큼 진행한다(UE FStartPhysicsTickFunction). 문맥은 그 고정 스텝의
     // 것이다(deltaSeconds = 고정 스텝 길이, fixedStepIndex = 스텝 번호).
@@ -333,6 +334,14 @@ enum class EngineStage : uint8 {
     // 네트워크가 고정 스텝을 끝내는 자리다(44.2절). 고정 스텝마다 맨 뒤, PhysicsSimulate 뒤이고
     // 문맥은 그 스텝의 것이다. 고정 스텝이 없는 프레임(pause 등)에는 돌지 않는다.
     NetStepEnd,
+    // 예측하는 객체의 고정 스텝을 돌리는 자리다(44.2절). 고정 스텝마다 ScriptFixedResume 뒤, 모든
+    // 사용자 Fixed hook 앞이고 문맥은 그 스텝의 것이다. NetStepSubsystem(Gameplay)이 쓰고
+    // 네트워크가 없어도 돈다. 고정 스텝이 없는 프레임(pause 등)에는 돌지 않는다.
+    StepSimulate,
+    // 고정 스텝으로 움직인 객체의 화면 자리를 정하는 자리다(44.2절). Physics 단계 끝,
+    // PhysicsResults 뒤·SkeletalPhysicsFinalize 앞에 프레임마다 한 번이고 고정 스텝이 없어도 돈다.
+    // 문맥 phase는 Physics이고 pause 중에도 돈다.
+    StepView,
     Count
 };
 
@@ -343,10 +352,10 @@ ROCKS_WORLD_API const char* EngineStageName(EngineStage stage) noexcept;
 
 // 엔진 단계 콜백이다. context.phase는 그 자리의 단계(PrePhysics·Physics·PostPhysics·LateUpdate·
 // PreRender)이고, delta·pause 정보는 그 프레임의 값이다.
-// NetStepBegin·ScriptFixedResume·PhysicsSimulate·NetStepEnd만 그 고정 스텝의 값(고정 스텝 길이·스텝
-// 번호)이다. pause 정책은 콜백이 context.paused로 정한다(CameraUpdate는 pause 중 부르지 않고, 고정
-// 스텝 자리는 고정 스텝이 없으면 돌지 않는다). 실패는 그 프레임 Tick의 실패로 돌아가고
-// WorldStats::engineStageFailures에 센다. 실패해도 뒤 자리는 그대로 돈다.
+// NetStepBegin·ScriptFixedResume·StepSimulate·PhysicsSimulate·NetStepEnd만 그 고정 스텝의 값(고정
+// 스텝 길이·스텝 번호)이다. pause 정책은 콜백이 context.paused로 정한다(CameraUpdate는 pause 중
+// 부르지 않고, 고정 스텝 자리는 고정 스텝이 없으면 돌지 않는다). 실패는 그 프레임 Tick의 실패로
+// 돌아가고 WorldStats::engineStageFailures에 센다. 실패해도 뒤 자리는 그대로 돈다.
 using EngineStageFunction = Result<void> (*)(World& world, const TickContext& context,
                                              void* user) noexcept;
 

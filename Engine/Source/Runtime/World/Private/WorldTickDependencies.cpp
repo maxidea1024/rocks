@@ -120,6 +120,10 @@ const char* EngineStageName(EngineStage stage) noexcept {
         return "NetInterpolate";
     case EngineStage::NetStepEnd:
         return "NetStepEnd";
+    case EngineStage::StepSimulate:
+        return "StepSimulate";
+    case EngineStage::StepView:
+        return "StepView";
     case EngineStage::Count:
         break;
     }
@@ -910,7 +914,8 @@ Result<void> World::RunEngineStage(EngineStage stage, TickPhase phase,
     context.paused = frame.paused;
     // 고정 스텝마다의 자리는 그 스텝 번호를 받는다(사용자 Fixed hook과 같다 — 15.4절).
     if (stage == EngineStage::PhysicsSimulate || stage == EngineStage::ScriptFixedResume ||
-        stage == EngineStage::NetStepBegin || stage == EngineStage::NetStepEnd) {
+        stage == EngineStage::NetStepBegin || stage == EngineStage::NetStepEnd ||
+        stage == EngineStage::StepSimulate) {
         context.fixedStepIndex = frame.fixedStepIndex;
         context.fixedStepCount = frame.fixedStepCount;
     }
@@ -958,7 +963,7 @@ bool StageRunsAtStart(EngineStage stage) noexcept {
            stage == EngineStage::CrowdUpdate || stage == EngineStage::NetReceive ||
            stage == EngineStage::NetStepBegin || stage == EngineStage::NetStarted ||
            stage == EngineStage::ScriptStarted || stage == EngineStage::NetReconcile ||
-           stage == EngineStage::NetInterpolate;
+           stage == EngineStage::NetInterpolate || stage == EngineStage::StepSimulate;
 }
 
 // 덤프에 쓰는 자리 설명이다(15.4절).
@@ -991,6 +996,10 @@ const char* StagePlace(EngineStage stage, bool atStart) noexcept {
         return "after network reconcile";
     case EngineStage::NetStepEnd:
         return "last in each fixed step";
+    case EngineStage::StepSimulate:
+        return "before the fixed hooks of each step";
+    case EngineStage::StepView:
+        return "after physics results";
     default:
         return atStart ? "at start" : "at end";
     }
@@ -1002,6 +1011,7 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
     case EngineStage::PhysicsSimulate:
     case EngineStage::PhysicsResults:
     case EngineStage::SkeletalPhysicsFinalize:
+    case EngineStage::StepView:
         return phase == TickPhase::Physics;
     case EngineStage::Timers:
     case EngineStage::TickableSubsystems:
@@ -1017,6 +1027,7 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
         return phase == TickPhase::PrePhysics;
     case EngineStage::NetStepBegin:
     case EngineStage::NetStepEnd:
+    case EngineStage::StepSimulate:
     case EngineStage::ScriptFixedResume:
         return phase == TickPhase::Physics;
     case EngineStage::ScriptResume:

@@ -330,6 +330,41 @@ TEST(GameClock_DebugPauseIsSeparateFromGamePause) {
     CHECK(Near(clock.UnscaledTimeSeconds(), 0.8));
 }
 
+TEST(GameClock_NetPauseIsSeparateFromTheOthers) {
+    GameClock clock;
+    REQUIRE(clock.SetPolicy({0.1, 1.0, 8}));
+    clock.SetNetPaused(true);
+    CHECK((clock.IsPaused() && clock.IsNetPaused()));
+    CHECK((!clock.IsGamePaused() && !clock.IsDebugPaused()));
+    auto stopped = clock.Advance(0.2);
+    REQUIRE(stopped);
+    CHECK((stopped.Value().deltaSeconds == 0.0 && stopped.Value().fixedSteps == 0));
+
+    // 다른 둘을 걸었다 풀어도 남고, 남아 있는 동안은 단일 스텝 요청도 남는다.
+    clock.SetPaused(true);
+    clock.SetDebugPaused(true);
+    REQUIRE(clock.RequestSingleStep());
+    clock.SetPaused(false);
+    clock.SetDebugPaused(false);
+    CHECK((clock.IsPaused() && clock.IsNetPaused()));
+    auto stepped = clock.Advance(0.2);
+    REQUIRE(stepped);
+    CHECK((stepped.Value().singleStep && stepped.Value().fixedSteps == 1));
+
+    // 풀어도 게임 pause는 남는다. 모두 풀리면 요청을 버린다.
+    clock.SetPaused(true);
+    clock.SetNetPaused(false);
+    CHECK((clock.IsPaused() && !clock.IsNetPaused()));
+    clock.SetNetPaused(true);
+    clock.SetPaused(false);
+    REQUIRE(clock.RequestSingleStep());
+    clock.SetNetPaused(false);
+    CHECK(!clock.IsPaused());
+    auto running = clock.Advance(0.2);
+    REQUIRE(running);
+    CHECK((!running.Value().singleStep && running.Value().fixedSteps == 2));
+}
+
 TEST(GameClock_SingleStepIgnoresBothPausesAndSurvivesPartialUnpause) {
     GameClock clock;
     REQUIRE(clock.SetPolicy({0.1, 1.0, 8}));

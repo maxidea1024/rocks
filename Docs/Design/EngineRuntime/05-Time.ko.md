@@ -17,18 +17,19 @@ Core에 `Core/Time/GameClock.h`를 둔다(계획 8.3절의 StepPlanner).
 - Engine은 실제 시간과 프레임 번호를, World는 자기 `GameClock`을 가진다. World별 pause·scale이 독립이다.
 - WorldSettings 시간 범위(WT5d — [WorldSettings](../WorldSettings/03-Fields.ko.md) 3.4.5절): 게임 코드의 배율 설정은 `World::SetTimeDilation`(유효 `min/maxGlobalTimeDilation`으로 자름 — UE `SetTimeDilation`, 스크립트는 Sparks 내장 `Time.SetDilation` 요청 WTR6)이고 `GameClock::SetTimeScale`은 낮은 층이다. 게임 delta는 `GameClock::SetGameFrameTimeRange`(World가 프레임마다 유효 `min/maxUndilatedFrameTime`으로 정함 — UE `FixupDeltaSeconds`, 기본 범위 [0, +∞)는 자르지 않음, min은 60초 이하, 자르기는 UE 5.8 `FMath::Clamp` — min > max면 늘 min, 렌더 view delta도 `ClampGameFrameSeconds`로 자른 값)로 자른 뒤 배율을 곱한다. 0 delta도 min으로 올라간다. unscaled delta와 단일 스텝 delta는 자르지 않는다.
 
-### 5.1 게임 pause와 디버그 pause
+### 5.1 게임 pause, 디버그 pause, 네트워크 pause
 
-pause는 두 상태다. 게임이 스스로 거는 **게임 pause**(`SetPaused`)와, 에디터 Tryout의 Pause·Resume·한 프레임 진행이 거는 **디버그 pause**(`SetDebugPaused`)다. 둘은 서로의 값을 바꾸지 않는다. 그래서 게임이 pause한 World에 에디터가 Pause 뒤 Resume을 해도 게임 pause는 남는다.
+pause는 세 상태다. 게임이 스스로 거는 **게임 pause**(`SetPaused`)와, 에디터 Tryout의 Pause·Resume·한 프레임 진행이 거는 **디버그 pause**(`SetDebugPaused`), 접속한 서버가 멈춰 있는 **네트워크 pause**(`GameClock::SetNetPaused`, 게임 네트워킹 9.18절)다. 셋은 서로의 값을 바꾸지 않는다. 그래서 게임이 pause한 World에 에디터가 Pause 뒤 Resume을 해도 게임 pause는 남는다.
 
 | API(`GameClock`·`World` 같은 이름) | 뜻 |
 |---|---|
 | `SetPaused(bool)` · `IsGamePaused()` | 게임 pause. 게임 코드·스크립트가 쓴다(UE `UGameplayStatics::SetGamePaused` 대응) |
 | `SetDebugPaused(bool)` · `IsDebugPaused()` | 디버그 pause. 에디터·디버거만 쓴다(UE `UWorld::bDebugPauseExecution` 대응) |
-| `IsPaused()` | 실제로 멈췄는가 = 게임 pause **또는** 디버그 pause. 게임 delta 0, `TickWhenPaused`만 실행, 오디오·line batch 등 기존 소비자는 모두 이 값을 본다 |
+| `GameClock`에만: `SetNetPaused(bool)` · `IsNetPaused()` | 네트워크 pause. 네트워크 클라이언트가 서버의 멈춤을 따라갈 때만 쓴다 |
+| `IsPaused()` | 실제로 멈췄는가 = 셋 중 하나라도 켜져 있다. 게임 delta 0, `TickWhenPaused`만 실행, 오디오·line batch 등 기존 소비자는 모두 이 값을 본다 |
 
-- 단일 스텝(`RequestSingleStep`)은 `IsPaused()`일 때 받는다(둘 중 하나라도 켜져 있으면). 그 프레임은 **두 pause를 모두 무시**하고 pause가 아닌 것처럼 실행한다. 스텝이 pause 상태를 바꾸지 않으므로 다음 프레임은 다시 멈춘다.
-- 한쪽을 풀어도 다른 쪽이 남아 `IsPaused()`가 참이면 대기 중인 단일 스텝 요청은 남는다. 풀어서 `IsPaused()`가 거짓이 될 때만 요청을 버린다(지금 규칙 "pause를 풀면 버린다"의 일반화).
+- 단일 스텝(`RequestSingleStep`)은 `IsPaused()`일 때 받는다(하나라도 켜져 있으면). 그 프레임은 **pause를 모두 무시**하고 pause가 아닌 것처럼 실행한다. 스텝이 pause 상태를 바꾸지 않으므로 다음 프레임은 다시 멈춘다.
+- 하나를 풀어도 다른 것이 남아 `IsPaused()`가 참이면 대기 중인 단일 스텝 요청은 남는다. 풀어서 `IsPaused()`가 거짓이 될 때만 요청을 버린다(지금 규칙 "pause를 풀면 버린다"의 일반화).
 - 이름 `SetPaused`는 바꾸지 않는다. 지금까지 쓰던 자리(게임 코드·시험)는 모두 게임 pause 뜻이었다. `IsPaused`는 전처럼 실제 정지 여부다 — 디버그 pause가 없으면 지금과 같다.
 - 이름 주의: UE `UGameplayStatics::IsGamePaused`(`Kismet/GameplayStatics.cpp:579–583`)는 `World->IsPaused()`, 곧 디버그 pause까지 포함한 실제 정지를 돌려준다. Rocks `IsGamePaused`는 게임 pause만 본다. 스크립트에 UE식 "IsGamePaused"를 내줄 때는 `IsPaused`에 잇는다.
 - World는 `IsFramePaused()`(= `IsPaused() && !LastStep().singleStep`)를 둔다. Tick 프레임(`TickFrame::paused`)·외부 수명 hook·Subsystem(line batch 수명 등)이 같은 판정을 쓰므로 단일 스텝 프레임은 어디서나 pause가 아니다.
