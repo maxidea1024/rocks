@@ -205,7 +205,7 @@ TEST(PrefabPlacement_CopyPairsEveryObject) {
     REQUIRE(made);
     Array<ObjectReplacement> pairs(scene.env.allocator);
     REQUIRE(AppendPrefabCopyPairs(*side.prefabs, made.Value(), copy, pairs));
-    CHECK(pairs.Size() == copy.numbers.Size());
+    CHECK(pairs.Size() == copy.numbers.Count());
     bool root = false;
     bool added = false;
     for (const ObjectReplacement& pair : pairs) {
