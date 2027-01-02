@@ -558,6 +558,15 @@ Result<void> PolyteCullGpu::AddCounters(const SceneGpuFrame& frame) noexcept {
 
 void PolyteCullGpu::RestartDicing() noexcept {
     dicing_.Reset();
+    ForgetCountedDicing();
+}
+
+void PolyteCullGpu::BeginCut() noexcept {
+    dicing_.BeginCut();
+    ForgetCountedDicing();
+}
+
+void PolyteCullGpu::ForgetCountedDicing() noexcept {
     boardDicing_ = 0.0f;
     for (float& scale : ringDicing_) {
         scale = 0.0f;
@@ -565,6 +574,8 @@ void PolyteCullGpu::RestartDicing() noexcept {
 }
 
 void PolyteCullGpu::Collect(graphics::Device& device, const PolyteSettings& settings) noexcept {
+    // 아직 센 프레임이 없어도 설정의 상한을 따른다.
+    capacity_ = GrowPolyteCullCapacity(capacity_, PolyteCullCounters{}, settings).capacity;
     while (ring_.pending > 0) {
         uint8 bytes[PolyteCullCountersBytes] = {};
         const graphics::ReadbackHandle handle = ring_.Oldest();
@@ -604,6 +615,20 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSetti
                      counters.materialClusters);
     }
 
+    const bool grows =
+        grown.capacity.nodes > capacity_.nodes || grown.capacity.clusters > capacity_.clusters ||
+        grown.capacity.visible > capacity_.visible || grown.capacity.material > capacity_.material;
+    if (grows && !growthReported_) {
+        growthReported_ = true;
+        Log::Info(LogRenderer,
+                  "Polyte culling lists were too small for a few frames, so some surfaces were not "
+                  "drawn; they now hold {Nodes} nodes, {Clusters} candidate clusters, {Visible} "
+                  "visible clusters and {Material} material clusters",
+                  grown.capacity.nodes, grown.capacity.clusters, grown.capacity.visible,
+                  grown.capacity.material);
+    }
+
+    const bool settles = usedDicing > 0.0f && dicing_.IsSettling();
     const bool lowered =
         usedDicing > 0.0f &&
         dicing_.Update(PolyteDicingDemand{counters.patches, counters.microTriangles,
@@ -619,6 +644,14 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSetti
                      "render.polyte.max_patches and render.polyte.max_micro_triangles",
                      counters.patches, counters.microTriangles, settings.maxPatches,
                      settings.maxMicroTriangles, dicing_.Scale());
+    }
+
+    if (settles && dicing_.Scale() < 1.0f) {
+        Log::Info(LogRenderer,
+                  "After the camera moved at once, displaced Polyte surfaces needed {Patches} "
+                  "patches and {Triangles} triangles at scale {Used}; they are split at scale "
+                  "{Scale}",
+                  counters.patches, counters.microTriangles, usedDicing, dicing_.Scale());
     }
 
     if (grown.dicingOverflow && dicing_.IsLowest() && !dicingOverflowReported_) {

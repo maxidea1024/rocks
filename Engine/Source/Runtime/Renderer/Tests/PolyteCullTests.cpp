@@ -186,7 +186,11 @@ TEST(PolyteCullCounters_GrowsUntilTheListsFit) {
     CHECK(!grown.overflow);
     CHECK(grown.capacity.nodes == 100 && grown.capacity.clusters == 200 &&
           grown.capacity.visible == 3200 && grown.capacity.material == 400);
-    CHECK(grown.capacity.patches == 400 && grown.capacity.microTriangles == 2000);
+    // 변위의 목록은 센 수와 상관없이 상한이다. 아직 센 프레임이 없어도 같다.
+    CHECK(grown.capacity.patches == 4096 && grown.capacity.microTriangles == 1u << 20);
+    const PolyteCullGrowth first = GrowPolyteCullCapacity(capacity, PolyteCullCounters{}, settings);
+    CHECK(!first.overflow && !first.dicingOverflow && first.capacity.nodes == 100);
+    CHECK(first.capacity.patches == 4096 && first.capacity.microTriangles == 1u << 20);
 
     // 상한에서 멈추고 넘침을 알린다.
     counters.nodes = 1001;
@@ -201,13 +205,21 @@ TEST(PolyteCullCounters_GrowsUntilTheListsFit) {
     counters.patches = 4097;
     grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
     CHECK(!grown.overflow && grown.dicingOverflow && grown.capacity.patches == 4096);
-    counters.patches = 201;
+    counters.patches = 4096;
+    counters.microTriangles = (1u << 20) + 1;
+    grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
+    CHECK(!grown.overflow && grown.dicingOverflow && grown.capacity.microTriangles == 1u << 20);
+    counters.microTriangles = 1u << 20;
+    grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
+    CHECK(!grown.dicingOverflow);
 
     // 낮춘 상한은 줄인 용량으로 돌아온다.
     counters.nodes = 10;
     settings.maxNodes = 64;
     grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
-    CHECK(!grown.overflow && grown.capacity.nodes == 64);
+    settings.maxPatches = 0;
+    grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
+    CHECK(!grown.overflow && grown.capacity.nodes == 64 && grown.capacity.patches == 1);
 }
 
 TEST(PolyteCullReference_CoversTheMeshAtEveryDistance) {

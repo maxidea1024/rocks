@@ -65,6 +65,8 @@ struct PolyteViewInputs {
     // 보는 방향이다(단위 길이).
     shader::ShaderFloat3 forward;
     IntVec2 renderSize;
+    // 카메라가 한 번에 옮겨 갔다. 변위 표면을 얼마나 나눌지 아직 모르므로 성기게 시작한다(9.4.1절).
+    bool cameraCut = false;
     Span<const PolyteCullCandidate> candidates;
     // GPU Scene 항목, skin 자료(PolyteCullInputs::skin), 인스턴스 묶음의 값,
     // InstanceCustomData(모두 RGBA32Float), 섹션 상태 표(R32Uint)다.

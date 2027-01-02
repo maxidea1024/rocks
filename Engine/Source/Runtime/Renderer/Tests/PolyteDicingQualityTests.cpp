@@ -128,6 +128,46 @@ TEST(PolyteDicingQuality_KeepsTheLoweredScaleWhenAsked) {
     CHECK(quality.Scale() == 1.0f);
 }
 
+// 카메라가 한 번에 옮겨 간 프레임은 새 자리의 수를 모른다. 성기게 시작하고, 처음 센 수로 바로
+// 맞춘다.
+TEST(PolyteDicingQuality_StartsCoarseAfterACutAndSettlesAtOnce) {
+    // 배율 1에서 상한의 네 배에 가까운 장면도 첫 프레임부터 든다.
+    PolyteDicingQuality quality;
+    quality.BeginCut();
+    CHECK(quality.IsSettling() && quality.Scale() == 0.5f);
+    PolyteDicingDemand demand = SceneAt(quality.Scale(), 100.0f, 1000.0f, 3000.0f);
+    CHECK(demand.patches <= Limit && demand.microTriangles <= Limit);
+    CHECK(!quality.Update(demand, quality.Scale()) && !quality.IsSettling());
+    demand = SceneAt(quality.Scale(), 100.0f, 1000.0f, 3000.0f);
+    CHECK(quality.Scale() > 0.5f && demand.patches <= 810 && demand.microTriangles <= 810);
+    CHECK(demand.microTriangles >= 790);
+
+    // 넉넉한 장면은 바로 제 모양으로 돌아온다. 아무것도 세지 않았어도 같다.
+    constexpr uint32 Counted[] = {0u, 150u};
+    for (const uint32 triangles : Counted) {
+        quality.BeginCut();
+        CHECK(quality.Scale() == 0.5f);
+        CHECK(!quality.Update(Demand(0, triangles), 0.5f) && quality.Scale() == 1.0f);
+    }
+
+    // 성기게 시작해도 넘치면 여느 때처럼 낮춘다.
+    quality.BeginCut();
+    CHECK(quality.Update(Demand(0, 2000), 0.5f) && quality.Scale() < 0.5f);
+    CHECK(!quality.IsSettling());
+
+    // 이미 더 낮춘 배율은 올리지 않는다. 그 뒤로는 천천히 되돌린다.
+    const float lowered = quality.Scale();
+    quality.BeginCut();
+    CHECK(quality.Scale() == lowered);
+    CHECK(!quality.Update(Demand(0, 790), lowered) && quality.Scale() < lowered * 1.02f);
+    const float settled = quality.Scale();
+    CHECK(!quality.Update(Demand(0, 10), settled) && quality.Scale() == settled);
+
+    quality.BeginCut();
+    quality.Reset();
+    CHECK(!quality.IsSettling() && quality.Scale() == 1.0f);
+}
+
 TEST(PolyteDicingQuality_StopsAtTheLargestTriangles) {
     PolyteDicingQuality quality;
     constexpr uint32 Most = NumericLimits<uint32>::Max();

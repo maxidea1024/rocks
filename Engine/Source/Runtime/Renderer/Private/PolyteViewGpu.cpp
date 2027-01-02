@@ -110,6 +110,12 @@ Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.cameraCut && !inputs.displaced.IsEmpty()) {
+        culling_.BeginCut();
+        // 옮겨 간 view를 이 프레임에 센다. 앞 view를 이미 셌으면 그 차례를 둔다.
+        countedView_ = math::Min(countedView_, views_);
+    }
+
     const PolyteCullView view = polyte_view::CullViewOf(inputs);
     PolyteCullInputs cull;
     cull.scene = inputs.scene;
