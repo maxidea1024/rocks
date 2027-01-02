@@ -1,9 +1,8 @@
-#include "PendingRowRename.h"
-
-#include "EditorMeshLog.h"
+#include <EditorFramework/Lists/PendingRowRename.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorFramework/EditorFrameworkLog.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -40,7 +39,7 @@ void PendingRowRename::Begin(const SharedPtr<ui::ListView>& list, uint32 row,
                                                               [this](double) noexcept { Run(); }))
                      : Result<SharedPtr<ui::UiTimer>>::Failure(ErrorCode::NotReady);
     if (!timer) {
-        Log::Warning(LogEditorMesh,
+        Log::Warning(LogEditorFramework,
                      "The name of row {Row} could not be opened for editing: {Error}", row,
                      ErrorCodeName(timer.Error()));
         return;
@@ -78,7 +77,7 @@ void PendingRowRename::Run() noexcept {
     ui::InlineEditableText* editor = list_->IsRefreshPending() ? nullptr : find_.Execute(row_);
     if (editor == nullptr) {
         if (++frames_ > MaxFrames) {
-            Log::Warning(LogEditorMesh, "List row {Row} is not visible and cannot be renamed",
+            Log::Warning(LogEditorFramework, "List row {Row} is not visible and cannot be renamed",
                          row_);
             Cancel();
         }
@@ -90,7 +89,7 @@ void PendingRowRename::Run() noexcept {
     const uint32 user = user_;
     Cancel();
     if (auto focused = application->SetFocus(user, *list, ui::FocusCause::Direct); !focused) {
-        Log::Warning(LogEditorMesh, "A list could not take the focus: {Error}",
+        Log::Warning(LogEditorFramework, "A list could not take the focus: {Error}",
                      ErrorCodeName(focused.Error()));
     }
 

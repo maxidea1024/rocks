@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../PendingRowRename.h"
 #include "CurveInfoEdits.h"
 #include "CurveInfoState.h"
 
@@ -16,6 +15,7 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Lists/PendingRowRename.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Lists/TableRowSource.h>

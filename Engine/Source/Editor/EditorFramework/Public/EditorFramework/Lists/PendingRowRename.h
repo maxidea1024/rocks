@@ -26,7 +26,7 @@ namespace rocks::editor {
 //   }))
 //   ...
 //   rename_.Begin(list_, row, user);
-class PendingRowRename final {
+class ROCKS_EDITORFRAMEWORK_API PendingRowRename final {
 public:
     // 행의 이름 칸이다. 아직 배치되지 않았으면 null이다.
     using FindEditor = Delegate<ui::InlineEditableText*(uint32 row)>;

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../PendingRowRename.h"
 #include "SkeletonViewOptions.h"
 
 #include <Animation/BoneBlendProfile.h>
@@ -12,6 +11,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Lists/PendingRowRename.h>
 #include <SkeletonView/SkeletonItemRef.h>
 #include <SkeletonView/SkeletonTreeView.h>
 #include <UiCore/DragOverReply.h>

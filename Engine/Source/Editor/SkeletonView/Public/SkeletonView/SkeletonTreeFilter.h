@@ -72,6 +72,9 @@ public:
         // 항목마다 참이면 맞지 않는다. 항목 수보다 짧으면 나머지는 모두 거짓이다. 위의 거르기에
         // 더한다.
         Span<const bool> hidden{};
+        // 항목마다 찾는 글에 맞는지다. 비면 글을 항목의 이름에서 찾는다. 항목 수보다 짧으면
+        // 나머지는 맞지 않는다. text가 비면 쓰지 않는다.
+        Span<const bool> found{};
     };
 
     explicit SkeletonTreeFilter(Allocator& allocator) noexcept

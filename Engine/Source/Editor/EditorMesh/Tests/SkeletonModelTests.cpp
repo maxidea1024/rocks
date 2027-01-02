@@ -442,6 +442,33 @@ TEST(SkeletonTreeFilter_HiddenItems) {
     CHECK(filter.MatchOf(3) == SkeletonItemMatch::Hidden);
 }
 
+// 찾은 항목을 밖에서 정하면 이름을 보지 않는다. 글이 없으면 그 답도 쓰지 않는다. 목록이 짧으면
+// 나머지는 맞지 않는다.
+TEST(SkeletonTreeFilter_FoundItemsReplaceTheNameSearch) {
+    SystemAllocator allocator;
+    ModelRig rig(allocator);
+    REQUIRE(Fill(rig));
+    SkeletonTreeFilter filter(allocator);
+    // root, spine, arm_l을 차례로 본다. 이름은 글과 맞지 않는다.
+    const bool found[] = {false, false, true};
+    REQUIRE(filter.Apply(rig.model, {.text = "settings",
+                                     .sockets = SkeletonSocketFilter::None,
+                                     .hideParents = true,
+                                     .found = found}));
+    CHECK(Same(NamesOf(allocator, rig.model, filter.Roots()), "arm_l"));
+    CHECK(filter.MatchOf(2) == SkeletonItemMatch::Highlighted);
+
+    REQUIRE(filter.Apply(rig.model, {.text = "hand_l",
+                                     .sockets = SkeletonSocketFilter::None,
+                                     .hideParents = true,
+                                     .found = found}));
+    CHECK(Same(NamesOf(allocator, rig.model, filter.Roots()), "arm_l"));
+
+    REQUIRE(filter.Apply(rig.model, {.sockets = SkeletonSocketFilter::None, .found = found}));
+    CHECK(Same(NamesOf(allocator, rig.model, filter.Roots()), "root"));
+    CHECK(filter.MatchOf(0) == SkeletonItemMatch::Shown);
+}
+
 // 같은 종류에 같은 이름이 둘인 망가진 에셋도 행마다 키가 다르다. 찾기는 먼저 것을 준다.
 TEST(SkeletonModel_RepeatedNamesHaveTheirOwnKeys) {
     SystemAllocator allocator;

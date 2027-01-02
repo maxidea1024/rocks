@@ -1,7 +1,5 @@
 #pragma once
 
-#include "../PendingRowRename.h"
-
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -10,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Lists/PendingRowRename.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/SelectionCause.h>

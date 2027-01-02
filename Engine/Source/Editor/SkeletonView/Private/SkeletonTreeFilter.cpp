@@ -53,8 +53,10 @@ SkeletonItemMatch MatchItem(const SkeletonModel& model, uint32 item, StringView 
         return SkeletonItemMatch::Shown;
     }
 
-    return model.TextOf(item).Contains(text) ? SkeletonItemMatch::Highlighted
-                                             : SkeletonItemMatch::Hidden;
+    const bool isFound = options.found.IsEmpty()
+                             ? model.TextOf(item).Contains(text)
+                             : item < options.found.Size() && options.found[item];
+    return isFound ? SkeletonItemMatch::Highlighted : SkeletonItemMatch::Hidden;
 }
 
 } // namespace

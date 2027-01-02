@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../PendingRowRename.h"
 #include "ClothingState.h"
 
 #include <Base/NumericLimits.h>
@@ -11,6 +10,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Lists/PendingRowRename.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>

@@ -165,6 +165,8 @@ UE의 표에는 잘못 적힌 곳이 있다. 시험이 표마다 본의 이름�
 |---|---|
 | 본 아래의 다른 행 | `SkeletonItemKind::Extra`. 이름 대신 번호(`uint32`)로 가린다. `SkeletonItemRef`, 행의 키, `KeepIn`이 모두 번호를 본다. 번호는 쓰는 쪽이 나눠 준다. `SkeletonModel::SetExtras`가 부모(본이나 다른 Extra, 없으면 맨 위), 글과 함께 받는다. 찾기, 펼치기, 여러 개 고르기, 보이게 하기는 본과 같은 길이다. 행의 모양과 메뉴는 지금 있는 이어받기 자리에서 정한다 |
 | 거르기 | `SkeletonTreeView`에 항목마다 감출지 묻는 가상 함수(`IsItemHidden`)를 더한다. 답은 `SkeletonTreeFilter`의 `hidden`으로 넘어가고, 보이는 자손이 있으면 자리는 남는다. 지금은 본과 소켓의 정해진 거르기뿐이다 |
+| 찾기 | 항목이 찾는 글에 맞는지 묻는 가상 함수(`IsItemFound`)를 더한다. 답은 `SkeletonTreeFilter`의 `found`로 넘어간다. 기본은 지금과 같이 이름에서 찾는다. 목표를 본 이름으로도 찾으려면 이것이 있어야 한다 |
+| 이름 열 | 머리글과 폭 비율을 `SkeletonTreeView::Args`로 받는다(비면 "Name", 0.5) |
 | 강조색 | 본마다의 색을 `SkeletonViewFrame`에서 `SkeletonViewPainter`를 거쳐 `DrawSkeletonJoints`까지 넘긴다(비면 지금과 같다). 차례는 고른 본, 강조, 고른 본의 자손이다. 강조한 본은 "고른 본만 그리기"에서도 그린다. 이것이 처음 값이라 그러지 않으면 강조가 보이지 않는다 |
 | 본 고르는 판 | `EditorMesh`의 `SkeletonBonePicker`와 행을 옮긴다. `SkeletonState` 대신 모델과 바뀜 알림만 주는 `SkeletonModelSource`를 받는다. `SkeletonTreeSource`도 이것을 이어받는다. 스켈레톤에 없고 메시에만 있는 본을 보일지 고른다(rig는 보인다). 메시 편집기도 이것을 쓴다 |
 

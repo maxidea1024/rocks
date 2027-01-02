@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Localization/Text.h>
 #include <SkeletonView/SkeletonItemRef.h>
 #include <SkeletonView/SkeletonTreeFilter.h>
 #include <SkeletonView/SkeletonTreeKeys.h>
@@ -64,6 +65,10 @@ public:
         // 선택 — F를 눌렀을 때 고른 것에 카메라를 맞춘다. 고른 행은 트리가 보이게 한다. 비면 F를
         // 받지 않는다.
         Delegate<void()> onFrame{};
+        // 선택 — 이름 열의 머리글이다. 비면 "Name"이다.
+        Text nameText{};
+        // 이름 열의 폭 비율이다. 이어받는 쪽이 더하는 열과 나눈다.
+        float nameWeight = 0.5f;
     };
 
     explicit SkeletonTreeView(Allocator& allocator) noexcept;
@@ -144,6 +149,9 @@ protected:
     // 항목 item을 트리에서 뺄지다. 본과 소켓의 거르기에 더한다. 보이는 자손이 있으면 자리는 지킨다.
     // 답이 바뀌면 RefreshFilter를 부른다. 기본은 거짓이다.
     virtual bool IsItemHidden(uint32 item) const noexcept;
+    // 항목 item이 찾는 글 text에 맞는지다. text는 비지 않고 양끝 공백이 없다. 기본은 이름에 text가
+    // 들었는지다(ASCII 대소문자 무시).
+    virtual bool IsItemFound(uint32 item, StringView text) const noexcept;
     // 행을 모두 다시 묶기 직전이다. 거르기는 이미 새 모델의 것이다. 행을 반납하면 초점을 잃은 칸이
     // 확정하므로 고치던 것을 여기서 버린다.
     virtual void PrepareRows() noexcept;

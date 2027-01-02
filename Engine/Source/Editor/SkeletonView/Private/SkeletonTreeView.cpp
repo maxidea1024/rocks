@@ -36,8 +36,6 @@ constexpr TextLiteral CopyBoneNamesText = Loc("SkeletonTree.CopyBoneNames", "Cop
 constexpr TextLiteral CopyBoneNamesToolTip =
     Loc("SkeletonTree.CopyBoneNamesToolTip", "Copy selected bone names to clipboard");
 
-// 채움 열의 폭 비율이다(UE CreateTreeColumns).
-constexpr float NameColumnWeight = 0.5f;
 constexpr StringView CopiedNameSeparator = "\r\n";
 
 void WarnTree(const Result<void>& result, StringView action) noexcept {
@@ -146,11 +144,12 @@ Result<void> SkeletonTreeView::BuildHeader() noexcept {
     ui::HeaderRow& row = *header.Value();
     auto ready = row.Initialize(ui::NormalFontSize);
     if (ready) {
-        const auto name = row.AddColumn({.id = "Name",
-                                         .label = Text(NameColumnText),
-                                         .width = NameColumnWeight,
-                                         .sortable = false,
-                                         .hideable = false});
+        const auto name = row.AddColumn(
+            {.id = "Name",
+             .label = args_.nameText.IsEmpty() ? Text(NameColumnText) : args_.nameText.Clone(),
+             .width = args_.nameWeight,
+             .sortable = false,
+             .hideable = false});
         ready = name ? Result<void>::Success() : Result<void>::Failure(name.Error());
     }
 
@@ -246,17 +245,33 @@ Result<void> SkeletonTreeView::Collect() noexcept {
         hidden[item] = IsItemHidden(item);
     }
 
+    Array<bool> found(allocator_);
+    if (const StringView text = searchText_.View().TrimAscii(); !text.IsEmpty()) {
+        if (auto sized = found.TryResize(hidden.Size()); !sized) {
+            return sized;
+        }
+
+        for (uint32 item = 0; item < found.Size(); ++item) {
+            found[item] = IsItemFound(item, text);
+        }
+    }
+
     const SkeletonViewSettings view = Source().Options();
     return filter_.Apply(model, {.text = searchText_.View(),
                                  .bones = boneFilter_,
                                  .sockets = Source().SocketFilter(),
                                  .flatten = view.flattenWhenFiltering,
                                  .hideParents = view.hideParentsWhenFiltering,
-                                 .hidden = hidden.View()});
+                                 .hidden = hidden.View(),
+                                 .found = found.View()});
 }
 
 bool SkeletonTreeView::IsItemHidden(uint32) const noexcept {
     return false;
+}
+
+bool SkeletonTreeView::IsItemFound(uint32 item, StringView text) const noexcept {
+    return Source().Model().TextOf(item).Contains(text);
 }
 
 void SkeletonTreeView::RefreshFilter() noexcept {
