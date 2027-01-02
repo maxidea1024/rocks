@@ -102,9 +102,9 @@ Result<GraphBufferView> UploadDisplacement(RenderGraph& graph, uint32 rows,
                 table.Value().Data() + (index * inputs.clusters.columns + column.column) *
                                            layout::PolyteDisplacementFloat4Count;
             out[0] = shader::ShaderFloat4{row.magnitude, row.center, row.fadeStart, row.fadeEnd};
-            out[1] = shader::ShaderFloat4{settings.tessellation ? pixels / diced : 0.0f,
-                                          ortho ? 1.0f : inputs.views[index].nearPlane,
-                                          inputs.isShadow ? 1.0f : 0.0f, 0.0f};
+            out[1] = shader::ShaderFloat4{
+                settings.tessellation ? pixels / diced * inputs.dicingQuality : 0.0f,
+                ortho ? 1.0f : inputs.views[index].nearPlane, inputs.isShadow ? 1.0f : 0.0f, 0.0f};
         }
     }
 
@@ -199,6 +199,17 @@ Result<void> PolyteTessellateGpu::Open(ShaderSet& shaders) noexcept {
     return Result<void>::Success();
 }
 
+PolyteSettings PolyteTessellateGpu::FittingSettings(const PolyteSettings& settings) const noexcept {
+    PolyteSettings fitting = settings;
+    // 설정이 바뀐 프레임은 다음 AddTessellation이 다시 구한다.
+    if (wantedLimits_[0] == settings.maxPatches && wantedLimits_[1] == settings.maxMicroTriangles) {
+        fitting.maxPatches = fittingLimits_[0];
+        fitting.maxMicroTriangles = fittingLimits_[1];
+    }
+
+    return fitting;
+}
+
 Result<PolyteTessellationOutput>
 PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                      const PolyteTessellateInputs& inputs) noexcept {
@@ -222,24 +233,41 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
 
     RenderGraph& graph = frame.graph;
     const uint32 rows = static_cast<uint32>(rowCount);
-    const auto placed = PlacePolyteTessellation(
-        rows, culled.capacity.material, culled.capacity.patches, culled.capacity.microTriangles,
+    const uint64 limitWords =
         math::Min(frame.device.Caps().limits.storageBufferBytes / sizeof(uint32),
-                  uint64{NumericLimits<uint32>::Max() / sizeof(uint32)}));
+                  uint64{NumericLimits<uint32>::Max() / sizeof(uint32)});
+    // 드는 상한은 지금의 용량이 아니라 설정의 상한에서 구한다. 용량은 따로 자라므로, 지금의 용량을
+    // 줄인 값을 상한으로 삼으면 한쪽이 필요보다 작게 묶인다.
+    const auto most = PlacePolyteTessellation(rows, culled.capacity.material, settings.maxPatches,
+                                              settings.maxMicroTriangles, limitWords);
+    if (!most) {
+        return Out::Failure(most.Error());
+    }
+
+    const uint32 fitting[] = {most.Value().patchCapacity, most.Value().microCapacity};
+    const auto placed = PlacePolyteTessellation(
+        rows, culled.capacity.material, math::Min(culled.capacity.patches, fitting[0]),
+        math::Min(culled.capacity.microTriangles, fitting[1]), limitWords);
     if (!placed) {
         return Out::Failure(placed.Error());
     }
 
     const PolyteTessellationPlaces& places = placed.Value();
-    if (!clampReported_ && places.patchCapacity < culled.capacity.patches) {
+    // 줄의 수는 목록마다 다르다. 한 프레임의 카운터를 함께 쓰므로 가장 작은 것을 쓴다.
+    const bool sameLimits =
+        wantedLimits_[0] == settings.maxPatches && wantedLimits_[1] == settings.maxMicroTriangles;
+    fittingLimits_[0] = sameLimits ? math::Min(fittingLimits_[0], fitting[0]) : fitting[0];
+    fittingLimits_[1] = sameLimits ? math::Min(fittingLimits_[1], fitting[1]) : fitting[1];
+    wantedLimits_[0] = settings.maxPatches;
+    wantedLimits_[1] = settings.maxMicroTriangles;
+    if ((fitting[0] < settings.maxPatches || fitting[1] < settings.maxMicroTriangles) &&
+        !clampReported_) {
         clampReported_ = true;
-        Log::Warning(
-            LogRenderer,
-            "Polyte displacement lists do not fit in one buffer of this device: {Patches} "
-            "patches and {Triangles} triangles are kept, so some displaced surfaces may be "
-            "missing. Lower render.polyte.max_patches and "
-            "render.polyte.max_micro_triangles, or raise render.polyte.dicing_rate",
-            places.patchCapacity, places.microCapacity);
+        Log::Warning(LogRenderer,
+                     "Polyte displacement lists do not fit in one buffer of this device: at most "
+                     "{Patches} patches and {Triangles} triangles are kept, so displaced surfaces "
+                     "may be split into larger triangles",
+                     fitting[0], fitting[1]);
     }
 
     constexpr uint64 DispatchWords = sizeof(graphics::DispatchIndirectArguments) / sizeof(uint32);

@@ -27,13 +27,17 @@ struct ReadbackRing {
         return pending >= ReadbackRingSize;
     }
 
-    // 가장 오래된 대기 칸이다(pending > 0일 때).
+    // 가장 오래된 대기 칸의 번호와 그 handle이다(pending > 0일 때).
+    uint32 OldestIndex() const noexcept {
+        return (writeIndex + ReadbackRingSize - pending) % ReadbackRingSize;
+    }
+
     graphics::ReadbackHandle Oldest() const noexcept {
-        return slots[(writeIndex + ReadbackRingSize - pending) % ReadbackRingSize];
+        return slots[OldestIndex()];
     }
 
     void PopOldest() noexcept {
-        slots[(writeIndex + ReadbackRingSize - pending) % ReadbackRingSize] = {};
+        slots[OldestIndex()] = {};
         --pending;
     }
 
@@ -53,7 +57,7 @@ struct SizedReadbackRing {
     bool failureReported = false;
 
     usize OldestBytes() const noexcept {
-        return bytes[(ring.writeIndex + ReadbackRingSize - ring.pending) % ReadbackRingSize];
+        return bytes[ring.OldestIndex()];
     }
 
     void Push(graphics::ReadbackHandle handle, usize size) noexcept {

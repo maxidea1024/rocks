@@ -163,6 +163,8 @@ private:
     uint64 revision_ = 1;
     float pixelsPerEdge_ = 0.0f;
     float dicingRate_ = 0.0f;
+    // 변위의 patch와 작은 삼각형 목록의 상한이다.
+    uint32 patchLimits_[2] = {};
     bool tessellates_ = false;
     // 이 프레임의 AddLists 수와, 그 가운데 카운터를 읽는 순번이다.
     uint32 calls_ = 0;
