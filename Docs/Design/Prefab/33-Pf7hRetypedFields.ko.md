@@ -32,6 +32,8 @@
 | H9 | **풀림과 탈출로**: 읽기 전용은 패키지가 열려 있는 동안 계속된다(`EditorPackageSet.cpp:1568-1575`). `OpenAsset`은 이미 열린 패키지를 다시 쓰므로(`PrefabEditSession.cpp:746-756`) 다시 열기 전에 호출자(Strata prefab 탭 닫기)가 `set.Close(asset)`로 닫아야 풀린다. 지금 있는 탈출로는 옛 형으로 되돌린 뒤 닫고 다시 여는 것뿐이다. 잃음을 받아들이고 저장하는 명령(읽기 전용 풀기)은 아직 없다 — 39장 32.131절과 같은 후속이다. | 리뷰 S2. c2-D9 원인 Error의 "open it in the editor and save it to accept the reset"도 같은 이유로 지금은 할 수 없다(39장 문구 — Sparks에 알림). |
 | H10 | Apply의 저장 순서(안쪽부터 저장하고 첫 실패에서 멈춤, `PrefabApply.cpp:458-490`)는 바꾸지 않는다. | H1로 Apply가 Reject라 PF7h가 새 부분 저장을 만들지 않는다. 형이 바뀐 대상의 열기 실패는 EI6f3c 전에도 같은 자리에서 났다. |
 
+**모르는 형식의 값**(2027-01-02): 등록되지 않은 struct·enum을 쓰는 `InstancedStruct`·`PropertyBag` 값도 H1과 같은 자리에서만 비우고 `retypedFields`에 함께 센다(H2·H8·H9 그대로). 게임 spawn은 저장하지 않으므로 그 값만 비우고 계속한다([2.5절](../LevelPackage/02-PackageFormat.ko.md)). 그 밖의 편집기 spawn과 쿠킹은 `NotFound`로 거부한다.
+
 #### 16.41.3 UE 5.8 대조
 
 로컬 클론 `release` f45729c0b, `CUO/Private/UObject/Class.cpp`:

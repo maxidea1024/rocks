@@ -886,9 +886,10 @@ ObjectGraphLoadOptions WithSkipHooks(const ObjectGraphLoadOptions& options, Fiel
                                      bool skipUnknownTypes, RetypedFieldNote& note) noexcept {
     ObjectGraphLoadOptions graph = options;
     graph.policy.rejectedRetype = &note;
-    if (skipUnknownTypes) {
+    graph.skipUnknownNodeTypes = skipUnknownTypes;
+    if (skipUnknownTypes ||
+        options.policy.unknownStructType == UnknownStructTypePolicy::ReportAndClear) {
         graph.hooks = &skip;
-        graph.skipUnknownNodeTypes = true;
     }
 
     return graph;
@@ -966,6 +967,7 @@ struct WorldBodyAccess {
         graph.policy.skippedFlags = options.skippedFlags;
         graph.policy.excludedFlags = excluded;
         graph.policy.retypedField = options.retypedField;
+        graph.policy.unknownStructType = options.unknownStructType;
         graph.skipNodes = options.skipNodes;
         // 편집 읽기는 늘 사라진 선언 subobject를 건너뛴다(고르게 하면 빠지는 자리가 생긴다 —
         // Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.4절).
@@ -1594,6 +1596,14 @@ struct WorldBodyAccess {
                          "{Label} skipped {Count} objects of unregistered types or objects that "
                          "require them; it opened without them",
                          stage.label_, stage.skipHooks_.skipped);
+        }
+
+        if (stage.skipHooks_.cleared != 0) {
+            Log::Warning(LogWorldBody,
+                         "{Label} left {Count} stored values empty because they use types that are "
+                         "not registered (first: field {Field} of type {Type})",
+                         stage.label_, stage.skipHooks_.cleared, stage.skipHooks_.clearedField,
+                         stage.skipHooks_.clearedOwner);
         }
 
         LogVanished(stage);
