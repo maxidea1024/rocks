@@ -31,6 +31,8 @@ public:
     Result<void> Bind(PropertyGrid& grid, const PropertyGrid::Node& node,
                       const TableItem& item) noexcept override;
     void Unbind() noexcept override;
+    // 초점이 행을 떠나면 원본에 알린다(PropertyGridSource::OnRowFocusLeft).
+    void OnFocusWithinChanged(uint32 user, bool within) noexcept override;
     // 항목 상태(되돌리기 다름·편집 조건·활성·읽기 전용)만 다시 적용한다 — 값 칸은 그대로 둔다
     // (PropertyGrid::UpdateItemStates).
     Result<void> ApplyState(const PropertyGridItem& data) noexcept;
