@@ -291,6 +291,10 @@ public:
     // 모듈을 싣고 셰이더 타입 등록을 닫은 뒤 ShellCommandletArgs::graphicsBackend를 채워 부른다.
     virtual bool CommandletNeedsScene(StringView name) const noexcept = 0;
 
+    // name 명령이 멈추라는 요청(Ctrl-C)을 스스로 묻는가다(55.3절 — 없는 이름은 거짓). 참이면
+    // 호스트가 종료 요청을 받게 하고 ShellCommandletArgs::isStopRequested를 채워 부른다.
+    virtual bool CommandletStopsOnRequest(StringView name) const noexcept = 0;
+
     // 명령 하나를 창과 주 루프 없이 돌린다(53.3절 — 호스트의 `--run=<명령>`). 프로젝트의 에셋
     // 세션과 레벨 세션을 열어 명령에 주고, 끝나면 열린 레벨을 버리고 닫는다. 결과는 명령의 종료
     // 코드다. 프로젝트를 열지 못하거나 장면이 필요한데 장치를 열지 못하면 Error 로그와 1이다. 오류:
