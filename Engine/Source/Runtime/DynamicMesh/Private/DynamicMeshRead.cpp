@@ -113,6 +113,8 @@ struct MeshBytesHeader {
     uint32 layers = 0;
     uint32 groups = 0;
     uint32 weights = 0;
+    uint32 skins = 0;
+    uint32 morphs = 0;
 
     bool Has(uint32 bit) const noexcept {
         return (layers & bit) != 0;
@@ -127,7 +129,8 @@ Result<MeshBytesHeader> ReadHeader(ByteReader& bytes) noexcept {
         return Read::Failure(ErrorCode::CorruptData);
     }
 
-    if (version != detail::MeshBytesVersion) {
+    const bool named = version == detail::MeshBytesNamedVersion;
+    if (version != detail::MeshBytesVersion && !named) {
         return Read::Failure(ErrorCode::Unsupported);
     }
 
@@ -137,6 +140,15 @@ Result<MeshBytesHeader> ReadHeader(ByteReader& bytes) noexcept {
     const uint16 reserved = bytes.ReadU16LE();
     header.groups = bytes.ReadU32LE();
     header.weights = bytes.ReadU32LE();
+    if (named) {
+        header.skins = bytes.ReadU32LE();
+        header.morphs = bytes.ReadU32LE();
+        // 이름이 있는 층이 없으면 판 1로 쓴다.
+        if (header.skins == 0 && header.morphs == 0) {
+            bytes.MarkFailed();
+        }
+    }
+
     if (bytes.Failed() || header.uvs > MeshAttributes::MaxUvLayers ||
         (header.layers & ~uint32{detail::MeshBytesAllLayers}) != 0 || reserved != 0) {
         return Read::Failure(ErrorCode::CorruptData);
@@ -219,6 +231,8 @@ bool HasRoomForLayers(const MeshBytesHeader& header, const MeshIdSets& ids,
     layers.triangleLayers =
         uint64{header.groups} + (header.Has(detail::MeshBytesMaterials) ? 1 : 0);
     layers.vertexLayers = header.weights;
+    layers.skinLayers = header.skins;
+    layers.morphLayers = header.morphs;
     detail::MeshByteBudget budget(remaining);
     budget.Spend(layers.overlays,
                  detail::MeshIdTableSize + uint64{ids.triangles.count} * detail::MeshCornerBytes);
@@ -227,6 +241,10 @@ bool HasRoomForLayers(const MeshBytesHeader& header, const MeshIdSets& ids,
                      uint64{ids.triangles.count} * detail::MeshLayerValueBytes);
     budget.Spend(layers.vertexLayers, detail::MeshLayerHeaderSize +
                                           uint64{ids.vertices.count} * detail::MeshLayerValueBytes);
+    budget.Spend(layers.skinLayers, detail::MeshNamedLayerHeaderSize +
+                                        uint64{ids.vertices.count} * detail::MeshSkinValueBytes);
+    budget.Spend(layers.morphLayers, detail::MeshNamedLayerHeaderSize +
+                                         uint64{ids.vertices.count} * detail::MeshMorphValueBytes);
     return budget.IsEnough() &&
            detail::AreEmptyLayerSlotsAllowed(layers, ids.triangles.limit - ids.triangles.count,
                                              ids.vertices.limit - ids.vertices.count);
@@ -311,7 +329,90 @@ Span<const uint8> TakeLayer(ByteReader& bytes, uint32 count) noexcept {
     return bytes.Take(count * detail::MeshLayerValueBytes);
 }
 
-Result<void> ReadLayers(ByteReader& bytes, const MeshIdSets& ids,
+// 이름이 있는 층 하나의 머리를 읽는다. add(이름)이 준 번호가 index여야 한다. 값의 byte를 준다.
+template <typename Add>
+Result<Span<const uint8>> ReadNamedLayer(ByteReader& bytes, uint32 vertices, usize valueBytes,
+                                         uint32 index, const Add& add) noexcept {
+    using Read = Result<Span<const uint8>>;
+    const uint32 length = bytes.ReadU32LE();
+    if (bytes.Failed() || length > MeshAttributes::MaxLayerNameBytes) {
+        return Read::Failure(ErrorCode::CorruptData);
+    }
+
+    const Span<const uint8> text = bytes.Take(length);
+    const StringView name(reinterpret_cast<const char*>(text.Data()), text.Size());
+    if (bytes.Failed() || !name.IsValidUtf8()) {
+        return Read::Failure(ErrorCode::CorruptData);
+    }
+
+    auto added = add(name);
+    if (!added) {
+        return Read::Failure(added.Error() == ErrorCode::InvalidArgument ? ErrorCode::CorruptData
+                                                                         : added.Error());
+    }
+
+    // 같은 이름이 또 나오면 앞의 번호를 준다.
+    if (added.Value() != index || bytes.ReadU32LE() != vertices) {
+        return Read::Failure(ErrorCode::CorruptData);
+    }
+
+    const Span<const uint8> values = bytes.Take(usize{vertices} * valueBytes);
+    return bytes.Failed() ? Read::Failure(ErrorCode::CorruptData) : Read::Success(values);
+}
+
+Result<void> ReadSkinLayer(ByteReader& bytes, const MeshIdSet& vertices, uint32 index,
+                           MeshAttributes& attributes) noexcept {
+    const auto values =
+        ReadNamedLayer(bytes, vertices.count, detail::MeshSkinValueBytes, index,
+                       [&](StringView name) noexcept { return attributes.AddSkinLayer(name); });
+    if (!values) {
+        return Result<void>::Failure(values.Error());
+    }
+
+    bool valid = true;
+    MeshValueCursor value(values.Value());
+    vertices.ForEach([&](uint32 vertex) noexcept {
+        MeshBoneWeight items[MeshBoneWeights::MaxCount];
+        for (MeshBoneWeight& item : items) {
+            const uint32 packed = value.Index();
+            item = {static_cast<uint16>(packed & 0xFFFFu), static_cast<uint16>(packed >> 16)};
+        }
+
+        // 쓰는 쪽은 맞춘 값만 쓴다. 다시 맞춰서 달라지면 쓴 적이 없는 값이다.
+        const MeshBoneWeights weights = MeshBoneWeights::From(items);
+        const Span<const MeshBoneWeight> kept = weights.Items();
+        for (usize slot = 0; slot < MeshBoneWeights::MaxCount; ++slot) {
+            valid = valid && items[slot] == (slot < kept.Size() ? kept[slot] : MeshBoneWeight());
+        }
+
+        (void)attributes.SkinLayer(index)->Set(vertex, weights);
+    });
+    return valid ? Result<void>::Success() : Corrupt();
+}
+
+Result<void> ReadMorphLayer(ByteReader& bytes, const MeshIdSet& vertices, uint32 index,
+                            MeshAttributes& attributes) noexcept {
+    const auto values =
+        ReadNamedLayer(bytes, vertices.count, detail::MeshMorphValueBytes, index,
+                       [&](StringView name) noexcept { return attributes.AddMorphLayer(name); });
+    if (!values) {
+        return Result<void>::Failure(values.Error());
+    }
+
+    bool valid = true;
+    MeshValueCursor value(values.Value());
+    vertices.ForEach([&](uint32 vertex) noexcept {
+        Vec3 delta;
+        delta.x = value.Float();
+        delta.y = value.Float();
+        delta.z = value.Float();
+        // 유한하지 않으면 거부한다.
+        valid = attributes.MorphLayer(index)->Set(vertex, delta) == MeshEditStatus::Ok && valid;
+    });
+    return valid ? Result<void>::Success() : Corrupt();
+}
+
+Result<void> ReadLayers(ByteReader& bytes, const MeshIdSets& ids, const MeshBytesHeader& header,
                         MeshAttributes& attributes) noexcept {
     for (uint32 slot = 0; slot < ReadAccess::OverlaySlots; ++slot) {
         MeshOverlayBase* const overlay = ReadAccess::OverlayAt(attributes, slot);
@@ -359,6 +460,18 @@ Result<void> ReadLayers(ByteReader& bytes, const MeshIdSets& ids,
         }
     }
 
+    for (uint32 index = 0; index < header.skins; ++index) {
+        if (auto read = ReadSkinLayer(bytes, ids.vertices, index, attributes); !read) {
+            return read;
+        }
+    }
+
+    for (uint32 index = 0; index < header.morphs; ++index) {
+        if (auto read = ReadMorphLayer(bytes, ids.vertices, index, attributes); !read) {
+            return read;
+        }
+    }
+
     return bytes.AtEnd() ? Result<void>::Success() : Corrupt();
 }
 
@@ -388,7 +501,7 @@ Result<void> ReadDynamicMesh(Span<const uint8> source, DynamicMesh& mesh) noexce
         return enabled;
     }
 
-    if (auto layers = ReadLayers(bytes, ids, read.Attributes()); !layers) {
+    if (auto layers = ReadLayers(bytes, ids, header.Value(), read.Attributes()); !layers) {
         return layers;
     }
 

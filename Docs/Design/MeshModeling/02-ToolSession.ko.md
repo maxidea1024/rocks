@@ -54,7 +54,9 @@ Enter는 수락하거나 완료하고, Esc는 취소하거나 완료한다. UE�
 1. 바깥 Transaction을 연다.
 2. `Finish(Accept)`를 부른다. 도구는 결과를 `context.Commit`으로 넘긴다. 실패하면 Transaction을 취소한다. 도구와 도구 안의 되돌리기는 그대로 남는다.
 3. 에셋에도 적용하기로 했으면 같은 Transaction에서 적용한다(3.3절). 적용이 실패하면 고친 것은 편집 중인 메시에 남고 도구는 끝난다. 까닭은 Error다.
-4. Transaction을 닫고 도구의 단계를 뗀다. 도구를 부순다.
+4. Transaction을 닫고 도구의 단계를 뗀다. 떼기가 성공한 뒤에만 도구와 설정 객체를 부순다.
+
+떼기 전에 Inspector가 고치던 값을 확정한다. 취소면 버린다. Inspector가 연 Transaction이 남아 있으면 항목이 목록에 남기 때문이다. 기록부가 바빠서(Busy) 떼지 못하면 도구는 "끝나는 중"으로 남아 입력을 받지 않고, 다음 `Tick`에 다시 뗀다. 취소도 같다.
 
 사용자는 되돌리기 한 번으로 수락 전으로 간다. 도구가 다시 켜지지는 않는다(UE와 같다). 취소는 단계를 떼기만 한다. 되돌리기 목록은 도구를 켜기 전과 같다. 예외는 둘이다.
 
@@ -71,6 +73,7 @@ Enter는 수락하거나 완료하고, Esc는 취소하거나 완료한다. UE�
 | 창의 저장 | 위와 같다. 저장한 뒤 같은 도구를 다시 켠다 | 함 |
 | 밖에서 에셋을 고치는 명령(3.4절) | 위와 같다 | 함 |
 | 창 닫기 | 위와 같다 | 물어서 정한다 |
+| 모두 저장, 끝내기의 저장, 다른 창이 함께 저장, 자동 저장 | 그대로 켜져 있다 | 안 함(MMD7) |
 
 **기록부에 더하는 것.** `DetachSelection(const SelectionSet&)`을 주인 하나를 떼는 함수로 넓힌다.
 
@@ -82,6 +85,10 @@ Result<void> TransactionHistory::DetachSteps(const void* owner,
 // 이 단계의 주인이 owner면 참조를 놓고 참이다. 뗀 단계는 HasEffect가 거짓이고 적용하면 아무 일도 없다.
 virtual bool StructuralStep::DetachFrom(const void* owner) noexcept;
 ```
+
+- 값 기록은 객체와 앞뒤 값을 같은 번호로 함께 뺀다. 모두 빠진 값 단계는 지금 규칙(`HasNoEffect`)으로 효과 없음이 된다.
+- 뗀 `MeshToolStep`은 `MeshChange`를 바로 놓고 크기 0을 준다. 수락의 항목과 섞여 남아도 메모리를 쥐지 않는다.
+- owner는 단계를 넣은 쪽과 떼는 쪽이 같은 타입의 포인터로 준다. null이면 아무것도 떼지 않는다.
 
 `objects`가 필요한 까닭: 도구의 설정은 Inspector가 고치므로 단계가 아니라 값 기록으로 들어간다. 도구가 끝나면 설정 객체도 사라지므로 그 기록도 빼야 한다.
 
