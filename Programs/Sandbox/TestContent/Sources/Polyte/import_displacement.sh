@@ -12,3 +12,4 @@ run() { MSYS_NO_PATHCONV=1 "$tool" "$@" --project="$project"; }
 run asset-import /Game/Textures/T_PolyteDisplacement "$src/Polyte/T_PolyteDisplacement.png" --asset-id=9d0c4b1e-52a7-4f36-8c1b-60e2f7a3d511 --compressionSettings=Grayscale --srgb=false
 run asset-import /Game/Materials/M_PolyteDisplaced "$src/Materials/M_PolyteDisplaced.rmaterial" --asset-id=9d0c4b1e-52a7-4f36-8c1b-60e2f7a3d512
 run asset-import /Game/Materials/M_PolyteDisplacedTexture "$src/Materials/M_PolyteDisplacedTexture.rmaterial" --asset-id=9d0c4b1e-52a7-4f36-8c1b-60e2f7a3d513
+run asset-import /Game/Materials/M_PolyteDisplacedOnly "$src/Materials/M_PolyteDisplacedOnly.rmaterial" --asset-id=9d0c4b1e-52a7-4f36-8c1b-60e2f7a3d514

@@ -10,6 +10,7 @@
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/PolyteCullCounters.h>
 #include <Renderer/PolyteCullView.h>
+#include <Renderer/PolyteDicingQuality.h>
 #include <Renderer/PolyteSettings.h>
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/ReadbackRing.h>
@@ -52,6 +53,10 @@ struct PolyteCullInputs {
     // null이 아니면 candidates와 previousHzb 대신 이것을 본다. views는 맵과 mip의 짝이다
     // (PolyteVirtualShadowView.h). OpenVirtualShadows가 성공했어야 한다.
     const PolyteVirtualShadowInputs* virtualShadows = nullptr;
+    // 섹션 상태 표다(PolyteSectionTable). null이 아니면 변위가 모두 사라진 cluster에
+    // PolyteDrawsFlat을 단다(Docs/Design/Polyte 9.4.2절). 고정 기능 래스터가 그 cluster를 그리는
+    // view만 준다.
+    GraphBufferView displacedSections;
 };
 
 // culling의 결과다. 만든 그래프에서만 쓴다. 배치는 Shared/PolyteCullLayout.h다.
@@ -149,6 +154,18 @@ public:
         return capacity_;
     }
 
+    // 변위 표면을 나눈 결과가 상한에 들도록 낮춘 배율이다(PolyteTessellateInputs::dicingQuality).
+    const PolyteDicingQuality& Dicing() const noexcept {
+        return dicing_;
+    }
+
+    PolyteDicingQuality& Dicing() noexcept {
+        return dicing_;
+    }
+
+    // 나누기 배율을 1에서 다시 정한다. 이미 센 프레임은 옛 설정의 것이라 배율에 쓰지 않는다.
+    void RestartDicing() noexcept;
+
     // 처음 용량을 정한다(시험 — 넘침을 만든다).
     void SetCapacity(const PolyteCullCapacity& capacity) noexcept {
         capacity_ = capacity;
@@ -186,6 +203,8 @@ private:
         GraphBufferView skin;
         GraphBufferView instanceGroups;
         GraphBufferView instanceCustomData;
+        // findsFlat이 거짓이면 원소 하나짜리이고 읽지 않는다.
+        GraphBufferView sections;
         GraphBufferView candidates;
         GraphBufferView views;
         const PolyteBinding* meshes = nullptr;
@@ -200,6 +219,7 @@ private:
         // 보류할 수 있는 인스턴스의 수다.
         uint32 postCapacity = 0;
         bool needsPost = false;
+        bool findsFlat = false;
     };
 
     Result<void> OpenViewShaders(ShaderSet& shaders, uint32 permutation, ViewShaders& out) noexcept;
@@ -208,7 +228,9 @@ private:
     Result<void> CreateLists(const SceneGpuFrame& frame, const PolyteSettings& settings,
                              const PolyteCullInputs& inputs, uint64 mapInstances) noexcept;
     Result<void> AddPhase(const SceneGpuFrame& frame, uint32 phase, GraphTextureView hzb) noexcept;
-    void Accept(const PolyteCullCounters& counters, const PolyteSettings& settings) noexcept;
+    // usedDicing은 센 프레임이 쓴 나누기 배율이다. 0이면 배율을 바꾸지 않는다.
+    void Accept(const PolyteCullCounters& counters, const PolyteSettings& settings,
+                float usedDicing) noexcept;
 
     Allocator* allocator_;
     Shaders shaders_;
@@ -217,11 +239,17 @@ private:
     PolyteCullCapacity capacity_;
     uint32 deferredLimit_ = NumericLimits<uint32>::Max();
     PolyteCullCounters counters_;
+    PolyteDicingQuality dicing_;
     uint64 overflows_ = 0;
     // 카운터를 옮긴 판과 진행 readback이다.
     RenderHandle board_;
     ReadbackRing ring_;
+    // 판을 만든 프레임과 요청마다의 프레임이 쓴 나누기 배율이다. RestartDicing 앞의 것은 0이다.
+    float boardDicing_ = 1.0f;
+    float ringDicing_[ReadbackRingSize] = {};
     bool overflowReported_ = false;
+    bool dicingReported_ = false;
+    bool dicingOverflowReported_ = false;
     bool failureReported_ = false;
 };
 

@@ -26,8 +26,8 @@ using renderer_test::TranslationOf;
 
 // 섹션 상태의 아래 16 bit다. 위는 셰이딩 bin이다.
 constexpr uint32 StateBits = (1u << polyte_layout::PolyteSectionBinShift) - 1u;
-// 섹션 하나의 줄 수(UV 밀도와 상태)다. 상태 앞에 밀도가 온다.
-constexpr uint32 SectionElements = polyte_layout::PolyteSectionDensityWords + 1u;
+// 섹션 하나의 줄 수(값과 상태)다. 상태 앞에 값이 온다.
+constexpr uint32 SectionElements = polyte_layout::PolyteSectionValueWords + 1u;
 constexpr uint32 FirstStart = SectionElements;
 
 bool SetFlags(PolyteSceneBench& bench, uint32 index, uint32 flags) {
@@ -144,6 +144,66 @@ TEST(PolyteSectionTable_HoldsTheUvDensities) {
             const auto half = static_cast<uint16>(channel % 2 == 0 ? word : word >> 16u);
             CHECK(platform::PlatformMath::HalfToFloat(half) == expected[channel]);
         }
+    }
+}
+
+// 변위가 사라지는 깊이는 밀기만 하는 머티리얼에만 있다. WPO나 마스크를 함께 쓰면 변위가 없어도
+// 머티리얼이 래스터한다(9.4.2절).
+TEST(PolyteSectionTable_HoldsTheFlatDepth) {
+    using Options = renderer_test::TestMaterialOptions;
+    struct Case {
+        RenderMaterialId material;
+        bool fades;
+        bool usesWpo;
+        bool usesMask;
+        float expected;
+    };
+
+    const Case cases[] = {{RenderMaterialId{SlotHandle{20, 1}}, true, false, false, 4.0f},
+                          {RenderMaterialId{SlotHandle{21, 1}}, false, false, false, 0.0f},
+                          {RenderMaterialId{SlotHandle{22, 1}}, true, true, false, 0.0f},
+                          {RenderMaterialId{SlotHandle{23, 1}}, true, false, true, 0.0f}};
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
+    const PolyteSectionTable& sections = *bench.Sections();
+    const uint32 place =
+        sections.StartOf(0) - SectionElements + polyte_layout::PolyteSectionFlatDepthWord;
+    const auto flatDepth = [&]() noexcept {
+        return platform::BitCast<float>(sections.States()[place]);
+    };
+    CHECK(flatDepth() == 0.0f);
+    for (const Case& value : cases) {
+        REQUIRE(bench.AddMaterial(value.material, [&value](Options& options) {
+            options.usesDisplacement = true;
+            options.usesWpo = value.usesWpo;
+            options.usesOpacityMask = value.usesMask;
+            options.blendMode =
+                value.usesMask ? rocks::BlendMode::Masked : rocks::BlendMode::Opaque;
+            options.displacement.magnitude = 8.0f;
+            options.displacement.center = 0.0f;
+            options.displacement.fadeStartSizePixels = value.fades ? 4.0f : 0.0f;
+            options.displacement.fadeEndSizePixels = value.fades ? 2.0f : 0.0f;
+        }));
+        REQUIRE(bench.Assign(0, value.material));
+        CHECK(flatDepth() == value.expected);
+    }
+
+    REQUIRE(bench.Assign(0, DrawMaterialId));
+    CHECK(flatDepth() == 0.0f);
+    // 변위의 길이가 0이면 보통 섹션이다. WPO를 함께 쓰면 머티리얼이 래스터한다.
+    constexpr uint32 Raster =
+        polyte_layout::PolyteSectionDisplaced | polyte_layout::PolyteSectionMaterialRaster;
+    constexpr bool Offsets[] = {false, true};
+    for (const bool usesWpo : Offsets) {
+        const RenderMaterialId still{SlotHandle{usesWpo ? 25u : 24u, 1}};
+        REQUIRE(bench.AddMaterial(still, [usesWpo](Options& options) {
+            options.usesDisplacement = true;
+            options.usesWpo = usesWpo;
+            options.displacement.magnitude = 0.0f;
+        }));
+        REQUIRE(bench.Assign(0, still));
+        const uint32 state = sections.States()[sections.StartOf(0) - 1u];
+        CHECK((state & Raster) == (usesWpo ? Raster : 0u));
     }
 }
 

@@ -8,6 +8,7 @@ namespace rocks::render {
 
 PolyteListGpu::PolyteListGpu(Allocator& allocator) noexcept
     : culling_(allocator), clusters_(allocator), tessellation_(allocator), allocator_(&allocator) {
+    culling_.Dicing().KeepLowered();
 }
 
 Result<void> PolyteListGpu::Open(ShaderSet& shaders) noexcept {
@@ -43,11 +44,24 @@ void PolyteListGpu::BeginFrame(const SceneGpuFrame& frame,
     calls_ = 0;
     counted_ = false;
     const PolyteCullCapacity before = culling_.Capacity();
-    culling_.Collect(frame.device, settings);
+    const float dicing = culling_.Dicing().Scale();
+    const uint32 limits[] = {settings.maxPatches, settings.maxMicroTriangles};
+    if (dicingRate_ != settings.dicingRate || pixelsPerEdge_ != settings.maxPixelsPerEdge ||
+        patchLimits_[0] != limits[0] || patchLimits_[1] != limits[1]) {
+        // 설정이 바뀌면 낮춘 배율을 처음부터 다시 정한다.
+        culling_.RestartDicing();
+        patchLimits_[0] = limits[0];
+        patchLimits_[1] = limits[1];
+    }
+
+    culling_.Collect(frame.device, tessellation_.FittingSettings(settings));
     // 스트리밍이 낮춘 화질(streamingQuality)은 보지 않는다. 조금씩 자주 바뀌므로 그때마다 캐시를
     // 모두 버리면 자리가 모자란 장면이 더 느려진다.
-    if (!(before == culling_.Capacity()) || pixelsPerEdge_ != settings.maxPixelsPerEdge ||
-        dicingRate_ != settings.dicingRate || tessellates_ != settings.tessellation) {
+    // 나누기 배율이 바뀌면 다시 그린다: 목록이 찼거나 상한이 바뀌었다. 낮춘 배율은 설정이 바뀔
+    // 때까지 되돌리지 않으므로 자주 일어나지 않는다.
+    if (!(before == culling_.Capacity()) || dicing != culling_.Dicing().Scale() ||
+        pixelsPerEdge_ != settings.maxPixelsPerEdge || dicingRate_ != settings.dicingRate ||
+        tessellates_ != settings.tessellation) {
         ++revision_;
         pixelsPerEdge_ = settings.maxPixelsPerEdge;
         dicingRate_ = settings.dicingRate;
@@ -74,6 +88,11 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     cull.candidates = inputs.candidates;
     cull.views = inputs.views;
     cull.virtualShadows = inputs.virtualShadows;
+    // 모든 bin을 칸으로 그리는 목록(Radia 카드)은 밀지 않고, 고정 기능으로 그리는 것도 없다.
+    if (!inputs.displaced.IsEmpty() && !inputs.everyBin) {
+        cull.displacedSections = inputs.sections;
+    }
+
     const auto culled = culling_.AddMain(frame, settings, cull);
     if (!culled) {
         return Out::Failure(culled.Error());
@@ -176,7 +195,8 @@ Result<void> PolyteListGpu::AddColumns(const SceneGpuFrame& frame, const PolyteS
     if (!inputs.displaced.IsEmpty()) {
         const auto displaced = tessellation_.AddTessellation(
             frame, settings,
-            PolyteTessellateInputs{list, inputs.views, inputs.displaced, inputs.isShadow});
+            PolyteTessellateInputs{list, inputs.views, inputs.displaced, inputs.isShadow,
+                                   culling_.Dicing().Scale()});
         if (!displaced) {
             return Result<void>::Failure(displaced.Error());
         }

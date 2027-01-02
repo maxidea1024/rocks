@@ -68,7 +68,12 @@ enum class PolyteSceneCase : rocks::uint8 {
     Lightmapped,
     // 볼륨이 없고 두 구가 서로 다른 라이트맵 atlas를 갖는다. 오른쪽 구는 짝수 UV 채널을 쓰고, 그
     // atlas에는 정적 그림자가 없다. 정적 그림자 대상은 라이트맵 때문에만 생긴다.
-    LightmapOnly
+    LightmapOnly,
+    // 반사광이 저마다 다른 머티리얼 넷(ClearCoat, 거친 금속, Cloth, TwoSidedFoliage)을 쓴 두 구를
+    // 그림자가 있는 광원 셋과 하늘빛 아래에 두고 카메라 자리에서 반사 캡처를 찍는다. Polyte 그림의
+    // 캡처는 Deferred와 Polyte로, 보통 메시 그림의 캡처는 Forward+와 대체 메시로 찍으므로, 두 길의
+    // 표면 처리가 같은지까지 본다(Docs/Design/Renderer 30.3절).
+    Captured
 };
 
 // cluster를 어느 래스터로 그리게 하는가다.
@@ -153,6 +158,14 @@ struct PolyteSceneRun {
     PolyteSceneMeshKind meshes = PolyteSceneMeshKind::Static;
     // 거짓이면 변위를 끈다(render.polyte.tessellation). CheckPolyteSceneDisplacement가 쓴다.
     bool tessellation = true;
+    // 참이면 변위 그림의 왼쪽 구에 밀기만 하는 머티리얼을 쓴다. CheckPolyteSceneFadedDisplacement가
+    // 쓴다.
+    bool displacesOnly = false;
+    // 참이면 변위가 아주 가까이에서도 사라지고, 가장 안쪽이 바탕 표면이다.
+    bool fadesDisplacement = false;
+    // fadesDisplacement일 때 0이 아니면, 밀기만 하는 머티리얼의 변위가 이 view 깊이(cm)에서
+    // 사라진다.
+    float fadeDepth = 0.0f;
     // 참이면 카메라가 프레임마다 옆과 위로 옮겨 간다.
     bool cameraMoves = false;
 };
@@ -212,6 +225,8 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Lightmapped, true, true, "lightmap and volume lightmap, layered storage"},
     {PolyteSceneCase::LightmapOnly, false, true, "lightmaps only, GBuffer storage"},
     {PolyteSceneCase::LightmapOnly, true, true, "lightmaps only, layered storage"},
+    {PolyteSceneCase::Captured, false, true, "reflection capture, GBuffer storage"},
+    {PolyteSceneCase::Captured, true, true, "reflection capture, layered storage"},
     {PolyteSceneCase::Still, false, true, "leaves", false, false, false, PolyteSceneRaster::Auto,
      PolyteSceneMeshKind::Leaves},
     {PolyteSceneCase::Still, true, true, "leaves, layered storage", false, false, false,
@@ -269,6 +284,9 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Shadowed, false, true, "leaves assembly with shadows", false, false, false,
      PolyteSceneRaster::Auto, PolyteSceneMeshKind::LeavesAssembly}};
 
+// 캡처 그림의 cube 한 변(texel)이다.
+inline constexpr rocks::uint32 PolyteSceneCaptureSize = 256;
+
 // 묶음 그림에서 묶음 하나의 자리 수다.
 inline constexpr rocks::uint32 PolyteSceneGroupSlots = 2;
 
@@ -289,6 +307,11 @@ inline constexpr rocks::uint32 PolyteSceneAtlasTextureCount =
 
 constexpr rocks::uint32 PolyteSceneInstanceCount(PolyteSceneCase scene) noexcept {
     return scene == PolyteSceneCase::Shadowed ? PolyteSceneMaxInstances : PolyteSceneObjects;
+}
+
+// 그림자를 드리우는 광원 셋이 있는 그림이다.
+constexpr bool PolyteSceneIsLit(PolyteSceneCase scene) noexcept {
+    return scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Captured;
 }
 
 constexpr bool PolyteSceneHasVolume(PolyteSceneCase scene) noexcept {
@@ -397,7 +420,8 @@ struct PolyteSceneImages {
     explicit PolyteSceneImages(rocks::Allocator& allocator) noexcept
         : gbufferA(allocator), gbufferB(allocator), gbufferC(allocator), sceneColor(allocator),
           velocity(allocator), customDepth(allocator), customStencil(allocator),
-          hitProxy(allocator), hitProxySection(allocator), selection(allocator), cards(allocator) {
+          hitProxy(allocator), hitProxySection(allocator), selection(allocator), cards(allocator),
+          captureFaces(allocator) {
     }
 
     rocks::Array<rocks::uint8> gbufferA;
@@ -414,8 +438,14 @@ struct PolyteSceneImages {
     rocks::Array<rocks::uint8> selection;
     // 카드 그림에만 있다: 두 구의 카드, 페이지, texel 차례다(atlas의 자리와 상관없다).
     rocks::Array<RadiaCardTexelValue> cards;
+    // 캡처 그림에만 있다: 여섯 면의 색과 하늘 알파(RGBA16F)다.
+    rocks::Array<rocks::uint8> captureFaces;
     // 보이는 voxel cluster의 수다.
     rocks::uint32 voxelClusters = 0;
+    // 변위 표면을 나눈 patch의 수다(Polyte 9.4절).
+    rocks::uint32 patches = 0;
+    // 그림자 atlas의 목록 하나가 나눈 patch의 수 가운데 가장 큰 것이다.
+    rocks::uint32 shadowPatches = 0;
 };
 
 using PolyteSceneCheck = void (*)(bool, const char*) noexcept;
@@ -438,10 +468,27 @@ void CheckPolyteSceneLeaves(const PolyteSceneImages& polyte, const PolyteSceneIm
 // 구운 그림의 정적 조명 표지(GBuffer B 알파)와 간접 조도(C 알파)를 대조한다.
 void CheckPolyteSceneBaked(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
                            const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
+// 캡처 그림의 여섯 면에서 물체가 덮은 자리와 색을 대조한다.
+void CheckPolyteSceneCapture(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                             const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
 // 그림자가 화면에서 뚜렷한지 본다. 그렇지 않으면 위의 대조가 그림자를 보지 않는다.
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,
                              PolyteSceneCheck check) noexcept;
 // 변위를 끈 그림이 보통 메시와 뚜렷이 다른지 본다. 그렇지 않으면 위의 대조가 변위를 보지 않는다.
+// 변위가 모두 사라진 그림(faded)이 변위를 끈 그림(flat)과 같고, 밀기만 하는 왼쪽 구를 나누지
+// 않았는지 본다(Docs/Design/Polyte 9.4.2절).
+void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
+                                       const PolyteSceneImages& flat, const PolyteSceneRun& run,
+                                       PolyteSceneCheck check) noexcept;
+// 머티리얼의 변위 값을 run에 맞춘다(fadesDisplacement). 밀기만 하는 머티리얼이면 displacesOnly가
+// 참이다.
+void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,
+                                 rocks::render::RenderMaterialDisplacement& displacement) noexcept;
+// 변위가 구의 가운데에서 사라지는 그림(partial)에서 나눈 cluster와 나누지 않은 cluster 사이가
+// 벌어지지 않는지 본다. reference는 사라지지 않는 같은 그림이다.
+void CheckPolyteSceneFadeBoundary(const PolyteSceneImages& partial,
+                                  const PolyteSceneImages& reference, const PolyteSceneRun& run,
+                                  PolyteSceneCheck check) noexcept;
 void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSceneImages& meshes,
                                   PolyteSceneCheck check) noexcept;
 
